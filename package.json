@@ -6,7 +6,8 @@
     "db:test": "supabase test db",
     "types": "node scripts/gen-types.mjs",
     "types:check": "tsc -p types/tsconfig.json",
-    "test:functions": "scripts/test-functions.sh"
+    "test:functions": "scripts/test-functions.sh",
+    "test:packs": "packs/test.sh"
   },
   "devDependencies": {
     "supabase": "3.5.0",
