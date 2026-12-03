@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 set search_path = extensions, public;
 
 create schema tests;
-grant usage on schema tests to authenticated, anon;
+grant usage on schema tests to authenticated, anon, service_role;
 
 create function tests.create_user(p_email text)
 returns uuid
@@ -191,4 +191,4 @@ begin
 end;
 $$;
 
-grant execute on all functions in schema tests to authenticated, anon;
+grant execute on all functions in schema tests to authenticated, anon, service_role;

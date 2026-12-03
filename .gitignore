@@ -7,3 +7,4 @@ supabase/.branches/
 *.log
 __pycache__/
 .venv/
+supabase/functions/.env

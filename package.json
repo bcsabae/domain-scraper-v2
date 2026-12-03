@@ -5,7 +5,8 @@
     "db:reset": "supabase db reset",
     "db:test": "supabase test db",
     "types": "node scripts/gen-types.mjs",
-    "types:check": "tsc -p types/tsconfig.json"
+    "types:check": "tsc -p types/tsconfig.json",
+    "test:functions": "scripts/test-functions.sh"
   },
   "devDependencies": {
     "supabase": "3.5.0",
