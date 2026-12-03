@@ -139,6 +139,23 @@ create constraint trigger one_default_scrape_profile
   deferrable initially deferred
   for each row execute function private.require_one_default_scrape_profile();
 
+create function private.is_signal_value(p_kind text, p_value jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select case p_kind
+    when 'contains_any' then
+      jsonb_typeof(p_value) = 'array'
+      and jsonb_array_length(p_value) > 0
+      and not jsonb_path_exists(p_value, '$[*] ? (@.type() != "string" || @ == "")')
+    when 'contains' then jsonb_typeof(p_value) = 'string' and p_value <> '""'
+    when 'pattern' then jsonb_typeof(p_value) = 'string' and p_value <> '""'
+    else false
+  end
+$$;
+
 create table core.signals (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
@@ -155,15 +172,7 @@ create table core.signals (
   unique (workspace_id, name),
   unique (workspace_id, field_definition_id),
   foreign key (workspace_id, field_definition_id) references core.field_definitions (workspace_id, id),
-  check (
-    case kind
-      when 'contains_any' then
-        jsonb_typeof(value) = 'array'
-        and jsonb_array_length(value) > 0
-        and not jsonb_path_exists(value, '$[*] ? (@.type() != "string" || @ == "")')
-      else jsonb_typeof(value) = 'string' and value <> '""'
-    end
-  )
+  check (private.is_signal_value(kind, value))
 );
 
 create table core.jobs (

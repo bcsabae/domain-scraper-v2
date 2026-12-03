@@ -356,8 +356,16 @@ export type Database = {
 "backfill_signal":
 { Args: { "p_signal_id": string }; Returns: number
                            },
+"claim_jobs":
+{ Args: { "p_kinds": (string)[],"p_lease_seconds"?: number,"p_n": number,"p_worker": string }; Returns: {
+              "attempts": number,"company_id": string,"context": Json,"id": string,"kind": string,"locked_until": string,"max_attempts": number,"payload": Json
+            }[]
+                           },
 "close_deal":
 { Args: { "p_deal_id": string,"p_reason"?: string,"p_won": boolean }; Returns: undefined
+                           },
+"complete_job":
+{ Args: { "p_job_id": string,"p_result"?: Json }; Returns: undefined
                            },
 "complete_task":
 { Args: { "p_id": string }; Returns: undefined
@@ -385,6 +393,9 @@ export type Database = {
                            },
 "enroll":
 { Args: { "p_campaign_id": string,"p_company_ids"?: (string)[],"p_contact_ids"?: (string)[],"p_source"?: string }; Returns: string[]
+                           },
+"fail_job":
+{ Args: { "p_error": string,"p_job_id": string,"p_retry"?: boolean }; Returns: string
                            },
 "maps_search":
 { Args: { "p_campaign_id"?: string,"p_location"?: string,"p_query": string }; Returns: string
@@ -416,6 +427,9 @@ export type Database = {
 "remove_suppression":
 { Args: { "p_id": string }; Returns: undefined
                            },
+"renew_job":
+{ Args: { "p_job_id": string,"p_lease_seconds"?: number }; Returns: string
+                           },
 "restore":
 { Args: { "p_entity": string,"p_id": string }; Returns: undefined
                            },
@@ -425,17 +439,26 @@ export type Database = {
 "run_enricher":
 { Args: { "p_company_ids": (string)[],"p_enricher_id": string }; Returns: number
                            },
+"save_crawl_run":
+{ Args: { "p_job_id": string,"p_values": Json }; Returns: string
+                           },
 "save_enricher":
 { Args: { "p_values": Json }; Returns: string
                            },
 "save_mail_account":
 { Args: { "p_login_email": string,"p_provider": string }; Returns: string
                            },
+"save_messages":
+{ Args: { "p_cursor": string,"p_messages": Json,"p_sender_identity_id": string }; Returns: number
+                           },
 "save_pipeline":
 { Args: { "p_values": Json }; Returns: string
                            },
 "save_qualification_rules":
 { Args: { "p_campaign_id": string,"p_rules": Json }; Returns: undefined
+                           },
+"save_registry_result":
+{ Args: { "p_data": Json,"p_job_id": string }; Returns: undefined
                            },
 "save_scrape_profile":
 { Args: { "p_values": Json }; Returns: string

@@ -1,18 +1,19 @@
-create function private.require_row(p_workspace_id uuid, p_table text, p_id uuid, p_code text)
-returns void
-language plpgsql
-stable
+create function private.campaign_settings_schema()
+returns json
+language sql
+immutable
 set search_path = ''
 as $$
-declare
-  v_exists boolean;
-begin
-  execute format('select exists (select 1 from core.%I where workspace_id = $1 and id = $2)', p_table)
-    into v_exists using p_workspace_id, p_id;
-  if not v_exists then
-    perform private.not_found(p_code);
-  end if;
-end;
+  select '{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "stage_on_sent": {"type": "string"},
+      "stage_on_reply": {"type": "string"},
+      "stage_on_deal": {"type": "string"},
+      "send_delay_minutes": {"type": "integer", "minimum": 0}
+    }
+  }'::json
 $$;
 
 create function private.require_campaign_refs(p_workspace_id uuid, p_values jsonb)
@@ -31,6 +32,34 @@ begin
   if p_values ->> 'scrape_profile_id' is not null then
     perform private.require_row(p_workspace_id, 'scrape_profiles', (p_values ->> 'scrape_profile_id')::uuid, 'scrape_profile_not_found');
   end if;
+  if p_values ? 'settings' and not extensions.jsonb_matches_schema(private.campaign_settings_schema(), p_values -> 'settings') then
+    perform private.invalid('invalid_campaign_settings');
+  end if;
+  if p_values ? 'default_send_mode' and not coalesce(p_values ->> 'default_send_mode' in ('draft_only', 'scheduled'), false) then
+    perform private.invalid('invalid_send_mode', p_values ->> 'default_send_mode');
+  end if;
+  if p_values ? 'status' and not coalesce(p_values ->> 'status' in ('active', 'paused', 'finished'), false) then
+    perform private.invalid('invalid_campaign_status', p_values ->> 'status');
+  end if;
+end;
+$$;
+
+create function private.require_campaign_stages(p_workspace_id uuid, p_campaign_id uuid)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_key text;
+begin
+  for v_key in
+    select c.settings ->> k from core.campaigns c, unnest(array['stage_on_sent', 'stage_on_reply', 'stage_on_deal']) k
+    where c.workspace_id = p_workspace_id and c.id = p_campaign_id and c.settings ? k
+      and not exists (select 1 from core.stages s where s.workspace_id = c.workspace_id and s.pipeline_id = c.pipeline_id and s.key = c.settings ->> k)
+  loop
+    perform private.invalid('unknown_campaign_stage', v_key);
+  end loop;
 end;
 $$;
 
@@ -68,6 +97,7 @@ begin
     coalesce(v_values -> 'settings', '{}')
   )
   returning id into v_id;
+  perform private.require_campaign_stages(v_workspace_id, v_id);
   return v_id;
 end;
 $$;
@@ -94,7 +124,22 @@ begin
       view = coalesce(v_values -> 'view', view),
       settings = coalesce(v_values -> 'settings', settings)
   where workspace_id = v_workspace_id and id = p_id;
+  perform private.require_campaign_stages(v_workspace_id, p_id);
 end;
+$$;
+
+create function private.recipient(p_workspace_id uuid, p_enrollment core.enrollments)
+returns core.contacts
+language sql
+stable
+set search_path = ''
+as $$
+  select ct.* from core.contacts ct
+  where ct.workspace_id = p_workspace_id
+    and ct.id = coalesce(
+      p_enrollment.contact_id,
+      (select c.primary_contact_id from core.companies c where c.workspace_id = p_workspace_id and c.id = p_enrollment.company_id)
+    )
 $$;
 
 create function private.enrollment_data(p_workspace_id uuid, p_enrollment core.enrollments)
@@ -104,7 +149,7 @@ stable
 set search_path = ''
 as $$
   select coalesce(private.company_data(p_workspace_id, p_enrollment.company_id), '{}')
-    || coalesce(private.contact_data(p_workspace_id, p_enrollment.contact_id), '{}')
+    || coalesce(private.contact_data(p_workspace_id, (private.recipient(p_workspace_id, p_enrollment)).id), '{}')
     || p_enrollment.attributes
 $$;
 
@@ -171,7 +216,7 @@ begin
   select * into v_enrollment from core.enrollments where id = v_id;
   perform private.record_activity(
     p_workspace_id, 'enrollment.created',
-    jsonb_strip_nulls(jsonb_build_object('enrollment_id', v_id, 'company_id', v_enrollment.company_id, 'contact_id', v_enrollment.contact_id)),
+    private.enrollment_subject(v_enrollment),
     jsonb_build_object(
       'enrollment_id', v_id, 'campaign_id', p_campaign.id, 'company_id', v_enrollment.company_id,
       'contact_id', v_enrollment.contact_id, 'stage_key', private.stage_key(v_enrollment.stage_id),
@@ -276,7 +321,7 @@ begin
   where workspace_id = p_workspace_id and id = p_enrollment.id;
   perform private.record_activity(
     p_workspace_id, 'enrollment.stage_changed',
-    jsonb_strip_nulls(jsonb_build_object('enrollment_id', p_enrollment.id, 'company_id', p_enrollment.company_id, 'contact_id', p_enrollment.contact_id)),
+    private.enrollment_subject(p_enrollment),
     jsonb_build_object(
       'enrollment_id', p_enrollment.id, 'campaign_id', p_enrollment.campaign_id,
       'from_stage_key', private.stage_key(p_enrollment.stage_id), 'to_stage_key', v_stage.key, 'reason', p_reason
@@ -300,7 +345,11 @@ begin
   v_enrollment := private.load_enrollment(p_workspace_id, p_enrollment_id);
   select c.settings ->> p_setting into v_stage_key from core.campaigns c
   where c.workspace_id = p_workspace_id and c.id = v_enrollment.campaign_id;
-  if v_stage_key is not null then
+  if v_stage_key is not null and exists (
+    select 1 from core.stages cur
+    join core.stages target on target.workspace_id = cur.workspace_id and target.pipeline_id = cur.pipeline_id and target.key = v_stage_key
+    where cur.workspace_id = p_workspace_id and cur.id = v_enrollment.stage_id and cur.kind = 'open' and target.position > cur.position
+  ) then
     perform private.change_enrollment_stage(p_workspace_id, v_enrollment, v_stage_key, v_enrollment.outcome_reason);
   end if;
 end;
@@ -319,7 +368,7 @@ begin
 end;
 $$;
 
-create function private.next_email_step(p_workspace_id uuid, p_enrollment core.enrollments)
+create function private.next_step(p_workspace_id uuid, p_enrollment core.enrollments, p_channel text default null)
 returns core.sequence_steps
 language sql
 stable
@@ -328,7 +377,7 @@ as $$
   select s.* from core.sequence_steps s
   where s.workspace_id = p_workspace_id
     and s.campaign_id = p_enrollment.campaign_id
-    and s.channel = 'email'
+    and (p_channel is null or s.channel = p_channel)
     and s.position > coalesce((select c.position from core.sequence_steps c where c.id = p_enrollment.current_step_id), -1)
   order by s.position
   limit 1
@@ -354,6 +403,53 @@ begin
 end;
 $$;
 
+create function private.render_message(
+  p_workspace_id uuid,
+  p_enrollment core.enrollments,
+  p_template core.templates,
+  p_sender core.sender_identities,
+  out subject text,
+  out body text
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_data jsonb := private.enrollment_data(p_workspace_id, p_enrollment)
+    || jsonb_strip_nulls(jsonb_build_object('sender_name', p_sender.display_name, 'sender_email', p_sender.email));
+  v_missing text[] := private.missing_placeholders(array[p_template.subject, p_template.body], v_data);
+begin
+  if cardinality(v_missing) > 0 then
+    perform private.invalid('empty_placeholder', array_to_string(v_missing, ','));
+  end if;
+  subject := private.fill_placeholders(p_template.subject, v_data);
+  body := private.fill_placeholders(p_template.body, v_data);
+end;
+$$;
+
+create function private.draft_step(p_workspace_id uuid, p_enrollment core.enrollments, p_step_id uuid)
+returns core.sequence_steps
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_step core.sequence_steps;
+begin
+  if p_step_id is null then
+    v_step := private.next_step(p_workspace_id, p_enrollment, 'email');
+  else
+    select * into v_step from core.sequence_steps
+    where workspace_id = p_workspace_id and id = p_step_id and campaign_id = p_enrollment.campaign_id;
+  end if;
+  if v_step.id is null or v_step.channel <> 'email' then
+    perform private.invalid('no_email_step');
+  end if;
+  return v_step;
+end;
+$$;
+
 create function private.draft_message(p_workspace_id uuid, p_enrollment_id uuid, p_step_id uuid)
 returns uuid
 language plpgsql
@@ -361,63 +457,46 @@ set search_path = ''
 as $$
 declare
   v_enrollment core.enrollments := private.load_enrollment(p_workspace_id, p_enrollment_id);
-  v_campaign core.campaigns;
-  v_step core.sequence_steps;
+  v_step core.sequence_steps := private.draft_step(p_workspace_id, v_enrollment, p_step_id);
   v_template core.templates;
   v_sender core.sender_identities;
   v_contact core.contacts;
-  v_data jsonb;
-  v_missing text[];
-  v_id uuid;
+  v_rendered record;
+  v_message core.messages;
 begin
-  select * into v_campaign from core.campaigns where workspace_id = p_workspace_id and id = v_enrollment.campaign_id;
-  if p_step_id is null then
-    v_step := private.next_email_step(p_workspace_id, v_enrollment);
-  else
-    select * into v_step from core.sequence_steps where workspace_id = p_workspace_id and id = p_step_id and campaign_id = v_enrollment.campaign_id;
-  end if;
-  if v_step.id is null or v_step.channel <> 'email' then
-    perform private.invalid('no_email_step');
-  end if;
-  select id into v_id from core.messages
+  select * into v_message from core.messages
   where workspace_id = p_workspace_id and enrollment_id = p_enrollment_id and step_id = v_step.id
     and status in ('draft', 'approved', 'scheduled', 'sent');
-  if v_id is not null then
-    return v_id;
+  if v_message.id is not null then
+    return v_message.id;
   end if;
   v_template := private.active_template(p_workspace_id, v_step.template_id);
-  select * into v_contact from core.contacts
-  where workspace_id = p_workspace_id
-    and id = coalesce(v_enrollment.contact_id, (select c.primary_contact_id from core.companies c where c.id = v_enrollment.company_id));
-  if v_contact.email is null then
-    perform private.invalid('no_recipient');
-  end if;
-  if private.is_suppressed(p_workspace_id, v_contact.email, v_contact.phone_e164) then
-    perform private.invalid('recipient_suppressed');
-  end if;
-  select * into v_sender from core.sender_identities where workspace_id = p_workspace_id and id = v_campaign.sender_identity_id;
-  v_data := coalesce(private.company_data(p_workspace_id, v_enrollment.company_id), '{}')
-    || private.contact_data(p_workspace_id, v_contact.id)
-    || v_enrollment.attributes
-    || jsonb_strip_nulls(jsonb_build_object('sender_name', v_sender.display_name, 'sender_email', v_sender.email));
-  v_missing := private.missing_placeholders(array[v_template.subject, v_template.body], v_data);
-  if cardinality(v_missing) > 0 then
-    perform private.invalid('empty_placeholder', array_to_string(v_missing, ','));
-  end if;
+  v_contact := private.recipient(p_workspace_id, v_enrollment);
+  perform private.require_contactable(p_workspace_id, v_contact.email::text, v_contact.phone_e164, v_enrollment.company_id);
+  select si.* into v_sender from core.sender_identities si
+  join core.campaigns c on c.workspace_id = si.workspace_id and c.sender_identity_id = si.id
+  where c.workspace_id = p_workspace_id and c.id = v_enrollment.campaign_id;
+  v_rendered := private.render_message(p_workspace_id, v_enrollment, v_template, v_sender);
   insert into core.messages (
     workspace_id, enrollment_id, contact_id, sender_identity_id, step_id, template_id, direction, status, to_email, subject, body
   )
   values (
     p_workspace_id, p_enrollment_id, v_contact.id, v_sender.id, v_step.id, v_template.id, 'out', 'draft', v_contact.email,
-    private.fill_placeholders(v_template.subject, v_data), private.fill_placeholders(v_template.body, v_data)
+    v_rendered.subject, v_rendered.body
   )
-  returning id into v_id;
+  on conflict (workspace_id, enrollment_id, step_id) where direction = 'out' and status in ('draft', 'approved', 'scheduled', 'sent')
+  do nothing
+  returning * into v_message;
+  if v_message.id is null then
+    return (select m.id from core.messages m
+            where m.workspace_id = p_workspace_id and m.enrollment_id = p_enrollment_id and m.step_id = v_step.id
+              and m.direction = 'out' and m.status in ('draft', 'approved', 'scheduled', 'sent'));
+  end if;
   perform private.record_activity(
-    p_workspace_id, 'message.drafted',
-    jsonb_strip_nulls(jsonb_build_object('enrollment_id', p_enrollment_id, 'contact_id', v_contact.id)),
-    jsonb_build_object('message_id', v_id, 'enrollment_id', p_enrollment_id, 'step_id', v_step.id, 'template_id', v_template.id)
+    p_workspace_id, 'message.drafted', private.message_subject(v_message),
+    jsonb_build_object('message_id', v_message.id, 'enrollment_id', p_enrollment_id, 'step_id', v_step.id, 'template_id', v_template.id)
   );
-  return v_id;
+  return v_message.id;
 end;
 $$;
 
@@ -457,15 +536,14 @@ stable
 set search_path = ''
 as $$
 begin
-  if p_message.to_email is null then
-    perform private.invalid('no_recipient');
-  end if;
   if p_message.sender_identity_id is null then
     perform private.invalid('sender_identity_required');
   end if;
-  if private.is_suppressed(p_workspace_id, p_message.to_email::text) then
-    perform private.invalid('recipient_suppressed');
-  end if;
+  perform private.require_contactable(
+    p_workspace_id, p_message.to_email::text,
+    (select c.phone_e164 from core.contacts c where c.workspace_id = p_workspace_id and c.id = p_message.contact_id),
+    p_message.company_id
+  );
 end;
 $$;
 
@@ -509,9 +587,10 @@ begin
       scheduled_at = case when p_delivery = 'gmail_draft' then null else p_send_at end
   where workspace_id = p_workspace_id and id = p_message_id;
   perform private.enqueue_job(
-    p_workspace_id, 'send', 'send:' || p_message_id,
-    jsonb_build_object('message_id', p_message_id, 'action', v_action),
-    v_message.company_id, null, null, null, coalesce(p_send_at, now())
+    p_workspace_id, 'send', private.job_key('send', p_message_id::text),
+    p_payload => jsonb_build_object('message_id', p_message_id, 'action', v_action),
+    p_company_id => v_message.company_id,
+    p_run_after => coalesce(p_send_at, now())
   );
 end;
 $$;
@@ -607,7 +686,7 @@ begin
   returning * into v_message;
   perform private.record_activity(
     p_workspace_id, 'message.sent',
-    jsonb_strip_nulls(jsonb_build_object('enrollment_id', v_message.enrollment_id, 'contact_id', v_message.contact_id, 'company_id', v_message.company_id)),
+    private.message_subject(v_message),
     jsonb_build_object('message_id', p_message_id, 'enrollment_id', v_message.enrollment_id, 'delivery', v_message.delivery, 'sent_at', v_message.sent_at)
   );
   if v_message.enrollment_id is null then
@@ -619,7 +698,7 @@ begin
     where workspace_id = p_workspace_id and id = v_enrollment.id
     returning * into v_enrollment;
   end if;
-  v_next := private.next_email_step(p_workspace_id, v_enrollment);
+  v_next := private.next_step(p_workspace_id, v_enrollment);
   update core.enrollments
   set next_action_at = case when v_next.id is null then null else v_message.sent_at + make_interval(days => v_next.delay_days) end
   where workspace_id = p_workspace_id and id = v_enrollment.id;
@@ -692,12 +771,23 @@ begin
   end if;
   perform private.require_subject(v_workspace_id, 'company', v_company_id);
   v_pipeline_id := private.sales_pipeline(v_workspace_id, (v_values ->> 'pipeline_id')::uuid);
+  if coalesce(v_values ->> 'name', (select name from core.companies where id = v_company_id)) is null then
+    perform private.invalid('deal_name_required');
+  end if;
+  if v_values ->> 'contact_id' is not null and not exists (
+    select 1 from core.contacts c where c.workspace_id = v_workspace_id and c.id = (v_values ->> 'contact_id')::uuid and c.company_id = v_company_id
+  ) then
+    perform private.invalid('contact_not_in_company');
+  end if;
+  if private.first_stage(v_workspace_id, v_pipeline_id) is null then
+    perform private.invalid('pipeline_has_no_open_stage');
+  end if;
   insert into core.deals (workspace_id, company_id, contact_id, enrollment_id, pipeline_id, stage_id, name, value, currency, expected_close, owner_id)
   values (
     v_workspace_id, v_company_id,
     coalesce((v_values ->> 'contact_id')::uuid, v_enrollment.contact_id),
     p_enrollment_id, v_pipeline_id, private.first_stage(v_workspace_id, v_pipeline_id),
-    coalesce(v_values ->> 'name', (select name from core.companies where id = v_company_id), 'Deal'),
+    coalesce(v_values ->> 'name', (select name from core.companies where id = v_company_id)),
     (v_values ->> 'value')::numeric, v_values ->> 'currency', (v_values ->> 'expected_close')::date,
     (v_values ->> 'owner_id')::uuid
   )

@@ -137,3 +137,38 @@ begin
   return new;
 end;
 $$;
+
+create function private.is_email(p_value text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_value ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' $$;
+
+create function private.is_e164(p_value text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_value ~ '^\+[1-9][0-9]{6,14}$' $$;
+
+create function private.is_domain(p_value text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_value ~ '^[a-z0-9-]+(\.[a-z0-9-]+)+$' $$;
+
+create function private.presence_kinds()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['domain', 'maps', 'facebook', 'linkedin', 'other'] $$;
+
+create function private.task_kinds()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['call', 'meeting', 'todo'] $$;

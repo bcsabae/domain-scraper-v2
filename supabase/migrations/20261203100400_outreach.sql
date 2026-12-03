@@ -238,6 +238,8 @@ create table core.messages (
 
 create unique index messages_provider_message_key on core.messages (workspace_id, sender_identity_id, provider_message_id) nulls not distinct
   where provider_message_id is not null;
+create unique index messages_one_per_step on core.messages (workspace_id, enrollment_id, step_id)
+  where direction = 'out' and status in ('draft', 'approved', 'scheduled', 'sent');
 create index messages_enrollment_idx on core.messages (workspace_id, enrollment_id, created_at);
 create index messages_contact_idx on core.messages (workspace_id, contact_id);
 create index messages_thread_idx on core.messages (workspace_id, thread_id) where thread_id is not null;
@@ -253,7 +255,7 @@ create table core.tasks (
   deal_id uuid,
   step_id uuid,
   owner_id uuid,
-  kind text not null check (kind in ('call', 'meeting', 'todo')),
+  kind text not null check (kind = any (private.task_kinds())),
   due_at timestamptz,
   done_at timestamptz,
   notes text,

@@ -61,6 +61,13 @@ as $$
   ]
 $$;
 
+create function private.is_webhook_event(p_event text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_event = 'manual' or p_event = any (private.event_names()) $$;
+
 create table core.activities (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
@@ -94,7 +101,7 @@ create index activities_deal_idx on core.activities (workspace_id, deal_id, crea
 create table core.webhooks (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
-  event text not null check (event = 'manual' or event = any (private.event_names())),
+  event text not null check (private.is_webhook_event(event)),
   filter jsonb not null default '{}' check (jsonb_typeof(filter) = 'object'),
   options jsonb not null default '{}' check (jsonb_typeof(options) = 'object'),
   url text not null check (private.is_http_url(url)),

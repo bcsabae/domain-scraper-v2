@@ -70,7 +70,7 @@ select lives_ok(format($$select api_v1.trigger_webhook(%L, jsonb_build_object('c
 select throws_ok(format($$select api_v1.trigger_webhook(%L, jsonb_build_object('company_id', %L))$$, :'hook_stage', :'co_a'), '22023', 'webhook_not_manual', 'only manual webhooks have a button');
 select is((select has_secret from api_v1.webhooks where id = :'hook_manual'), false, 'the webhook view shows whether a secret exists, not the secret');
 
-select throws_ok($$select api_v1.save_pipeline('{"name": "P", "kind": "outreach", "stages": [{"key": "Bad Key"}]}')$$, '23514', null, 'stage keys are validated');
+select throws_ok($$select api_v1.save_pipeline('{"name": "P", "kind": "outreach", "stages": [{"key": "Bad Key"}]}')$$, '22023', 'invalid_stage_key', 'stage keys are validated');
 select api_v1.save_pipeline('{"name": "Out", "kind": "outreach", "stages": [{"key": "new"}, {"key": "contacted"}]}') as p_out \gset
 select api_v1.save_pipeline(jsonb_build_object('id', :'p_out', 'stages', jsonb_build_array(jsonb_build_object('key', 'contacted'), jsonb_build_object('key', 'new'))));
 select is((select array_agg(key order by position) from api_v1.stages where pipeline_id = :'p_out'), array['contacted', 'new'], 'save_pipeline reorders stages');

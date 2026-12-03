@@ -1,31 +1,3 @@
-create function private.require_object(p_values jsonb)
-returns jsonb
-language plpgsql
-immutable
-set search_path = ''
-as $$
-begin
-  if jsonb_typeof(p_values) is distinct from 'object' then
-    perform private.invalid('values_must_be_object');
-  end if;
-  return p_values;
-end;
-$$;
-
-create function private.require_array(p_values jsonb)
-returns jsonb
-language plpgsql
-immutable
-set search_path = ''
-as $$
-begin
-  if jsonb_typeof(p_values) is distinct from 'array' then
-    perform private.invalid('values_must_be_array');
-  end if;
-  return p_values;
-end;
-$$;
-
 create function api_v1.save_pipeline(p_values jsonb)
 returns uuid
 language plpgsql
@@ -40,6 +12,9 @@ declare
   v_position integer := 0;
   v_keys text[] := '{}';
 begin
+  if v_id is null and (coalesce(btrim(v_values ->> 'name'), '') = '' or not coalesce(v_values ->> 'kind' in ('outreach', 'sales'), false)) then
+    perform private.invalid('invalid_pipeline');
+  end if;
   if v_id is null then
     insert into core.pipelines (workspace_id, name, kind)
     values (v_workspace_id, v_values ->> 'name', v_values ->> 'kind')
@@ -52,6 +27,12 @@ begin
   if v_values ? 'stages' then
     set constraints all deferred;
     for v_stage in select jsonb_array_elements(private.require_array(v_values -> 'stages')) loop
+      if coalesce(v_stage ->> 'key', '') !~ '^[a-z][a-z0-9_]{0,62}$' then
+        perform private.invalid('invalid_stage_key', v_stage ->> 'key');
+      end if;
+      if not coalesce(coalesce(v_stage ->> 'kind', 'open') in ('open', 'won', 'lost'), false) then
+        perform private.invalid('invalid_stage_kind', v_stage ->> 'kind');
+      end if;
       insert into core.stages (workspace_id, pipeline_id, key, label, position, kind)
       values (v_workspace_id, v_id, v_stage ->> 'key', coalesce(v_stage ->> 'label', v_stage ->> 'key'), v_position, coalesce(v_stage ->> 'kind', 'open'))
       on conflict (workspace_id, pipeline_id, key)
@@ -141,6 +122,17 @@ declare
   v_id uuid := (v_values ->> 'id')::uuid;
   v_field_id uuid;
 begin
+  if v_values ? 'kind' or v_values ? 'value' then
+    if not coalesce(private.is_signal_value(
+      coalesce(v_values ->> 'kind', (select kind from core.signals where id = v_id)),
+      coalesce(v_values -> 'value', (select value from core.signals where id = v_id))
+    ), false) then
+      perform private.invalid('invalid_signal');
+    end if;
+  end if;
+  if v_values ? 'target' and not coalesce(v_values ->> 'target' in ('html', 'text'), false) then
+    perform private.invalid('invalid_signal_target', v_values ->> 'target');
+  end if;
   if v_values ? 'field_key' then
     v_field_id := private.signal_field(v_workspace_id, v_values ->> 'field_key', coalesce(v_values ->> 'label', v_values ->> 'name'));
   end if;
@@ -168,10 +160,6 @@ begin
     where workspace_id = v_workspace_id and id = v_id;
   end if;
   return v_id;
-exception
-  when check_violation then
-    perform private.invalid('invalid_signal');
-    return null;
 end;
 $$;
 
@@ -188,6 +176,24 @@ begin
   end if;
   update core.templates set active = false where workspace_id = p_workspace_id and key = v_key and active and id <> p_id;
   update core.templates set active = true where workspace_id = p_workspace_id and id = p_id;
+end;
+$$;
+
+create function private.require_placeholders(p_text text)
+returns void
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_bad text := (
+    select string_agg(m[1], ',') from regexp_matches(p_text, '(\{\{[^}]*\}\})', 'g') m
+    where m[1] !~ '^\{\{\s*[a-z][a-z0-9_]*\s*\}\}$'
+  );
+begin
+  if v_bad is not null then
+    perform private.invalid('invalid_placeholder', v_bad);
+  end if;
 end;
 $$;
 
@@ -209,6 +215,7 @@ begin
   if coalesce(btrim(v_values ->> 'body'), '') = '' or coalesce(btrim(v_values ->> 'subject'), '') = '' then
     perform private.invalid('template_text_required');
   end if;
+  perform private.require_placeholders(coalesce(v_values ->> 'subject', '') || ' ' || coalesce(v_values ->> 'body', ''));
   perform pg_advisory_xact_lock(hashtextextended(v_workspace_id::text || 'template' || v_key, 0));
   insert into core.templates (workspace_id, key, version, channel, subject, body)
   values (
@@ -296,7 +303,7 @@ begin
   if v_values ? 'url' and not coalesce(private.is_http_url(v_values ->> 'url'), false) then
     perform private.invalid('invalid_url');
   end if;
-  if v_values ? 'event' and not (v_values ->> 'event' = 'manual' or v_values ->> 'event' = any (private.event_names())) then
+  if v_values ? 'event' and not coalesce(private.is_webhook_event(v_values ->> 'event'), false) then
     perform private.invalid('unknown_event', v_values ->> 'event');
   end if;
   if v_id is null then
@@ -417,6 +424,15 @@ begin
   perform private.require_row(v_workspace_id, 'campaigns', p_campaign_id, 'campaign_not_found');
   set constraints all deferred;
   for v_step in select jsonb_array_elements(private.require_array(p_steps)) loop
+    if not coalesce(v_step ->> 'channel' in ('email', 'call'), false) then
+      perform private.invalid('invalid_step_channel', v_step ->> 'channel');
+    end if;
+    if v_step ->> 'channel' = 'email' and v_step ->> 'template_id' is null then
+      perform private.invalid('template_required');
+    end if;
+    if coalesce((v_step ->> 'delay_days')::integer, 0) < 0 then
+      perform private.invalid('invalid_delay');
+    end if;
     if v_step ->> 'template_id' is not null then
       perform private.require_row(v_workspace_id, 'templates', (v_step ->> 'template_id')::uuid, 'template_not_found');
     end if;
@@ -439,9 +455,6 @@ begin
   end loop;
   delete from core.sequence_steps where workspace_id = v_workspace_id and campaign_id = p_campaign_id and not id = any (v_ids);
   set constraints all immediate;
-exception
-  when check_violation then
-    perform private.invalid('invalid_step');
 end;
 $$;
 

@@ -1,10 +1,3 @@
-create function private.presence_kinds()
-returns text[]
-language sql
-immutable
-set search_path = ''
-as $$ select array['domain', 'maps', 'facebook', 'linkedin', 'other'] $$;
-
 create function private.attach_presence(
   p_workspace_id uuid,
   p_company_id uuid,
@@ -51,10 +44,12 @@ as $$
   select coalesce(
     (select c.id from core.companies c
      where c.workspace_id = p_workspace_id and c.merged_into_id is null and p_tax_no is not null
-       and c.country is not distinct from p_country and c.tax_no = p_tax_no),
+       and (p_country is null or c.country is not distinct from p_country) and c.tax_no = p_tax_no
+     order by c.country is not distinct from p_country desc, c.created_at limit 1),
     (select c.id from core.companies c
      where c.workspace_id = p_workspace_id and c.merged_into_id is null and p_reg_no is not null
-       and c.country is not distinct from p_country and c.reg_no = p_reg_no),
+       and (p_country is null or c.country is not distinct from p_country) and c.reg_no = p_reg_no
+     order by c.country is not distinct from p_country desc, c.created_at limit 1),
     (select p.company_id from jsonb_array_elements(coalesce(p_presences, '[]')) item
      join core.presences p
        on p.workspace_id = p_workspace_id
@@ -320,8 +315,12 @@ begin
   execute format(
     'insert into core.facts (workspace_id, %1$I, field_key, value, source, enricher_id, crawl_run_id, source_url, observed_at)
      select workspace_id, $3, field_key, value, source, enricher_id, crawl_run_id, source_url, observed_at
-     from core.facts
+     from core.facts f
      where workspace_id = $1 and %1$I = $2 and retracted_at is null
+       and not exists (
+         select 1 from core.facts t
+         where t.workspace_id = $1 and t.%1$I = $3 and t.field_key = f.field_key and t.retracted_at is null
+       )
      order by seq',
     v_column
   ) using p_workspace_id, p_from, p_to;
@@ -360,6 +359,48 @@ begin
 end;
 $$;
 
+create function private.repoint(p_workspace_id uuid, p_column text, p_from uuid, p_to uuid, p_except regclass[])
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_table regclass;
+begin
+  for v_table in
+    select a.attrelid::regclass from pg_attribute a
+    join pg_class c on c.oid = a.attrelid
+    where c.relnamespace = 'core'::regnamespace and c.relkind = 'r' and a.attname = p_column and not a.attisdropped
+      and not a.attrelid = any (p_except)
+    order by c.relname
+  loop
+    execute format('update %s set %I = $3 where workspace_id = $1 and %I = $2', v_table, p_column, p_column)
+      using p_workspace_id, p_from, p_to;
+  end loop;
+end;
+$$;
+
+create function private.fold_shared_enrollments(p_workspace_id uuid, p_column text, p_loser uuid, p_winner uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_pair record;
+begin
+  for v_pair in execute format(
+    'select l.id as loser_enrollment, w.id as winner_enrollment
+     from core.enrollments l
+     join core.enrollments w on w.workspace_id = l.workspace_id and w.campaign_id = l.campaign_id and w.%1$I = $3
+     where l.workspace_id = $1 and l.%1$I = $2',
+    p_column
+  ) using p_workspace_id, p_loser, p_winner
+  loop
+    perform private.fold_enrollment(p_workspace_id, v_pair.loser_enrollment, v_pair.winner_enrollment);
+  end loop;
+end;
+$$;
+
 create function api_v1.merge_companies(p_loser uuid, p_winner uuid)
 returns void
 language plpgsql
@@ -369,7 +410,6 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
   v_loser_primary uuid;
-  v_pair record;
 begin
   perform private.require_merge_pair(v_workspace_id, 'company', p_loser, p_winner);
   set constraints all deferred;
@@ -378,28 +418,12 @@ begin
   select primary_contact_id into v_loser_primary from core.companies where workspace_id = v_workspace_id and id = p_loser;
   update core.companies set primary_contact_id = null, merged_into_id = p_winner where workspace_id = v_workspace_id and id = p_loser;
 
-  for v_pair in
-    select l.id as loser_enrollment, w.id as winner_enrollment
-    from core.enrollments l
-    join core.enrollments w on w.workspace_id = l.workspace_id and w.campaign_id = l.campaign_id and w.company_id = p_winner
-    where l.workspace_id = v_workspace_id and l.company_id = p_loser
-  loop
-    perform private.fold_enrollment(v_workspace_id, v_pair.loser_enrollment, v_pair.winner_enrollment);
-  end loop;
-
-  update core.contacts set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.presences set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.enrollments set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.deals set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.messages set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.tasks set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.activities set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
-  update core.jobs set company_id = p_winner where workspace_id = v_workspace_id and company_id = p_loser;
+  perform private.fold_shared_enrollments(v_workspace_id, 'company_id', p_loser, p_winner);
   insert into core.segment_members (workspace_id, segment_id, company_id)
   select workspace_id, segment_id, p_winner from core.segment_members where workspace_id = v_workspace_id and company_id = p_loser
   on conflict do nothing;
   delete from core.segment_members where workspace_id = v_workspace_id and company_id = p_loser;
-
+  perform private.repoint(v_workspace_id, 'company_id', p_loser, p_winner, array['core.facts', 'core.segment_members']::regclass[]);
   perform private.copy_facts(v_workspace_id, 'company', p_loser, p_winner);
   update core.companies set primary_contact_id = coalesce(primary_contact_id, v_loser_primary)
   where workspace_id = v_workspace_id and id = p_winner;
@@ -418,14 +442,12 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.user_workspace();
-  v_loser core.contacts;
-  v_winner core.contacts;
-  v_pair record;
 begin
   perform private.require_merge_pair(v_workspace_id, 'contact', p_loser, p_winner);
-  select * into v_loser from core.contacts where workspace_id = v_workspace_id and id = p_loser;
-  select * into v_winner from core.contacts where workspace_id = v_workspace_id and id = p_winner;
-  if v_loser.company_id is not null and v_loser.company_id is distinct from v_winner.company_id then
+  if exists (
+    select 1 from core.contacts l join core.contacts w on w.id = p_winner
+    where l.id = p_loser and l.company_id is not null and l.company_id is distinct from w.company_id
+  ) then
     perform private.invalid('contacts_in_different_companies');
   end if;
   set constraints all deferred;
@@ -434,21 +456,8 @@ begin
   update core.companies set primary_contact_id = p_winner where workspace_id = v_workspace_id and primary_contact_id = p_loser;
   update core.contacts set merged_into_id = p_winner where workspace_id = v_workspace_id and id = p_loser;
 
-  for v_pair in
-    select l.id as loser_enrollment, w.id as winner_enrollment
-    from core.enrollments l
-    join core.enrollments w on w.workspace_id = l.workspace_id and w.campaign_id = l.campaign_id and w.contact_id = p_winner
-    where l.workspace_id = v_workspace_id and l.contact_id = p_loser
-  loop
-    perform private.fold_enrollment(v_workspace_id, v_pair.loser_enrollment, v_pair.winner_enrollment);
-  end loop;
-
-  update core.presences set contact_id = p_winner, company_id = coalesce(company_id, v_winner.company_id) where workspace_id = v_workspace_id and contact_id = p_loser;
-  update core.enrollments set contact_id = p_winner, company_id = coalesce(company_id, v_winner.company_id) where workspace_id = v_workspace_id and contact_id = p_loser;
-  update core.deals set contact_id = p_winner where workspace_id = v_workspace_id and contact_id = p_loser;
-  update core.messages set contact_id = p_winner, company_id = coalesce(company_id, v_winner.company_id) where workspace_id = v_workspace_id and contact_id = p_loser;
-  update core.tasks set contact_id = p_winner, company_id = coalesce(company_id, v_winner.company_id) where workspace_id = v_workspace_id and contact_id = p_loser;
-  update core.activities set contact_id = p_winner, company_id = coalesce(company_id, v_winner.company_id) where workspace_id = v_workspace_id and contact_id = p_loser;
+  perform private.fold_shared_enrollments(v_workspace_id, 'contact_id', p_loser, p_winner);
+  perform private.repoint(v_workspace_id, 'contact_id', p_loser, p_winner, array['core.facts']::regclass[]);
   perform private.copy_facts(v_workspace_id, 'contact', p_loser, p_winner);
 
   set constraints all immediate;
@@ -529,13 +538,6 @@ begin
 end;
 $$;
 
-create function private.task_kinds()
-returns text[]
-language sql
-immutable
-set search_path = ''
-as $$ select array['call', 'meeting', 'todo'] $$;
-
 create function api_v1.create_task(
   p_subject jsonb,
   p_kind text,
@@ -559,8 +561,8 @@ begin
   insert into core.tasks (workspace_id, company_id, contact_id, enrollment_id, deal_id, kind, due_at, owner_id, notes)
   values (
     v_workspace_id,
-    (v_subject ->> 'company_id')::uuid, (v_subject ->> 'contact_id')::uuid,
-    (v_subject ->> 'enrollment_id')::uuid, (v_subject ->> 'deal_id')::uuid,
+    private.subject_id(v_subject, 'company'), private.subject_id(v_subject, 'contact'),
+    private.subject_id(v_subject, 'enrollment'), private.subject_id(v_subject, 'deal'),
     p_kind, p_due_at, coalesce(p_owner, case when private.my_role(v_workspace_id) = any (private.person_roles()) then (select auth.uid()) end), p_notes
   )
   returning id into v_id;
@@ -616,17 +618,16 @@ stable
 set search_path = ''
 as $$
 declare
-  v_value text := lower(btrim(p_value));
+  v_value text := case p_kind when 'domain' then private.normalize_domain(p_value) else lower(btrim(p_value)) end;
 begin
-  if p_kind = 'email' and v_value ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
-    return v_value;
-  elsif p_kind = 'domain' and private.normalize_domain(v_value) ~ '^[a-z0-9-]+(\.[a-z0-9-]+)+$' then
-    return private.normalize_domain(v_value);
-  elsif p_kind = 'phone' and v_value ~ '^\+[1-9][0-9]{6,14}$' then
-    return v_value;
+  if not coalesce(case p_kind
+    when 'email' then private.is_email(v_value)
+    when 'domain' then private.is_domain(v_value)
+    when 'phone' then private.is_e164(v_value)
+  end, false) then
+    perform private.invalid('invalid_suppression', p_kind);
   end if;
-  perform private.invalid('invalid_suppression', p_kind);
-  return null;
+  return v_value;
 end;
 $$;
 
@@ -662,23 +663,6 @@ begin
     perform private.not_found('suppression_not_found');
   end if;
 end;
-$$;
-
-create function private.is_suppressed(p_workspace_id uuid, p_email text, p_phone text default null)
-returns boolean
-language sql
-stable
-set search_path = ''
-as $$
-  select exists (
-    select 1 from core.suppressions s
-    where s.workspace_id = p_workspace_id
-      and (
-        (s.kind = 'email' and s.value = lower(p_email))
-        or (s.kind = 'domain' and s.value = lower(split_part(p_email, '@', 2)))
-        or (s.kind = 'phone' and s.value = p_phone)
-      )
-  )
 $$;
 
 grant execute on all functions in schema api_v1 to authenticated;

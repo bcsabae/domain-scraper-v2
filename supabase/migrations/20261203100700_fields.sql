@@ -148,8 +148,8 @@ begin
     when 'date' then return v_is_string and v_text ~ '^\d{4}-\d{2}-\d{2}$' and pg_input_is_valid(v_text, 'date');
     when 'url' then return v_is_string and private.is_http_url(v_text);
     when 'select' then return v_is_string and p_options -> 'choices' ? v_text;
-    when 'email' then return v_is_string and v_text ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$';
-    when 'phone' then return v_is_string and v_text ~ '^\+[1-9][0-9]{6,14}$';
+    when 'email' then return v_is_string and private.is_email(v_text);
+    when 'phone' then return v_is_string and private.is_e164(v_text);
     else
       perform private.invalid('unknown_field_type', p_type);
       return false;
@@ -396,19 +396,70 @@ begin
 end;
 $$;
 
+create function private.projected_values(p_workspace_id uuid, p_entity text, p_id uuid)
+returns jsonb
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_row jsonb;
+begin
+  execute format('select to_jsonb(t) from core.%I t where workspace_id = $1 and id = $2', private.entity_table(p_entity))
+    into v_row using p_workspace_id, p_id;
+  return (v_row -> 'attributes') || coalesce((
+    select jsonb_object_agg(c.key, v_row -> c.key) from private.core_fields() c where c.entity = p_entity
+  ), '{}');
+end;
+$$;
+
+create function private.record_field_changes(
+  p_workspace_id uuid,
+  p_entity text,
+  p_id uuid,
+  p_before jsonb,
+  p_keys text[],
+  p_source text
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_after jsonb := private.projected_values(p_workspace_id, p_entity, p_id);
+  v_changes jsonb;
+begin
+  select jsonb_object_agg(k, jsonb_build_object('from', nullif(p_before -> k, 'null'::jsonb), 'to', nullif(v_after -> k, 'null'::jsonb)))
+  into v_changes
+  from unnest(p_keys) k
+  where nullif(p_before -> k, 'null'::jsonb) is distinct from nullif(v_after -> k, 'null'::jsonb);
+  if v_changes is null then
+    return;
+  end if;
+  perform private.record_activity(
+    p_workspace_id, 'fields.changed',
+    jsonb_build_object(private.subject_column(p_entity), p_id),
+    jsonb_build_object('entity', p_entity, 'id', p_id, 'source', p_source, 'changes', v_changes)
+  );
+end;
+$$;
+
 create function private.write_fields(
   p_workspace_id uuid,
   p_entity text,
   p_id uuid,
   p_values jsonb,
   p_source text,
-  p_source_url text default null
+  p_source_url text default null,
+  p_enricher_id uuid default null,
+  p_crawl_run_id uuid default null
 )
 returns jsonb
 language plpgsql
 set search_path = ''
 as $$
 declare
+  v_before jsonb := private.projected_values(p_workspace_id, p_entity, p_id);
   v_fact_ids jsonb := '{}';
   v_key text;
   v_value jsonb;
@@ -418,9 +469,12 @@ begin
   end if;
   for v_key, v_value in select key, value from jsonb_each(p_values) loop
     v_fact_ids := v_fact_ids || jsonb_build_object(
-      v_key, private.write_fact(p_workspace_id, p_entity, p_id, v_key, v_value, p_source, p_source_url)
+      v_key, private.write_fact(p_workspace_id, p_entity, p_id, v_key, v_value, p_source, p_source_url, p_enricher_id, p_crawl_run_id)
     );
   end loop;
+  perform private.record_field_changes(
+    p_workspace_id, p_entity, p_id, v_before, array(select jsonb_object_keys(p_values)), p_source
+  );
   return v_fact_ids;
 end;
 $$;
@@ -453,13 +507,23 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.user_workspace();
+  v_fact core.facts;
+  v_entity text;
+  v_subject_id uuid;
+  v_before jsonb;
 begin
-  if not exists (select 1 from core.facts where workspace_id = v_workspace_id and id = p_fact_id) then
+  select * into v_fact from core.facts where workspace_id = v_workspace_id and id = p_fact_id;
+  if v_fact.id is null then
     perform private.not_found('fact_not_found');
   end if;
-  update core.facts
-  set retracted_at = now()
-  where workspace_id = v_workspace_id and id = p_fact_id and retracted_at is null;
+  if v_fact.retracted_at is not null then
+    return;
+  end if;
+  v_entity := private.fact_entity(v_fact);
+  v_subject_id := coalesce(v_fact.company_id, v_fact.contact_id, v_fact.enrollment_id, v_fact.deal_id);
+  v_before := private.projected_values(v_workspace_id, v_entity, v_subject_id);
+  update core.facts set retracted_at = now() where workspace_id = v_workspace_id and id = p_fact_id;
+  perform private.record_field_changes(v_workspace_id, v_entity, v_subject_id, v_before, array[v_fact.field_key::text], 'retraction');
 end;
 $$;
 

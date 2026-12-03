@@ -25,9 +25,11 @@ begin
       select * from core.presences where workspace_id = p_workspace_id and company_id = v_company_id and kind = 'domain'
     loop
       if private.enqueue_job(
-        p_workspace_id, 'crawl', 'crawl:' || v_presence.id,
-        jsonb_build_object('identifier', v_presence.identifier_norm, 'url', v_presence.url),
-        v_company_id, v_presence.id, null, v_profile_id
+        p_workspace_id, 'crawl', private.job_key('crawl', v_presence.id::text),
+        p_payload => jsonb_build_object('identifier', v_presence.identifier_norm, 'url', v_presence.url),
+        p_company_id => v_company_id,
+        p_presence_id => v_presence.id,
+        p_scrape_profile_id => v_profile_id
       ) is not null then
         v_count := v_count + 1;
       end if;
@@ -88,8 +90,9 @@ begin
     if private.matches_condition(v_enricher.condition, private.company_data(p_workspace_id, v_company_id))
        and not private.recently_enriched(p_workspace_id, v_enricher, v_company_id)
        and private.enqueue_job(
-         p_workspace_id, private.enricher_job_kind(v_enricher.kind), 'enrich:' || v_enricher.id || ':' || v_company_id,
-         '{}', v_company_id, null, v_enricher.id
+         p_workspace_id, private.enricher_job_kind(v_enricher.kind), private.job_key('enrich', v_enricher.id::text, v_company_id::text),
+         p_company_id => v_company_id,
+         p_enricher_id => v_enricher.id
        ) is not null then
       v_count := v_count + 1;
     end if;
@@ -127,9 +130,10 @@ begin
     order by r.presence_id, r.created_at desc
   loop
     if private.enqueue_job(
-      v_workspace_id, 'backfill', 'backfill:' || p_signal_id || ':' || v_run.id,
-      jsonb_build_object('signal_id', p_signal_id, 'crawl_run_id', v_run.id),
-      v_run.company_id, v_run.presence_id
+      v_workspace_id, 'backfill', private.job_key('backfill', p_signal_id::text, v_run.id::text),
+      p_payload => jsonb_build_object('signal_id', p_signal_id, 'crawl_run_id', v_run.id),
+      p_company_id => v_run.company_id,
+      p_presence_id => v_run.presence_id
     ) is not null then
       v_count := v_count + 1;
     end if;
@@ -162,9 +166,9 @@ begin
     perform private.invalid('maps_enricher_missing');
   end if;
   v_job_id := private.enqueue_job(
-    v_workspace_id, 'enrich', 'maps:' || md5(concat_ws('|', btrim(p_query), btrim(p_location), p_campaign_id)),
-    jsonb_strip_nulls(jsonb_build_object('query', btrim(p_query), 'location', btrim(p_location), 'campaign_id', p_campaign_id)),
-    null, null, v_enricher_id
+    v_workspace_id, 'enrich', private.job_key('maps', md5(concat_ws('|', btrim(p_query), btrim(p_location), p_campaign_id))),
+    p_payload => jsonb_strip_nulls(jsonb_build_object('query', btrim(p_query), 'location', btrim(p_location), 'campaign_id', p_campaign_id)),
+    p_enricher_id => v_enricher_id
   );
   if v_job_id is null then
     perform private.invalid('maps_search_already_queued');
@@ -192,8 +196,8 @@ begin
   end if;
   return private.enqueue_job(
     v_workspace_id, 'webhook', null,
-    jsonb_build_object('webhook_id', p_webhook_id, 'event', 'manual', 'subject', private.require_subject_object(v_workspace_id, p_subject)),
-    (p_subject ->> 'company_id')::uuid
+    p_payload => jsonb_build_object('webhook_id', p_webhook_id, 'event', 'manual', 'subject', private.require_subject_object(v_workspace_id, p_subject)),
+    p_company_id => private.subject_id(p_subject, 'company')
   );
 end;
 $$;

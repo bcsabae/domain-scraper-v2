@@ -2,9 +2,7 @@ create view api_v1.companies with (security_invoker = on) as
 select
   c.id, c.name, c.legal_name, c.country::text as country, c.tax_no, c.reg_no, c.phone, c.address, c.attributes, c.source,
   c.owner_id, c.primary_contact_id, pc.full_name as primary_contact_name, pc.email as primary_contact_email,
-  (select p.identifier_norm from core.presences p
-   where p.workspace_id = c.workspace_id and p.company_id = c.id and p.kind = 'domain'
-   order by p.created_at limit 1) as domain,
+  private.primary_domain(c.workspace_id, c.id) as domain,
   (select max(a.created_at) from core.activities a where a.workspace_id = c.workspace_id and a.company_id = c.id) as last_activity_at,
   c.archived_at, c.created_at, c.updated_at
 from core.companies c
@@ -70,9 +68,7 @@ where c.merged_into_id is null;
 create view api_v1.campaign_board with (security_invoker = on) as
 select
   e.id, e.campaign_id, e.company_id, co.name as company_name,
-  (select p.identifier_norm from core.presences p
-   where p.workspace_id = e.workspace_id and p.company_id = e.company_id and p.kind = 'domain'
-   order by p.created_at limit 1) as domain,
+  private.primary_domain(e.workspace_id, e.company_id) as domain,
   coalesce(e.contact_id, co.primary_contact_id) as contact_id, ct.full_name as contact_name, ct.email as contact_email,
   e.stage_id, s.key::text as stage_key, s.label as stage_label, s.position as stage_position, s.kind as stage_kind,
   e.outcome_reason, e.current_step_id, e.next_action_at, e.owner_id, e.source, e.attributes,
@@ -285,7 +281,8 @@ grant execute on function
   private.fact_entity(core.facts),
   private.placeholders(text),
   private.member_email(uuid),
-  private.segment_company_ids(uuid)
+  private.segment_company_ids(uuid),
+  private.primary_domain(uuid, uuid)
 to authenticated;
 
 grant execute on all functions in schema api_v1 to authenticated;

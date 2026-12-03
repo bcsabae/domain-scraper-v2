@@ -30,10 +30,10 @@ begin
   insert into core.activities (workspace_id, company_id, contact_id, enrollment_id, deal_id, type, payload, actor_kind, actor_user_id)
   values (
     p_workspace_id,
-    (p_subject ->> 'company_id')::uuid,
-    (p_subject ->> 'contact_id')::uuid,
-    (p_subject ->> 'enrollment_id')::uuid,
-    (p_subject ->> 'deal_id')::uuid,
+    private.subject_id(p_subject, 'company'),
+    private.subject_id(p_subject, 'contact'),
+    private.subject_id(p_subject, 'enrollment'),
+    private.subject_id(p_subject, 'deal'),
     p_type,
     coalesce(p_payload, '{}'),
     private.actor_kind(),
@@ -233,7 +233,7 @@ declare
 begin
   if p_kind = 'domain' then
     v_identifier := private.normalize_domain(coalesce(p_identifier, p_url));
-    if v_identifier is null or v_identifier !~ '^[a-z0-9-]+(\.[a-z0-9-]+)+$' then
+    if not coalesce(private.is_domain(v_identifier), false) then
       perform private.invalid('invalid_domain', coalesce(p_identifier, p_url));
     end if;
   elsif p_identifier is not null then
@@ -317,4 +317,142 @@ begin
   end if;
   return v_stage;
 end;
+$$;
+
+create function private.require_row(p_workspace_id uuid, p_table text, p_id uuid, p_code text)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_exists boolean;
+begin
+  execute format('select exists (select 1 from core.%I where workspace_id = $1 and id = $2)', p_table)
+    into v_exists using p_workspace_id, p_id;
+  if not v_exists then
+    perform private.not_found(p_code);
+  end if;
+end;
+$$;
+
+create function private.require_object(p_values jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_values) is distinct from 'object' then
+    perform private.invalid('values_must_be_object');
+  end if;
+  return p_values;
+end;
+$$;
+
+create function private.require_array(p_values jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_values) is distinct from 'array' then
+    perform private.invalid('values_must_be_array');
+  end if;
+  return p_values;
+end;
+$$;
+
+create function private.job_key(p_kind text, variadic p_parts text[])
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select p_kind || ':' || array_to_string(p_parts, ':') $$;
+
+create function private.enrollment_subject(p_enrollment core.enrollments)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_strip_nulls(jsonb_build_object(
+    'enrollment_id', p_enrollment.id, 'company_id', p_enrollment.company_id, 'contact_id', p_enrollment.contact_id
+  ))
+$$;
+
+create function private.message_subject(p_message core.messages)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_strip_nulls(jsonb_build_object(
+    'enrollment_id', p_message.enrollment_id, 'company_id', p_message.company_id, 'contact_id', p_message.contact_id
+  ))
+$$;
+
+create function private.subject_id(p_subject jsonb, p_entity text)
+returns uuid
+language sql
+stable
+set search_path = ''
+as $$ select (p_subject ->> private.subject_column(p_entity))::uuid $$;
+
+create function private.domain_covers(p_suppressed text, p_domain text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_domain = p_suppressed or p_domain like '%.' || p_suppressed $$;
+
+create function private.is_suppressed(p_workspace_id uuid, p_email text, p_phone text default null, p_company_id uuid default null)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from core.suppressions s
+    where s.workspace_id = p_workspace_id
+      and (
+        (s.kind = 'email' and s.value = lower(p_email))
+        or (s.kind = 'domain' and private.domain_covers(s.value, lower(split_part(p_email, '@', 2))))
+        or (s.kind = 'domain' and exists (
+          select 1 from core.presences p
+          where p.workspace_id = p_workspace_id and p.company_id = p_company_id and p.kind = 'domain'
+            and private.domain_covers(s.value, p.identifier_norm)
+        ))
+        or (s.kind = 'phone' and s.value = p_phone)
+      )
+  )
+$$;
+
+create function private.require_contactable(p_workspace_id uuid, p_email text, p_phone text, p_company_id uuid)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  if p_email is null then
+    perform private.invalid('no_recipient');
+  end if;
+  if private.is_suppressed(p_workspace_id, p_email, p_phone, p_company_id) then
+    perform private.invalid('recipient_suppressed');
+  end if;
+end;
+$$;
+
+create function private.primary_domain(p_workspace_id uuid, p_company_id uuid)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select p.identifier_norm from core.presences p
+  where p.workspace_id = p_workspace_id and p.company_id = p_company_id and p.kind = 'domain'
+  order by p.created_at, p.id
+  limit 1
 $$;
