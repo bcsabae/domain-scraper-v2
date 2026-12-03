@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(9);
+select plan(10);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -20,10 +20,11 @@ select api_v1.run_enricher(:'enr', array[:'co']::uuid[]);
 
 select tests.as_user(:'worker');
 select id as reg_job from api_v1.claim_jobs(array['registry'], 1, 'w1') \gset
-select api_v1.save_registry_result(:'reg_job', 'w1', '{"country": "HU", "tax_no": "31415926-2-41", "record": {"CompanyName": "A Kft", "Sales": 100}, "values": {"legal_name": "A Kft", "revenue": 100}}');
+select api_v1.save_registry_result(:'reg_job', 'w1', '{"country": "HU", "tax_no": "31415926-2-41", "reg_no": "01-09-999999", "record": {"CompanyName": "A Kft", "Sales": 100}, "cache_keys": {"tax": "31415926-2-41"}, "values": {"legal_name": "A Kft", "revenue": 100}}');
 select api_v1.complete_job(:'reg_job', 'w1', '{}');
 
 select tests.as_admin();
+select is((select count(*)::int from core.registry_cache where id_kind = 'reg' and id_value = '01-09-999999'), 0, 'the record is not filed under a company number that did not find it');
 select is((select data from core.registry_cache where id_kind = 'tax' and id_value = '31415926-2-41'), '{"CompanyName": "A Kft", "Sales": 100}'::jsonb, 'the shared cache keeps the raw registry record, not one workspace''s field values');
 update core.registry_cache set fetched_at = now() - interval '10 days' where id_value = '31415926-2-41';
 

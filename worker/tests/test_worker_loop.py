@@ -19,8 +19,9 @@ from outreach_worker.errors import (
     Rejected,
 )
 from outreach_worker.failures import MAX_FAILURE_LENGTH
-from outreach_worker.handlers import HandlerRegistry, JobCancelled, JobControl, JobFailure
-from outreach_worker.loop import INVALID_CLAIMED_JOB, SHUTDOWN_RELEASE_SECONDS, Worker
+from outreach_worker.handlers import TRANSIENT_REFUSALS, HandlerRegistry, JobCancelled, JobControl, JobFailure
+from outreach_worker.loop import INVALID_CLAIMED_JOB, Worker
+from outreach_worker.settings import SHUTDOWN_RELEASE_SECONDS
 from tests.worker_fakes import FakeApi, RunningWorker, loop_config, make_job, wait_until
 
 
@@ -322,6 +323,7 @@ def test_a_refused_result_fails_the_job_without_retry(tmp_path):
         (Rejected("23505", "duplicate key"), "23505: duplicate key"),
         (Forbidden("forbidden"), "forbidden"),
         (NotFound("company_not_found"), "company_not_found"),
+        (Invalid("send_in_progress"), "send_in_progress"),
     ],
 )
 def test_other_refusals_of_a_result_fail_the_job_with_retry(tmp_path, refusal, reason):
@@ -645,8 +647,9 @@ def test_handlers_cannot_call_lifecycle_rpcs(tmp_path):
     api = FakeApi()
     control = JobControl(api, "holder", tmp_path)
     for name in ("claim_jobs", "renew_job", "complete_job", "fail_job", "release_job"):
-        with pytest.raises(ValueError, match="may not call"):
+        with pytest.raises(JobFailure) as failure:
             control.rpc(name, {})
+        assert (failure.value.reason, failure.value.retry) == (f"lifecycle_rpc_refused: {name}", False)
     control.rpc("save_crawl_run", {"p_job_id": "x"})
     assert [call.args[0] for call in api.named("rpc")] == ["save_crawl_run"]
 
@@ -665,6 +668,16 @@ def test_a_22023_answer_to_a_handler_rpc_is_a_permanent_job_failure(tmp_path, re
     with pytest.raises(JobFailure) as failure:
         control.rpc("save_crawl_run", {})
     assert (failure.value.reason, failure.value.retry) == (reason, False)
+
+
+@pytest.mark.parametrize("code", sorted(TRANSIENT_REFUSALS))
+def test_a_transient_refusal_of_a_handler_rpc_is_retried(tmp_path, code):
+    api = FakeApi()
+    api.rpc = raising(Invalid(code))
+    control = JobControl(api, "holder", tmp_path)
+    with pytest.raises(JobFailure) as failure:
+        control.rpc("save_messages", {})
+    assert (failure.value.reason, failure.value.retry) == (code, True)
 
 
 @pytest.mark.parametrize(

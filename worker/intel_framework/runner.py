@@ -13,7 +13,7 @@ from .checks import CheckRegistry, run_checks
 from .config import EngineConfig
 from .crawler import CrawlReport, crawl
 from .facts import map_facts
-from .fetching import browser_deadline_seconds
+from .fetching import BROWSER_START_SECONDS, browser_deadline_seconds
 from .isolation import IsolationFailure, IsolationTimeout, run_isolated
 from .network import NetworkPolicy
 from .outcome import CrawlOutcome, CrawlStats
@@ -28,12 +28,13 @@ RUN_DEADLINE_OVERHEAD_SECONDS = 90
 RUN_DEADLINE_EXCEEDED = "run_deadline_exceeded"
 
 
-def run_deadline_seconds(config: EngineConfig) -> float:
+def run_deadline_seconds(config: EngineConfig, browser_start_seconds: float = BROWSER_START_SECONDS) -> float:
     cfg = config.crawl
     if cfg.run_deadline_seconds is not None:
         return float(cfg.run_deadline_seconds)
-    per_page = browser_deadline_seconds(cfg) + max(cfg.request_delay_ms) / 1000
-    screenshots = len(set(cfg.screenshots)) * browser_deadline_seconds(cfg)
+    browser_deadline = browser_deadline_seconds(cfg, browser_start_seconds)
+    per_page = browser_deadline + max(cfg.request_delay_ms) / 1000
+    screenshots = len(set(cfg.screenshots)) * browser_deadline
     return cfg.max_pages * per_page + screenshots + RUN_DEADLINE_OVERHEAD_SECONDS
 
 
@@ -77,13 +78,16 @@ def run_crawl(
     signals: Sequence[Signal],
     checks: CheckRegistry,
     policy: NetworkPolicy,
+    browser_start_seconds: float = BROWSER_START_SECONDS,
 ) -> CrawlOutcome:
     started_at = datetime.now(UTC)
     validate_object_prefix(target.object_prefix)
     target.output_dir.mkdir(parents=True, exist_ok=True)
-    report = crawl(target.url, config, policy)
+    report = crawl(target.url, config, policy, browser_start_seconds)
     raw_bytes = write_pages(report.result, target.output_dir / RAW_FILE_NAME)
-    shots = take_screenshots(report.result, config.crawl, policy, target.output_dir, target.object_prefix)
+    shots = take_screenshots(
+        report.result, config.crawl, policy, target.output_dir, target.object_prefix, browser_start_seconds
+    )
     signal_values = evaluate_signals(report.result, signals)
     extracts, check_errors = run_checks(checks, report.result, config)
     status, error = _status(len(report.result.pages), blocking_signals(signals, signal_values))
@@ -110,12 +114,15 @@ def run_crawl_isolated(
     signals: Sequence[Signal],
     checks: CheckRegistry,
     policy: NetworkPolicy,
+    browser_start_seconds: float = BROWSER_START_SECONDS,
 ) -> CrawlOutcome:
     started_at = datetime.now(UTC)
     validate_object_prefix(target.object_prefix)
     try:
         return run_isolated(
-            run_crawl, (target, config, list(signals), dict(checks), policy), run_deadline_seconds(config)
+            run_crawl,
+            (target, config, list(signals), dict(checks), policy, browser_start_seconds),
+            run_deadline_seconds(config, browser_start_seconds),
         )
     except IsolationTimeout:
         logger.warning("crawl of %s exceeded its run deadline, killed", target.url)

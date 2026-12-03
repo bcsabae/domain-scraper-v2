@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 from playwright.sync_api import Page as BrowserPage
@@ -31,20 +33,26 @@ class Fetched:
     final_url: str
 
 
-def browser_deadline_seconds(crawl: CrawlConfig) -> float:
-    return BROWSER_START_SECONDS + crawl.request_timeout + KILL_BUFFER_SECONDS
+def browser_deadline_seconds(crawl: CrawlConfig, browser_start_seconds: float = BROWSER_START_SECONDS) -> float:
+    return browser_start_seconds + crawl.request_timeout + KILL_BUFFER_SECONDS
 
 
-def fetch(url: str, crawl: CrawlConfig, policy: NetworkPolicy) -> Fetched:
+def run_browser_isolated[T](
+    target: Callable[..., T], args: tuple[Any, ...], crawl: CrawlConfig, browser_start_seconds: float
+) -> T:
+    return run_isolated(target, args, browser_deadline_seconds(crawl, browser_start_seconds))
+
+
+def fetch(url: str, crawl: CrawlConfig, policy: NetworkPolicy, browser_start_seconds: float) -> Fetched:
     if crawl.fetch_strategy == "httpx":
         return fetch_httpx(url, crawl, policy)
     if crawl.fetch_strategy == "playwright":
-        return fetch_playwright_isolated(url, crawl, policy)
+        return fetch_playwright_isolated(url, crawl, policy, browser_start_seconds)
     try:
         return fetch_httpx(url, crawl, policy)
     except FetchError as exc:
         logger.debug("httpx failed for %s (%s), falling back to playwright", url, exc)
-        return fetch_playwright_isolated(url, crawl, policy)
+        return fetch_playwright_isolated(url, crawl, policy, browser_start_seconds)
 
 
 def fetch_httpx(url: str, crawl: CrawlConfig, policy: NetworkPolicy) -> Fetched:
@@ -94,9 +102,11 @@ def _read_body(response: httpx.Response, deadline: float) -> bytes:
     return bytes(body)
 
 
-def fetch_playwright_isolated(url: str, crawl: CrawlConfig, policy: NetworkPolicy) -> Fetched:
+def fetch_playwright_isolated(
+    url: str, crawl: CrawlConfig, policy: NetworkPolicy, browser_start_seconds: float = BROWSER_START_SECONDS
+) -> Fetched:
     try:
-        return run_isolated(fetch_playwright, (url, crawl, policy), browser_deadline_seconds(crawl))
+        return run_browser_isolated(fetch_playwright, (url, crawl, policy), crawl, browser_start_seconds)
     except IsolationTimeout as exc:
         logger.warning("playwright fetch wedged for %s, killed", url)
         raise FetchError("playwright timed out") from exc

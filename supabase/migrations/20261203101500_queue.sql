@@ -548,6 +548,13 @@ immutable
 set search_path = ''
 as $$ select 'worker_shutdown' $$;
 
+create function private.release_delay(p_kind text)
+returns interval
+language sql
+immutable
+set search_path = ''
+as $$ select case when p_kind = 'send' then interval '2 minutes' else interval '0' end $$;
+
 create function api_v1.release_job(p_job_id uuid, p_worker text)
 returns text
 language plpgsql
@@ -559,7 +566,7 @@ declare
 begin
   perform private.held_job(v_workspace_id, p_job_id, p_worker);
   update core.jobs
-  set attempts = greatest(attempts - 1, 0), run_after = now()
+  set attempts = greatest(attempts - 1, 0), run_after = now() + private.release_delay(kind)
   where id = p_job_id;
   return (private.set_job_status(p_job_id, 'queued', private.worker_shutdown_reason())).status;
 end;
@@ -736,8 +743,8 @@ begin
   if v_data ? 'record' then
     insert into core.registry_cache (country, id_kind, id_value, data, fetched_at)
     select v_country, k.kind, k.value, private.require_object(v_data -> 'record'), now()
-    from (values ('tax', v_data ->> 'tax_no'), ('reg', v_data ->> 'reg_no')) k(kind, value)
-    where k.value is not null
+    from (values ('tax', v_data #>> '{cache_keys,tax}'), ('reg', v_data #>> '{cache_keys,reg}')) k(kind, value)
+    where coalesce(btrim(k.value), '') <> ''
     on conflict (country, id_kind, id_value) do update set data = excluded.data, fetched_at = excluded.fetched_at;
   end if;
   perform private.write_fields(
@@ -861,7 +868,15 @@ begin
         and lower(m.to_email) = lower(p_item ->> 'to_email')
       )
     )
-  order by (m.rfc822_message_id = p_item ->> 'rfc822_message_id') desc nulls last, m.created_at
+    and not exists (
+      select 1 from core.messages other
+      where other.workspace_id = p_workspace_id and other.sender_identity_id = p_sender_identity_id
+        and other.provider_message_id = p_item ->> 'provider_message_id'
+    )
+  order by
+    (m.provider_draft_id = p_item ->> 'provider_draft_id') desc nulls last,
+    (m.rfc822_message_id = p_item ->> 'rfc822_message_id') desc nulls last,
+    m.created_at
   limit 1;
   if v_message.id is null then
     return false;

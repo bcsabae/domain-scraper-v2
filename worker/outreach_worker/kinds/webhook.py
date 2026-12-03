@@ -28,8 +28,6 @@ TIMEOUT_SECONDS = 15
 PROXY_GRACE_SECONDS = 5
 STANDARD_SECRET_PREFIX = "whsec_"
 SIGNATURE_VERSION = "v1"
-HTTP_FORBIDDEN_PREFIX = "403"
-BLOCKED_ADDRESS = "blocked_address"
 
 
 class Webhook(ContractModel):
@@ -83,9 +81,10 @@ def response_result(status: int) -> dict[str, Any]:
     raise status_failure(SERVICE, status)
 
 
-def proxy_failure(guard: GuardProxy, url: str, error: httpx.ProxyError) -> JobFailure:
-    if str(error).startswith(HTTP_FORBIDDEN_PREFIX):
-        return JobFailure(f"{SERVICE}_{guard.verdict_for(url) or BLOCKED_ADDRESS}", retry=False)
+def delivery_failure(guard: GuardProxy, url: str, error: httpx.HTTPError) -> JobFailure:
+    verdict = guard.verdict_for(url)
+    if verdict:
+        return JobFailure(f"{SERVICE}_{verdict}", retry=False)
     return unreachable(SERVICE, error)
 
 
@@ -125,7 +124,5 @@ class WebhookHandler:
                     client.stream("POST", url, content=body, headers=headers) as response,
                 ):
                     return response.status_code
-            except httpx.ProxyError as error:
-                raise proxy_failure(guard, url, error) from None
-            except httpx.TransportError as error:
-                raise unreachable(SERVICE, error) from None
+            except httpx.HTTPError as error:
+                raise delivery_failure(guard, url, error) from None

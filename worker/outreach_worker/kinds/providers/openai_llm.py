@@ -1,29 +1,32 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 from jsonschema import SchemaError, validators
-from pydantic import Field
+from pydantic import Field, SecretStr
 
+from ...environment import HttpUrl
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, provider_config, writable_values
 from ..prompt_inputs import filled_template, prompt_inputs
 from .http_calls import call, json_object, provider_client, status_failure
-from .plugin import ProviderPlugin
-
-if TYPE_CHECKING:
-    from ...settings import Settings
+from .plugin import ProviderPlugin, ProviderSettings
 
 NAME = "openai_compatible_llm"
 ENRICHER_KIND = "ai_prompt"
-ENVIRONMENT = {"LLM_BASE_URL": "llm_base_url", "LLM_API_KEY": "llm_api_key"}
+ENVIRONMENT = {"LLM_BASE_URL": "base_url", "LLM_API_KEY": "api_key"}
 SERVICE = "llm"
 COMPLETIONS_PATH = "/chat/completions"
 TIMEOUT_SECONDS = 180
 RESPONSE_FORMAT_NAME = "response"
+
+
+class LlmSettings(ProviderSettings):
+    base_url: HttpUrl
+    api_key: SecretStr
 
 
 class LlmConfig(ContractModel):
@@ -92,8 +95,8 @@ class LlmEnricher:
         self._client = client
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> LlmEnricher:
-        return cls(settings.llm_base_url, settings.llm_api_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
+    def from_settings(cls, settings: LlmSettings) -> LlmEnricher:
+        return cls(settings.base_url, settings.api_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
 
     def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
         config = provider_config(LlmConfig, enricher)
@@ -114,4 +117,4 @@ class LlmEnricher:
         return {"values": writable_values(output, enricher.writes)}
 
 
-PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, ENVIRONMENT, LlmEnricher.from_settings)
+PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, LlmSettings, ENVIRONMENT, LlmEnricher.from_settings)

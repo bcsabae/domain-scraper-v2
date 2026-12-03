@@ -1,29 +1,24 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 import httpx
-from pydantic import Field
+from pydantic import Field, SecretStr
 
+from ...environment import HttpUrl
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, company_of, provider_config
 from ..job_context import optional_context_part
-from ..values import present
+from ..registry_result import RegistryResult
+from ..values import has_value, present
 from .http_calls import call, json_object, provider_client, status_failure
-from .plugin import ProviderPlugin
-
-if TYPE_CHECKING:
-    from ...settings import Settings
+from .plugin import ProviderPlugin, ProviderSettings
 
 NAME = "hu_beszamolo"
 ENRICHER_KIND = "registry"
-ENVIRONMENT = {
-    "BESZAMOLO_URL": "registry_url",
-    "BESZAMOLO_USER": "registry_user",
-    "BESZAMOLO_PASSWORD": "registry_password",
-}
+ENVIRONMENT = {"BESZAMOLO_URL": "url", "BESZAMOLO_USER": "user", "BESZAMOLO_PASSWORD": "password"}
 SERVICE = "registry"
 COUNTRY = "HU"
 SOURCE_URL = "https://e-beszamolo.im.gov.hu"
@@ -33,10 +28,18 @@ REG_KIND = "reg"
 TAX_KIND = "tax"
 REGISTRATION_NUMBER_KEY = "RegistrationNumber"
 TAX_NUMBER_KEY = "TaxNumber"
+COMPANY_NUMBER_KEYS = {REG_KIND: "reg_no", TAX_KIND: "tax_no"}
+RECORD_NUMBER_KEYS = {REG_KIND: REGISTRATION_NUMBER_KEY, TAX_KIND: TAX_NUMBER_KEY}
 NOT_FOUND_STATUSES = frozenset({404, 422})
 _WHOLE_NUMBER = re.compile(r"^-?\d+$")
 _NON_DIGITS = re.compile(r"\D")
 _SPACES = re.compile(r"[\s\u00a0]")
+
+
+class RegistrySettings(ProviderSettings):
+    url: HttpUrl
+    user: str
+    password: SecretStr
 
 
 class BeszamoloConfig(ContractModel):
@@ -54,11 +57,14 @@ def registry_value(value: Any) -> Any:
     return value
 
 
+def number_text(value: Any) -> str | None:
+    return str(value).strip() if has_value(value) else None
+
+
 def lookup_query(kind: str, company: dict[str, Any], tax_digits: int) -> str | None:
     if kind == REG_KIND:
-        reg_no = str(company.get("reg_no") or "").strip()
-        return reg_no or None
-    digits = _NON_DIGITS.sub("", str(company.get("tax_no") or ""))
+        return number_text(company.get(COMPANY_NUMBER_KEYS[REG_KIND]))
+    digits = _NON_DIGITS.sub("", str(company.get(COMPANY_NUMBER_KEYS[TAX_KIND]) or ""))
     return digits[:tax_digits] if len(digits) >= tax_digits else None
 
 
@@ -66,20 +72,27 @@ def mapped_values(record: dict[str, Any], field_map: dict[str, str]) -> dict[str
     return present({field: registry_value(record.get(key)) for key, field in field_map.items()})
 
 
-def identifier(company: dict[str, Any], record: dict[str, Any], company_key: str, record_key: str) -> str | None:
-    value = company.get(company_key) or record.get(record_key)
-    return str(value).strip() if value else None
+def identifier(company: dict[str, Any], record: dict[str, Any], kind: str) -> str | None:
+    return number_text(company.get(COMPANY_NUMBER_KEYS[kind])) or number_text(record.get(RECORD_NUMBER_KEYS[kind]))
 
 
-def registry_data(company: dict[str, Any], record: dict[str, Any], field_map: dict[str, str]) -> dict[str, Any]:
-    return present(
-        {
-            "country": COUNTRY,
-            "source_url": SOURCE_URL,
-            "tax_no": identifier(company, record, "tax_no", TAX_NUMBER_KEY),
-            "reg_no": identifier(company, record, "reg_no", REGISTRATION_NUMBER_KEY),
-            "values": mapped_values(record, field_map),
-        }
+def cache_keys(company: dict[str, Any], record: dict[str, Any], found_by: str) -> dict[str, str]:
+    looked_up = {found_by: number_text(company.get(COMPANY_NUMBER_KEYS[found_by]))}
+    stated = {kind: number_text(record.get(key)) for kind, key in RECORD_NUMBER_KEYS.items()}
+    return present(looked_up | present(stated))
+
+
+def registry_result(
+    company: dict[str, Any], record: dict[str, Any], field_map: dict[str, str], found_by: str | None
+) -> RegistryResult:
+    identifiers = {COMPANY_NUMBER_KEYS[kind]: identifier(company, record, kind) for kind in COMPANY_NUMBER_KEYS}
+    return RegistryResult(
+        country=COUNTRY,
+        source_url=SOURCE_URL,
+        identifiers=present(identifiers),
+        values=mapped_values(record, field_map),
+        record=None if found_by is None else record,
+        cache_keys={} if found_by is None else cache_keys(company, record, found_by),
     )
 
 
@@ -90,20 +103,20 @@ class BeszamoloRegistry:
         self._client = client
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> BeszamoloRegistry:
-        password = settings.registry_password.get_secret_value()
-        return cls(settings.registry_url, settings.registry_user, password, provider_client(TIMEOUT_SECONDS))
+    def from_settings(cls, settings: RegistrySettings) -> BeszamoloRegistry:
+        password = settings.password.get_secret_value()
+        return cls(settings.url, settings.user, password, provider_client(TIMEOUT_SECONDS))
 
-    def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
+    def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> RegistryResult:
         config = provider_config(BeszamoloConfig, enricher)
         company = company_of(job)
         cached = optional_context_part(job, "registry_cache", dict[str, Any], "registry_cache")
         if cached and mapped_values(cached, config.field_map):
-            return registry_data(company, cached, config.field_map)
-        record = self._lookup(config, company)
-        return registry_data(company, record, config.field_map) | {"record": record}
+            return registry_result(company, cached, config.field_map, None)
+        found_by, record = self._lookup(config, company)
+        return registry_result(company, record, config.field_map, found_by)
 
-    def _lookup(self, config: BeszamoloConfig, company: dict[str, Any]) -> dict[str, Any]:
+    def _lookup(self, config: BeszamoloConfig, company: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         queries = [
             (kind, query)
             for kind in dict.fromkeys(config.lookup_order)
@@ -117,7 +130,7 @@ class BeszamoloRegistry:
             if response.status_code == 200:
                 record = json_object(response, SERVICE)
                 if mapped_values(record, config.field_map):
-                    return record
+                    return kind, record
                 continue
             if response.status_code in NOT_FOUND_STATUSES:
                 continue
@@ -130,4 +143,4 @@ class BeszamoloRegistry:
         raise JobFailure("registry_result_empty", retry=False)
 
 
-PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, ENVIRONMENT, BeszamoloRegistry.from_settings)
+PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, RegistrySettings, ENVIRONMENT, BeszamoloRegistry.from_settings)

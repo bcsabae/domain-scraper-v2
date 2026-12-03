@@ -10,15 +10,41 @@ from .config import EngineConfig, PageClassificationConfig
 from .models import Page
 
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
-FILE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "ico", "css", "js", "pdf")
+_EXTENSION_TAIL = re.compile(r"[a-zA-Z0-9]*")
+FILE_EXTENSIONS = (
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "svg",
+    "webp",
+    "avif",
+    "ico",
+    "bmp",
+    "tif",
+    "tiff",
+    "css",
+    "js",
+    "pdf",
+    "woff",
+    "woff2",
+    "ttf",
+    "otf",
+    "eot",
+    "mp4",
+    "webm",
+    "mp3",
+    "zip",
+)
 
 
-def is_email(candidate: str) -> bool:
-    return candidate.rsplit(".", 1)[-1].lower() not in FILE_EXTENSIONS
+def is_file_name(match: re.Match[str]) -> bool:
+    extension = match.group().rsplit(".", 1)[-1] + _EXTENSION_TAIL.match(match.string, match.end()).group()
+    return extension.lower() in FILE_EXTENSIONS
 
 
 def page_emails(html: str) -> list[str]:
-    return list(dict.fromkeys(email for email in _EMAIL_RE.findall(html) if is_email(email)))
+    return list(dict.fromkeys(match.group() for match in _EMAIL_RE.finditer(html) if not is_file_name(match)))
 
 
 def parse_page(url: str, depth: int, html: str, fetched_at: datetime, config: EngineConfig) -> Page:

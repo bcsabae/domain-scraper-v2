@@ -1,6 +1,14 @@
-import trafilatura
+import warnings
+
+from urllib3.exceptions import DependencyWarning
 
 from intel_framework import CrawlResult, EngineConfig
+
+SOCKS_SUPPORT_MODULE = r"urllib3\.contrib\.socks"
+
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", category=DependencyWarning, module=SOCKS_SUPPORT_MODULE)
+    import trafilatura
 
 _TARGET_TYPES = ("home", "about", "contact", "imprint")
 

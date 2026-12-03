@@ -1,13 +1,25 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import threading
-from collections.abc import Callable
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from .environment import SettingsError
+from .settings import load_health_settings
+
 HEALTH_PATH = "/health"
 SERVE_POLL_SECONDS = 0.05
+PROBE_FLAG = "--probe"
+PROBE_TIMEOUT_SECONDS = 4
+HEALTHY_STATUS = 200
+EXIT_HEALTHY = 0
+EXIT_UNHEALTHY = 1
+EXIT_USAGE = 2
 
 HealthReport = Callable[[], tuple[bool, dict[str, Any]]]
 
@@ -55,3 +67,27 @@ class HealthServer:
     def stop(self) -> None:
         self._server.shutdown()
         self._server.server_close()
+
+
+def probe(environ: Mapping[str, str]) -> int:
+    try:
+        settings = load_health_settings(environ)
+    except SettingsError:
+        return EXIT_UNHEALTHY
+    url = f"http://{settings.health_host}:{settings.health_port}{HEALTH_PATH}"
+    try:
+        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as response:
+            return EXIT_HEALTHY if response.status == HEALTHY_STATUS else EXIT_UNHEALTHY
+    except OSError:
+        return EXIT_UNHEALTHY
+
+
+def main(arguments: Sequence[str], environ: Mapping[str, str]) -> int:
+    if list(arguments) != [PROBE_FLAG]:
+        print(f"usage: python -m outreach_worker.health {PROBE_FLAG}", file=sys.stderr)
+        return EXIT_USAGE
+    return probe(environ)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:], os.environ))

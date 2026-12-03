@@ -9,10 +9,11 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+
+from .environment import HttpUrl, loaded
 
 JOB_KINDS = ("crawl", "backfill", "enrich", "registry", "send", "sync", "webhook", "purge")
 DEFAULT_CONCURRENCY = {"crawl": 2}
@@ -22,6 +23,13 @@ SERVICE_ROLE = "service_role"
 RENEWALS_PER_LEASE = 3
 RENEW_TIMEOUT_SHARE = 0.5
 MIN_LEASE_SECONDS = 30
+DEFAULT_HEALTH_HOST = "127.0.0.1"
+DEFAULT_HEALTH_PORT = 8080
+SHUTDOWN_RELEASE_SECONDS = 10
+SHUTDOWN_REPORT_JOIN_SECONDS = 5
+CONTAINER_STOP_SECONDS = 60
+
+HEALTH_ENVIRONMENT_FIELDS = {"HEALTH_HOST": "health_host", "HEALTH_PORT": "health_port"}
 
 ENVIRONMENT_FIELDS = {
     "SUPABASE_URL": "supabase_url",
@@ -35,14 +43,8 @@ ENVIRONMENT_FIELDS = {
     "LEASE_SECONDS": "lease_seconds",
     "POLL_SECONDS": "poll_seconds",
     "SHUTDOWN_GRACE_SECONDS": "shutdown_grace_seconds",
-    "HEALTH_HOST": "health_host",
-    "HEALTH_PORT": "health_port",
     "WORK_DIR": "work_dir",
-}
-
-
-class SettingsError(Exception):
-    pass
+} | HEALTH_ENVIRONMENT_FIELDS
 
 
 def default_worker_name() -> str:
@@ -82,10 +84,19 @@ def is_service_key(key: str) -> bool:
     return key.startswith(SERVICE_KEY_PREFIX) or _jwt_role(key) == SERVICE_ROLE
 
 
-class Settings(BaseModel):
+def shutdown_seconds(grace_seconds: float) -> float:
+    return grace_seconds + SHUTDOWN_RELEASE_SECONDS + SHUTDOWN_REPORT_JOIN_SECONDS
+
+
+class HealthSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    supabase_url: str
+    health_host: str = DEFAULT_HEALTH_HOST
+    health_port: int = Field(default=DEFAULT_HEALTH_PORT, ge=0, le=65535)
+
+
+class Settings(HealthSettings):
+    supabase_url: HttpUrl
     publishable_key: SecretStr
     worker_email: str = Field(min_length=3)
     worker_password: SecretStr
@@ -96,27 +107,7 @@ class Settings(BaseModel):
     lease_seconds: int = Field(default=300, ge=MIN_LEASE_SECONDS)
     poll_seconds: float = Field(default=5, gt=0)
     shutdown_grace_seconds: float = Field(default=30, ge=0)
-    health_host: str = "127.0.0.1"
-    health_port: int = Field(default=8080, ge=0, le=65535)
     work_dir: Path = Field(default_factory=default_work_dir)
-    registry_url: str | None = None
-    registry_user: str | None = None
-    registry_password: SecretStr | None = None
-    llm_base_url: str | None = None
-    llm_api_key: SecretStr | None = None
-    serpapi_key: SecretStr | None = None
-    google_client_id: str | None = None
-    google_client_secret: SecretStr | None = None
-
-    @field_validator("supabase_url", "registry_url", "llm_base_url")
-    @classmethod
-    def _http_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        parts = urlsplit(value)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError("must be an http(s) URL")
-        return value.rstrip("/")
 
     @field_validator("publishable_key")
     @classmethod
@@ -152,6 +143,16 @@ class Settings(BaseModel):
     def _concurrency_map(cls, value: object) -> object:
         return _parse_concurrency(value) if isinstance(value, str) else value
 
+    @field_validator("shutdown_grace_seconds")
+    @classmethod
+    def _shutdown_within_container_stop(cls, value: float) -> float:
+        if shutdown_seconds(value) >= CONTAINER_STOP_SECONDS:
+            raise ValueError(
+                f"grace + {SHUTDOWN_RELEASE_SECONDS} s releases + {SHUTDOWN_REPORT_JOIN_SECONDS} s final reports "
+                f"must stay under the container stop timeout of {CONTAINER_STOP_SECONDS} s"
+            )
+        return value
+
     @model_validator(mode="after")
     def _concurrency_for_claimed_kinds(self) -> Settings:
         extra = sorted(set(self.concurrency) - set(self.kinds))
@@ -170,39 +171,13 @@ class Settings(BaseModel):
     def renew_timeout(self) -> float:
         return self.renew_interval() * RENEW_TIMEOUT_SHARE
 
-    def require(self, *fields: str) -> None:
-        names = variable_names()
-        missing = [names[field] for field in fields if getattr(self, field) is None]
-        if missing:
-            raise SettingsError(f"missing settings for the registered handlers: {', '.join(missing)}")
-
-    def provider_secrets(self) -> list[str]:
+    def secret_values(self) -> list[str]:
         return [value.get_secret_value() for value in vars(self).values() if isinstance(value, SecretStr)]
 
 
-def environment_fields() -> dict[str, str]:
-    from .kinds.providers import PROVIDER_ENVIRONMENT
-
-    return ENVIRONMENT_FIELDS | PROVIDER_ENVIRONMENT
-
-
-def variable_names() -> dict[str, str]:
-    return {field: name for name, field in environment_fields().items()}
-
-
-def _describe(error: ValidationError) -> str:
-    names = variable_names()
-    lines = []
-    for item in error.errors(include_input=False, include_url=False):
-        location = item["loc"][0] if item["loc"] else ""
-        lines.append(f"{names.get(str(location), 'settings')}: {item['msg']}")
-    return "; ".join(lines)
-
-
 def load_settings(environ: Mapping[str, str]) -> Settings:
-    fields = environment_fields()
-    values = {field: environ[name] for name, field in fields.items() if environ.get(name, "").strip()}
-    try:
-        return Settings.model_validate(values)
-    except ValidationError as error:
-        raise SettingsError(_describe(error)) from None
+    return loaded(Settings, environ, ENVIRONMENT_FIELDS)
+
+
+def load_health_settings(environ: Mapping[str, str]) -> HealthSettings:
+    return loaded(HealthSettings, environ, HEALTH_ENVIRONMENT_FIELDS)

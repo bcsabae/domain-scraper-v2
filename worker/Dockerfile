@@ -7,9 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    WORK_DIR=/var/lib/outreach-worker/jobs \
-    HEALTH_HOST=127.0.0.1 \
-    HEALTH_PORT=8080
+    WORK_DIR=/var/lib/outreach-worker/jobs
 
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m virtualenv --no-periodic-update --no-setuptools --no-wheel /opt/venv \
@@ -26,6 +24,6 @@ COPY crawl_job.py ./
 USER pwuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import os, sys, urllib.request; sys.exit(0 if urllib.request.urlopen(f\"http://{os.environ.get('HEALTH_HOST') or '127.0.0.1'}:{os.environ.get('HEALTH_PORT') or '8080'}/health\", timeout=4).status == 200 else 1)"]
+    CMD ["python", "-m", "outreach_worker.health", "--probe"]
 
 ENTRYPOINT ["python", "-m", "outreach_worker"]

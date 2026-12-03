@@ -1,0 +1,12 @@
+services:
+  registry:
+    build:
+      context: ../beszamoloscraper
+    env_file:
+      - ../beszamoloscraper/.env
+    init: true
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

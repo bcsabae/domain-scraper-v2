@@ -440,7 +440,7 @@ def test_any_httpx_error_is_transient(api, mock):
         api.claim_jobs(["crawl"], 1, "box-1", 300)
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 404])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 404])
 def test_auth_server_trouble_at_login_is_transient(api, status):
     with respx.mock() as router:
         router.post(TOKEN_URL).mock(return_value=httpx.Response(status, json={"error_code": "over_request_rate_limit"}))

@@ -5,6 +5,7 @@ import binascii
 import html
 from datetime import UTC, datetime
 from email.errors import HeaderParseError
+from email.header import decode_header, make_header
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import getaddresses
@@ -79,11 +80,24 @@ def addresses(value: str) -> list[str]:
     return [address.lower() for _, address in getaddresses([value]) if "@" in address]
 
 
-def internal_time(message: dict[str, Any]) -> str | None:
+def header_text(value: str) -> str:
+    try:
+        decoded = str(make_header(decode_header(value)))
+    except (HeaderParseError, LookupError, UnicodeDecodeError):
+        decoded = value
+    return " ".join(decoded.split())
+
+
+def internal_millis(message: dict[str, Any]) -> int | None:
     millis = str(message.get("internalDate") or "")
-    if not millis.isdigit():
+    return int(millis) if millis.isdigit() else None
+
+
+def internal_time(message: dict[str, Any]) -> str | None:
+    millis = internal_millis(message)
+    if millis is None:
         return None
-    return datetime.fromtimestamp(int(millis) / MILLIS_PER_SECOND, UTC).isoformat()
+    return datetime.fromtimestamp(millis / MILLIS_PER_SECOND, UTC).isoformat()
 
 
 def part_charset(part: dict[str, Any]) -> str:

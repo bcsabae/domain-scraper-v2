@@ -7,12 +7,12 @@ import httpx
 import pytest
 import respx
 
+from outreach_worker.environment import SettingsError
 from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.registry import registry_handler
-from outreach_worker.settings import SettingsError
 from tests.kind_fakes import HandlerApi, handler_control
-from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_settings
+from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
 from tests.worker_fakes import make_job
 
 LOOKUP_URL = f"{PROVIDER_ENVIRONMENT['BESZAMOLO_URL']}/lookup"
@@ -66,7 +66,7 @@ def registry_job(company=COMPANY, config=PACK_CONFIG, writes=PACK_WRITES, cache=
 
 def run(job, tmp_path: Path) -> tuple[dict, HandlerApi]:
     api = HandlerApi()
-    result = registry_handler(provider_settings())(job, handler_control(api, tmp_path))
+    result = registry_handler(provider_setup())(job, handler_control(api, tmp_path))
     return result, api
 
 
@@ -80,7 +80,7 @@ def saved_data(api: HandlerApi) -> dict:
 def failure_of(job, tmp_path: Path) -> tuple[JobFailure, HandlerApi]:
     api = HandlerApi()
     with pytest.raises(JobFailure) as raised:
-        registry_handler(provider_settings())(job, handler_control(api, tmp_path))
+        registry_handler(provider_setup())(job, handler_control(api, tmp_path))
     return raised.value, api
 
 
@@ -98,9 +98,44 @@ def test_reg_lookup_saves_mapped_values_limited_to_writes(tmp_path: Path) -> Non
         "tax_no": "14464267-2-07",
         "reg_no": "07-09-015197",
         "record": REGISTRY_ANSWER,
+        "cache_keys": {"reg": "07-09-015197", "tax": "14464267-2-07"},
         "values": EXPECTED_VALUES,
     }
     assert result == {"source": "registry", "fields": sorted(EXPECTED_VALUES)}
+
+
+UNSTATED_NUMBERS = {
+    key: value for key, value in REGISTRY_ANSWER.items() if key not in ("RegistrationNumber", "TaxNumber")
+}
+
+
+@respx.mock
+def test_a_reg_miss_then_tax_hit_caches_only_under_the_tax_number(tmp_path: Path) -> None:
+    route = respx.get(LOOKUP_URL)
+    route.side_effect = [httpx.Response(404), httpx.Response(200, json=UNSTATED_NUMBERS)]
+    company = COMPANY | {"reg_no": "01-09-999999"}
+    _, api = run(registry_job(company=company), tmp_path)
+    data = saved_data(api)
+    assert data["cache_keys"] == {"tax": "14464267-2-07"}
+    assert (data["tax_no"], data["reg_no"]) == ("14464267-2-07", "01-09-999999")
+
+
+@respx.mock
+def test_numbers_the_record_states_are_cached_too(tmp_path: Path) -> None:
+    route = respx.get(LOOKUP_URL)
+    route.side_effect = [
+        httpx.Response(404),
+        httpx.Response(200, json=REGISTRY_ANSWER | {"TaxNumber": " 14464267-2-07 "}),
+    ]
+    _, api = run(registry_job(company=COMPANY | {"reg_no": "01-09-999999", "tax_no": "14464267 2 07"}), tmp_path)
+    assert saved_data(api)["cache_keys"] == {"tax": "14464267-2-07", "reg": "07-09-015197"}
+
+
+@respx.mock
+def test_a_reg_hit_without_stated_numbers_caches_under_the_company_reg_number(tmp_path: Path) -> None:
+    respx.get(LOOKUP_URL).mock(return_value=httpx.Response(200, json=UNSTATED_NUMBERS))
+    _, api = run(registry_job(), tmp_path)
+    assert saved_data(api)["cache_keys"] == {"reg": "07-09-015197"}
 
 
 @pytest.mark.parametrize("status", [404, 422])
@@ -207,7 +242,7 @@ def test_a_refused_save_fails_without_retry(tmp_path: Path) -> None:
     respx.get(LOOKUP_URL).mock(return_value=httpx.Response(200, json=REGISTRY_ANSWER))
     api = HandlerApi(rpc_results={"save_registry_result": Invalid("field_not_writable", "revenue")})
     with pytest.raises(JobFailure) as raised:
-        registry_handler(provider_settings())(registry_job(), handler_control(api, tmp_path))
+        registry_handler(provider_setup())(registry_job(), handler_control(api, tmp_path))
     assert (raised.value.reason, raised.value.retry) == ("field_not_writable: revenue", False)
 
 
@@ -238,9 +273,9 @@ def test_missing_enricher_fails(tmp_path: Path) -> None:
 
 def test_factory_needs_the_registry_settings() -> None:
     with pytest.raises(SettingsError, match="BESZAMOLO_URL, BESZAMOLO_PASSWORD"):
-        registry_handler(provider_settings(BESZAMOLO_URL="", BESZAMOLO_PASSWORD=""))
+        registry_handler(provider_setup(BESZAMOLO_URL="", BESZAMOLO_PASSWORD=""))
     with pytest.raises(SettingsError, match="BESZAMOLO_PASSWORD, BESZAMOLO_URL, BESZAMOLO_USER"):
-        registry_handler(provider_settings(BESZAMOLO_URL="", BESZAMOLO_USER="", BESZAMOLO_PASSWORD=""))
+        registry_handler(provider_setup(BESZAMOLO_URL="", BESZAMOLO_USER="", BESZAMOLO_PASSWORD=""))
 
 
 @respx.mock

@@ -12,7 +12,7 @@ from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds.gmail_sync import sync_handler
 from tests.gmail_fakes import API, SECRET_REF, SENDER_EMAIL, STORED_TOKEN, gmail_message, mail_account, mock_login
 from tests.kind_fakes import HandlerApi, handler_control
-from tests.provider_fakes import provider_settings
+from tests.provider_fakes import provider_setup
 from tests.worker_fakes import make_job
 
 OTHER_IDENTITY = "sales@agency.example"
@@ -64,7 +64,7 @@ def sync_job(cursor: str | None = None, identities: list[dict] = IDENTITIES):
 def run(job, tmp_path: Path, api: HandlerApi) -> dict:
     api.secrets[SECRET_REF] = STORED_TOKEN
     api.rpc_results["save_messages"] = 1
-    return sync_handler(provider_settings())(job, handler_control(api, tmp_path))
+    return sync_handler(provider_setup())(job, handler_control(api, tmp_path))
 
 
 def saves(api: HandlerApi) -> list[dict]:
@@ -200,16 +200,17 @@ def test_mailbox_without_identities_completes_with_the_new_cursor(tmp_path: Path
     assert saves(api) == []
 
 
+@pytest.mark.parametrize(("code", "retry"), [("provider_message_id_required", False), ("send_in_progress", True)])
 @respx.mock
-def test_a_refused_save_fails_without_retry(tmp_path: Path) -> None:
+def test_a_refused_save_fails_and_retries_only_a_transient_refusal(tmp_path: Path, code: str, retry: bool) -> None:
     mock_login(respx.mock)
     mock_messages(respx.mock)
     respx.get(f"{API}/messages").mock(return_value=listing(["m-reply"]))
     api = HandlerApi(secrets={SECRET_REF: STORED_TOKEN})
-    api.rpc_results["save_messages"] = Invalid("provider_message_id_required")
+    api.rpc_results["save_messages"] = Invalid(code)
     with pytest.raises(JobFailure) as raised:
-        sync_handler(provider_settings())(sync_job(identities=IDENTITIES[:1]), handler_control(api, tmp_path))
-    assert (raised.value.reason, raised.value.retry) == ("provider_message_id_required", False)
+        sync_handler(provider_setup())(sync_job(identities=IDENTITIES[:1]), handler_control(api, tmp_path))
+    assert (raised.value.reason, raised.value.retry) == (code, retry)
 
 
 @respx.mock
@@ -221,7 +222,7 @@ def test_cancelled_sync_stops_before_fetching_messages(tmp_path: Path) -> None:
     control = handler_control(api, tmp_path)
     control.cancelled.set()
     with pytest.raises(JobCancelled):
-        sync_handler(provider_settings())(sync_job(), control)
+        sync_handler(provider_setup())(sync_job(), control)
     assert not fetch.called
     assert saves(api) == []
 

@@ -10,12 +10,12 @@ import respx
 
 from intel_framework import CrawlResult, write_pages
 from intel_framework.models import Page
+from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
-from outreach_worker.settings import SettingsError
 from tests.kind_fakes import HandlerApi, handler_control
 from tests.pack import SEED_SQL
-from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_settings
+from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
 from tests.worker_fakes import make_job
 
 COMPLETIONS_URL = f"{PROVIDER_ENVIRONMENT['LLM_BASE_URL']}/chat/completions"
@@ -85,7 +85,7 @@ def ai_job(config=CONFIG, writes=WRITES, run="default", company=None):
 
 def run(job, tmp_path: Path, stored_pages: bytes = b"") -> dict:
     api = HandlerApi(objects={RAW_PATH: stored_pages})
-    return enrich_handler(provider_settings())(job, handler_control(api, tmp_path / "work"))
+    return enrich_handler(provider_setup())(job, handler_control(api, tmp_path / "work"))
 
 
 def failure_of(job, tmp_path: Path, stored_pages: bytes = b"") -> JobFailure:
@@ -157,7 +157,7 @@ def test_inputs_needing_a_crawl_fail_without_one(tmp_path: Path, inputs: list[st
 def test_missing_raw_file_fails_without_retry(tmp_path: Path) -> None:
     api = HandlerApi()
     with pytest.raises(JobFailure) as raised:
-        enrich_handler(provider_settings())(ai_job(), handler_control(api, tmp_path))
+        enrich_handler(provider_setup())(ai_job(), handler_control(api, tmp_path))
     assert (raised.value.reason, raised.value.retry) == (f"raw_file_not_found: {RAW_PATH}", False)
 
 
@@ -216,13 +216,13 @@ def test_invalid_response_schema_fails_without_retry(tmp_path: Path, stored_page
 
 def test_enrich_factory_needs_some_provider_and_complete_llm_settings() -> None:
     with pytest.raises(SettingsError, match="providers: LLM_API_KEY, LLM_BASE_URL, SERPAPI_KEY"):
-        enrich_handler(provider_settings(LLM_BASE_URL="", LLM_API_KEY="", SERPAPI_KEY=""))
+        enrich_handler(provider_setup(LLM_BASE_URL="", LLM_API_KEY="", SERPAPI_KEY=""))
     with pytest.raises(SettingsError, match="LLM_API_KEY"):
-        enrich_handler(provider_settings(LLM_API_KEY=""))
+        enrich_handler(provider_setup(LLM_API_KEY=""))
 
 
 def test_provider_without_settings_fails_its_jobs(tmp_path: Path) -> None:
-    handler = enrich_handler(provider_settings(LLM_BASE_URL="", LLM_API_KEY=""))
+    handler = enrich_handler(provider_setup(LLM_BASE_URL="", LLM_API_KEY=""))
     with pytest.raises(JobFailure) as raised:
         handler(ai_job(), handler_control(HandlerApi(), tmp_path))
     assert (raised.value.reason, raised.value.retry) == ("provider_not_configured: openai_compatible_llm", False)

@@ -4,8 +4,8 @@ from typing import Any
 
 from ..handlers import JobControl
 from ..models import ContractModel, Job
-from ..settings import Settings
 from .job_context import optional_context_part
+from .kind_setup import KindSetup
 from .mail_format import addresses, headers_of, internal_time, plain_text
 from .providers import gmail
 from .providers.gmail import GmailAccess, GmailNotFound, Mailbox, mail_account_of
@@ -109,6 +109,10 @@ def sync_item(message: dict[str, Any], identity_email: str) -> dict[str, Any] | 
     return present(item, KEPT_EVEN_IF_EMPTY)
 
 
+def cursor_saved_by(identity: SenderIdentity, identities: list[SenderIdentity], cursor: str | None) -> str | None:
+    return cursor if identity is identities[-1] else None
+
+
 def save_identity_messages(
     job: Job, control: JobControl, identity: SenderIdentity, messages: list[dict[str, Any]], cursor: str | None
 ) -> int:
@@ -139,11 +143,11 @@ class SyncHandler:
         ids, cursor, full = changed_message_ids(mailbox, account.sync_cursor)
         messages = fetched_messages(mailbox, ids, control)
         saved = sum(
-            save_identity_messages(job, control, identity, messages, cursor if identity is identities[-1] else None)
+            save_identity_messages(job, control, identity, messages, cursor_saved_by(identity, identities, cursor))
             for identity in identities
         )
         return {"messages": len(messages), "saved": saved, "cursor": cursor, "full_sync": full}
 
 
-def sync_handler(settings: Settings) -> SyncHandler:
-    return SyncHandler(gmail.PLUGIN.built(settings))
+def sync_handler(setup: KindSetup) -> SyncHandler:
+    return SyncHandler(gmail.PLUGIN.required(setup))

@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(6);
+select plan(8);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -33,5 +33,7 @@ select throws_ok(format($$select api_v1.release_job(%L, 'w1:a')$$, :'job'), '425
 select tests.as_admin();
 select is((select count(*)::int from core.activities where type = 'job.dead'), 0, 'a released job is never dead');
 
+select ok(private.release_delay('send') >= interval '1 minute', 'a released send waits a little, so the mailbox can index a mail that may already be out');
+select is(private.release_delay('crawl'), interval '0', 'other kinds are requeued at once');
 select * from finish();
 rollback;

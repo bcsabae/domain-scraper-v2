@@ -22,6 +22,11 @@ def hard_exit(code: int) -> None:
     os._exit(code)
 
 
+def sleep_then_return(seconds: float, value: str) -> str:
+    time.sleep(seconds)
+    return value
+
+
 def sleep_forever() -> None:
     while True:
         time.sleep(1)

@@ -83,10 +83,10 @@ def _path_key(url: str) -> str:
 
 
 def _fetch_candidate(
-    url: str, depth: int, crawl: CrawlConfig, policy: NetworkPolicy, report: CrawlReport
+    url: str, depth: int, crawl: CrawlConfig, policy: NetworkPolicy, browser_start_seconds: float, report: CrawlReport
 ) -> Fetched | None:
     try:
-        return fetch(url, crawl, policy)
+        return fetch(url, crawl, policy, browser_start_seconds)
     except FetchError as exc:
         report.failed_pages.append(FailedPage(url=url, depth=depth, reason=str(exc) or "unknown error"))
         return None
@@ -109,7 +109,7 @@ def _pause(crawl: CrawlConfig) -> None:
     time.sleep(random.randint(delay_min, delay_max) / 1000)
 
 
-def crawl(url: str, config: EngineConfig, policy: NetworkPolicy) -> CrawlReport:
+def crawl(url: str, config: EngineConfig, policy: NetworkPolicy, browser_start_seconds: float) -> CrawlReport:
     cfg = config.crawl
     seed = normalise_seed(url)
     seed_host = urlparse(seed).netloc
@@ -122,7 +122,7 @@ def crawl(url: str, config: EngineConfig, policy: NetworkPolicy) -> CrawlReport:
         if candidate is None:
             break
         requested, depth = candidate
-        fetched = _fetch_candidate(requested, depth, cfg, policy, report)
+        fetched = _fetch_candidate(requested, depth, cfg, policy, browser_start_seconds, report)
         if fetched is None:
             continue
         landed = _landing_url(requested, fetched, frontier)

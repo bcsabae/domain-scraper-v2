@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from .backoff import Backoff
-from .errors import ApiError, ApiUnavailable, Invalid, LeaseLost
+from .errors import ApiError, ApiUnavailable, LeaseLost
 from .failures import describe_exception, failure_text
-from .handlers import Handler, JobCancelled, JobControl, JobFailure
+from .handlers import Handler, JobCancelled, JobControl, JobFailure, is_final_refusal
 from .lease import LeaseEvents, LeaseKeeper, LeaseTiming
 from .models import Job
 from .ports import JobApi, QueueApi
@@ -139,9 +139,8 @@ class JobRun:
         except (LeaseLost, ApiUnavailable):
             raise
         except ApiError as refusal:
-            permanent = isinstance(refusal, Invalid)
             log.error("job %s: result refused (%s); failing it", self.job.id, refusal.code)
-            self._fail(failure_text(str(refusal), self._redact), not permanent)
+            self._fail(failure_text(str(refusal), self._redact), not is_final_refusal(refusal))
 
     def _claim_settlement(self) -> bool:
         with self._lock:

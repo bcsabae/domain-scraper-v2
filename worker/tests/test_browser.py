@@ -12,7 +12,13 @@ from intel_framework import (
     run_crawl_isolated,
 )
 from intel_framework.browser import navigate, open_page
-from intel_framework.fetching import FetchError, fetch_playwright, fetch_playwright_isolated
+from intel_framework.fetching import (
+    BROWSER_START_SECONDS,
+    FetchError,
+    browser_deadline_seconds,
+    fetch_playwright,
+    fetch_playwright_isolated,
+)
 from intel_framework.guard_proxy import DestinationRefused, GuardProxy
 from tests import isolation_targets
 from tests.pack import pack_profile, pack_signals
@@ -38,9 +44,13 @@ CAMPAIGN_PROFILE = {"crawl": {"request_delay_ms": [0, 0], "max_pages": 20}}
 CRAWL = pack_config().crawl
 
 
-def run_job(url, tmp_path, profile=CAMPAIGN_PROFILE, policy=ALLOW_LOCAL):
+TEST_BROWSER_START_SECONDS = 2
+PROCESS_SLACK_SECONDS = 5
+
+
+def run_job(url, tmp_path, profile=CAMPAIGN_PROFILE, policy=ALLOW_LOCAL, browser_start_seconds=BROWSER_START_SECONDS):
     context = {"default": pack_profile(), "profile": profile, "secret_refs": {}}
-    return run_crawl_job(url, context, {}, pack_signals(), tmp_path, OBJECT_PREFIX, policy)
+    return run_crawl_job(url, context, {}, pack_signals(), tmp_path, OBJECT_PREFIX, policy, browser_start_seconds)
 
 
 @pytest.fixture(scope="module")
@@ -152,12 +162,13 @@ def test_screenshot_failure_is_recorded_without_failing_the_run(serve_site, tmp_
     assert [(error.kind, error.url) for error in outcome.stats.screenshot_errors] == [("home", url + "/")]
 
 
-def test_wedged_page_is_killed_and_recorded(serve_site, tmp_path):
+def test_wedged_page_is_killed_within_its_deadline_and_recorded(serve_site, tmp_path):
     url = serve_site({"/": site_route("wedged.html")})
     profile = {"crawl": {**CAMPAIGN_PROFILE["crawl"], "page_load_wait": "commit", "request_timeout": 1}}
+    deadline = browser_deadline_seconds(pack_config(profile).crawl, TEST_BROWSER_START_SECONDS)
     started = time.monotonic()
-    outcome = run_job(url, tmp_path, profile)
-    assert time.monotonic() - started < 30
+    outcome = run_job(url, tmp_path, profile, browser_start_seconds=TEST_BROWSER_START_SECONDS)
+    assert time.monotonic() - started < deadline + PROCESS_SLACK_SECONDS
     assert outcome.status == "empty"
     assert [f.reason for f in outcome.stats.failed_pages] == ["playwright timed out"]
 

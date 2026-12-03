@@ -19,7 +19,7 @@ from .lease import LeaseTiming
 from .models import Job
 from .ports import JobApi, QueueApi
 from .runs import JobRun, RunHooks, RunSettings
-from .settings import Settings
+from .settings import SHUTDOWN_RELEASE_SECONDS, SHUTDOWN_REPORT_JOIN_SECONDS, Settings
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +27,6 @@ HEALTHY_POLL_FACTOR = 3
 MAX_CLAIM_BACKOFF_SECONDS = 60
 MAX_REPORT_BACKOFF_SECONDS = 30
 HOLDER_SUFFIX_BYTES = 4
-SHUTDOWN_RELEASE_SECONDS = 10
-SHUTDOWN_REPORT_JOIN_SECONDS = 5
 INVALID_CLAIMED_JOB = "invalid_claimed_job"
 
 

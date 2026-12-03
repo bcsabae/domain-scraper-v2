@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from outreach_worker.settings import Settings, load_settings
+from outreach_worker.kinds.kind_setup import KindSetup
+from outreach_worker.redaction import Redactor
+from outreach_worker.settings import load_settings
 
 BASE_ENVIRONMENT = {
     "SUPABASE_URL": "http://127.0.0.1:54321",
@@ -24,9 +26,9 @@ PROVIDER_ENVIRONMENT = {
 }
 
 
-def provider_settings(**overrides: str) -> Settings:
-    environment = BASE_ENVIRONMENT | PROVIDER_ENVIRONMENT | overrides
-    return load_settings({key: value for key, value in environment.items() if value})
+def provider_setup(**overrides: str) -> KindSetup:
+    environment = {key: value for key, value in (BASE_ENVIRONMENT | PROVIDER_ENVIRONMENT | overrides).items() if value}
+    return KindSetup(load_settings(environment), environment, Redactor())
 
 
 def enricher(kind: str, config: dict[str, Any], writes: list[str]) -> dict[str, Any]:

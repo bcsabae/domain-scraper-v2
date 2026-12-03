@@ -5,17 +5,13 @@ from typing import Any
 import httpx
 
 from ...handlers import JobFailure
+from ...transport import is_transient
 
-RETRIED_STATUSES = frozenset({408, 429})
 AUTH_STATUSES = frozenset({401, 403})
 
 
 def provider_client(timeout: float) -> httpx.Client:
     return httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False)
-
-
-def is_transient(status: int) -> bool:
-    return status in RETRIED_STATUSES or status >= 500
 
 
 def status_failure(service: str, status: int) -> JobFailure:
@@ -33,7 +29,7 @@ def unreachable(service: str, error: Exception) -> JobFailure:
 def call(client: httpx.Client, service: str, method: str, url: str, **options: Any) -> httpx.Response:
     try:
         return client.request(method, url, **options)
-    except httpx.TransportError as error:
+    except httpx.HTTPError as error:
         raise unreachable(service, error) from None
 
 

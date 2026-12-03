@@ -1,25 +1,22 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, provider_config
 from ..values import has_value, present
 from .http_calls import call, json_object, provider_client, status_failure
-from .plugin import ProviderPlugin
-
-if TYPE_CHECKING:
-    from ...settings import Settings
+from .plugin import ProviderPlugin, ProviderSettings
 
 NAME = "serpapi_maps"
 ENRICHER_KIND = "maps"
-ENVIRONMENT = {"SERPAPI_KEY": "serpapi_key"}
+ENVIRONMENT = {"SERPAPI_KEY": "api_key"}
 SERVICE = "serpapi"
 DEFAULT_ZOOM = 13
 SEARCH_URL = "https://serpapi.com/search.json"
@@ -43,6 +40,10 @@ PROFILE_HOSTS = {
     "business.site": "other",
     "sites.google.com": "other",
 }
+
+
+class MapsSettings(ProviderSettings):
+    api_key: SecretStr
 
 
 class MapsConfig(ContractModel):
@@ -134,8 +135,8 @@ class MapsSearch:
         self._client = client
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> MapsSearch:
-        return cls(settings.serpapi_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
+    def from_settings(cls, settings: MapsSettings) -> MapsSearch:
+        return cls(settings.api_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
 
     def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
         config = provider_config(MapsConfig, enricher)
@@ -165,4 +166,4 @@ class MapsSearch:
         return page
 
 
-PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, ENVIRONMENT, MapsSearch.from_settings)
+PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, MapsSettings, ENVIRONMENT, MapsSearch.from_settings)

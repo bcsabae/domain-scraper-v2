@@ -9,8 +9,15 @@ from uuid import UUID
 import pytest
 
 from outreach_worker.app import EXIT_BAD_SETTINGS, EXIT_CRASHED, StartupError, health_server, main
+from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import HandlerRegistry
-from outreach_worker.settings import SettingsError, is_service_key, load_settings
+from outreach_worker.settings import (
+    CONTAINER_STOP_SECONDS,
+    SHUTDOWN_RELEASE_SECONDS,
+    SHUTDOWN_REPORT_JOIN_SECONDS,
+    is_service_key,
+    load_settings,
+)
 
 WORKSPACE = "8d1f8c1e-0000-4000-8000-000000000001"
 PASSWORD = "correct-horse-battery"
@@ -99,6 +106,13 @@ def test_missing_values_name_the_variables_without_echoing_secrets():
 def test_invalid_values_are_refused(overrides, variable):
     with pytest.raises(SettingsError, match=variable):
         load_settings(environment(**overrides))
+
+
+def test_shutdown_must_finish_before_the_container_is_killed():
+    longest_grace = CONTAINER_STOP_SECONDS - SHUTDOWN_RELEASE_SECONDS - SHUTDOWN_REPORT_JOIN_SECONDS
+    assert load_settings(environment(SHUTDOWN_GRACE_SECONDS=str(longest_grace - 1))).shutdown_grace_seconds
+    with pytest.raises(SettingsError, match=r"SHUTDOWN_GRACE_SECONDS: .*container stop timeout"):
+        load_settings(environment(SHUTDOWN_GRACE_SECONDS=str(longest_grace)))
 
 
 @pytest.mark.parametrize("key", ["sb_secret_abc", fake_jwt("service_role")])

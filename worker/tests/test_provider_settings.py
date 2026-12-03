@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 import pytest
 
+from outreach_worker.environment import SettingsError
 from outreach_worker.kinds.enrich import EnrichHandler, enrich_handler
 from outreach_worker.kinds.gmail_send import SendHandler, send_handler
 from outreach_worker.kinds.gmail_sync import SyncHandler, sync_handler
 from outreach_worker.kinds.providers import gmail, hu_beszamolo, openai_llm, serpapi_maps
 from outreach_worker.kinds.registry import RegistryHandler, registry_handler
 from outreach_worker.redaction import MASK, Redactor
-from outreach_worker.settings import ENVIRONMENT_FIELDS, SettingsError, environment_fields, load_settings
-from tests.provider_fakes import BASE_ENVIRONMENT, PROVIDER_ENVIRONMENT, provider_settings
+from outreach_worker.settings import ENVIRONMENT_FIELDS, Settings, load_settings
+from tests.provider_fakes import BASE_ENVIRONMENT, PROVIDER_ENVIRONMENT, provider_setup
 
 SECRET = 'p@ss word/+&="x"'
+WORKER_ROOT = Path(__file__).resolve().parents[1]
+PLUGINS = (hu_beszamolo.PLUGIN, openai_llm.PLUGIN, serpapi_maps.PLUGIN, gmail.PLUGIN)
 
 
 def test_redactor_masks_raw_url_quoted_and_json_escaped_forms() -> None:
@@ -24,48 +30,71 @@ def test_redactor_masks_raw_url_quoted_and_json_escaped_forms() -> None:
     assert redactor.redact(text) == f'{MASK} {MASK} {MASK} {MASK} "{MASK}"'
 
 
-def test_worker_without_provider_settings_still_loads() -> None:
-    settings = load_settings(BASE_ENVIRONMENT)
-    assert (settings.serpapi_key, settings.llm_api_key, settings.registry_url) == (None, None, None)
-    assert sorted(settings.provider_secrets()) == sorted(
+def test_core_settings_hold_only_worker_and_supabase_values() -> None:
+    settings = load_settings(BASE_ENVIRONMENT | PROVIDER_ENVIRONMENT)
+    assert sorted(settings.secret_values()) == sorted(
         [BASE_ENVIRONMENT["SUPABASE_PUBLISHABLE_KEY"], BASE_ENVIRONMENT["WORKER_PASSWORD"]]
     )
+    provider_variables = {name for plugin in PLUGINS for name in plugin.environment}
+    assert not provider_variables & set(ENVIRONMENT_FIELDS)
+    assert not {field for plugin in PLUGINS for field in plugin.environment.values()} & set(Settings.model_fields)
 
 
-def test_every_secret_setting_is_listed_for_the_redactor() -> None:
-    secrets = set(provider_settings().provider_secrets())
-    provider_names = ("BESZAMOLO_PASSWORD", "LLM_API_KEY", "SERPAPI_KEY", "GOOGLE_CLIENT_SECRET")
-    assert {PROVIDER_ENVIRONMENT[name] for name in provider_names} <= secrets
-    assert PROVIDER_ENVIRONMENT["BESZAMOLO_USER"] not in secrets
+def test_core_settings_do_not_import_the_provider_plugins() -> None:
+    probe = "import sys, outreach_worker.settings; print('outreach_worker.kinds' in sys.modules)"
+    answer = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, cwd=WORKER_ROOT)
+    assert answer.stdout.strip() == "False"
 
 
-def test_provider_variables_are_declared_by_their_provider_modules() -> None:
-    assert environment_fields() == ENVIRONMENT_FIELDS | hu_beszamolo.ENVIRONMENT | openai_llm.ENVIRONMENT | (
-        serpapi_maps.ENVIRONMENT | gmail.ENVIRONMENT
+def test_built_providers_register_their_secrets_with_the_redactor() -> None:
+    setup = provider_setup()
+    registry_handler(setup)
+    enrich_handler(setup)
+    send_handler(setup)
+    for name in ("BESZAMOLO_PASSWORD", "LLM_API_KEY", "SERPAPI_KEY", "GOOGLE_CLIENT_SECRET"):
+        assert setup.redactor.redact(f"x {PROVIDER_ENVIRONMENT[name]} y") == f"x {MASK} y"
+    assert setup.redactor.redact(PROVIDER_ENVIRONMENT["BESZAMOLO_USER"]) == PROVIDER_ENVIRONMENT["BESZAMOLO_USER"]
+
+
+def test_unbuilt_providers_register_nothing() -> None:
+    setup = provider_setup()
+    registry_handler(setup)
+    assert setup.redactor.redact(PROVIDER_ENVIRONMENT["SERPAPI_KEY"]) == PROVIDER_ENVIRONMENT["SERPAPI_KEY"]
+
+
+def test_secrets_are_not_shown_in_provider_settings() -> None:
+    shown = repr(serpapi_maps.PLUGIN.settings_from(PROVIDER_ENVIRONMENT)) + repr(
+        openai_llm.PLUGIN.settings_from(PROVIDER_ENVIRONMENT)
     )
-
-
-def test_secrets_are_not_shown_in_settings() -> None:
-    shown = repr(provider_settings())
     assert PROVIDER_ENVIRONMENT["SERPAPI_KEY"] not in shown
     assert PROVIDER_ENVIRONMENT["LLM_API_KEY"] not in shown
 
 
-@pytest.mark.parametrize("name", ["BESZAMOLO_URL", "LLM_BASE_URL"])
-def test_provider_urls_must_be_http(name: str) -> None:
+def test_a_provider_without_any_variable_is_not_configured() -> None:
+    assert hu_beszamolo.PLUGIN.settings_from(BASE_ENVIRONMENT) is None
+
+
+@pytest.mark.parametrize(
+    ("plugin", "name"), [(hu_beszamolo.PLUGIN, "BESZAMOLO_URL"), (openai_llm.PLUGIN, "LLM_BASE_URL")]
+)
+def test_provider_urls_must_be_http(plugin, name: str) -> None:
     with pytest.raises(SettingsError, match=name):
-        provider_settings(**{name: "ftp://registry.example"})
+        plugin.settings_from(PROVIDER_ENVIRONMENT | {name: "ftp://registry.example"})
 
 
-def test_missing_settings_are_named_by_their_variables() -> None:
-    settings = load_settings(BASE_ENVIRONMENT)
+def test_partly_configured_providers_name_the_missing_variables() -> None:
+    with pytest.raises(SettingsError, match="gmail provider: GOOGLE_CLIENT_SECRET"):
+        gmail.PLUGIN.settings_from({"GOOGLE_CLIENT_ID": PROVIDER_ENVIRONMENT["GOOGLE_CLIENT_ID"]})
+
+
+def test_a_required_provider_without_settings_names_all_its_variables() -> None:
     with pytest.raises(SettingsError, match="GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET"):
-        settings.require("google_client_id", "google_client_secret")
+        send_handler(provider_setup(GOOGLE_CLIENT_ID="", GOOGLE_CLIENT_SECRET=""))
 
 
 def test_factories_build_every_handler_from_full_settings() -> None:
-    settings = provider_settings()
-    assert isinstance(registry_handler(settings), RegistryHandler)
-    assert isinstance(enrich_handler(settings), EnrichHandler)
-    assert isinstance(send_handler(settings), SendHandler)
-    assert isinstance(sync_handler(settings), SyncHandler)
+    setup = provider_setup()
+    assert isinstance(registry_handler(setup), RegistryHandler)
+    assert isinstance(enrich_handler(setup), EnrichHandler)
+    assert isinstance(send_handler(setup), SendHandler)
+    assert isinstance(sync_handler(setup), SyncHandler)

@@ -5,8 +5,8 @@ from pathlib import Path
 
 from .browser import navigate, open_page
 from .config import CrawlConfig
-from .fetching import browser_deadline_seconds
-from .isolation import IsolationFailure, IsolationTimeout, run_isolated
+from .fetching import run_browser_isolated
+from .isolation import IsolationFailure, IsolationTimeout
 from .models import CrawlResult
 from .network import NetworkPolicy
 from .outcome import Screenshot, ScreenshotError
@@ -30,7 +30,12 @@ def capture_screenshot(url: str, path: str, crawl: CrawlConfig, policy: NetworkP
 
 
 def take_screenshots(
-    result: CrawlResult, crawl: CrawlConfig, policy: NetworkPolicy, output_dir: Path, object_prefix: str
+    result: CrawlResult,
+    crawl: CrawlConfig,
+    policy: NetworkPolicy,
+    output_dir: Path,
+    object_prefix: str,
+    browser_start_seconds: float,
 ) -> ScreenshotReport:
     report = ScreenshotReport()
     for kind in dict.fromkeys(crawl.screenshots):
@@ -41,7 +46,7 @@ def take_screenshots(
         file_name = screenshot_file_name(kind)
         path = output_dir / file_name
         try:
-            run_isolated(capture_screenshot, (page.url, str(path), crawl, policy), browser_deadline_seconds(crawl))
+            run_browser_isolated(capture_screenshot, (page.url, str(path), crawl, policy), crawl, browser_start_seconds)
         except (IsolationTimeout, IsolationFailure) as exc:
             report.errors.append(ScreenshotError(kind=kind, url=page.url, error=str(exc)))
             continue

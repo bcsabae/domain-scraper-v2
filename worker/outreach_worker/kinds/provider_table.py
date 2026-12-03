@@ -1,34 +1,30 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any
 
-from ..handlers import JobControl, JobFailure
-from ..models import Job
-from ..settings import Settings, SettingsError
+from ..environment import SettingsError
+from ..handlers import JobFailure
 from .enricher_context import Enricher
+from .kind_setup import KindSetup
 from .providers.plugin import ProviderPlugin
 
 
-class EnricherProvider(Protocol):
-    def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]: ...
-
-
-class ProviderTable:
-    def __init__(self, entries: Sequence[tuple[ProviderPlugin[EnricherProvider], EnricherProvider]]) -> None:
+class ProviderTable[Provider]:
+    def __init__(self, entries: Sequence[tuple[ProviderPlugin[Any, Provider], Provider]]) -> None:
         self._entries = {plugin.name: (plugin, provider) for plugin, provider in entries}
 
     @classmethod
     def configured(
-        cls, settings: Settings, kind: str, plugins: Sequence[ProviderPlugin[EnricherProvider]]
-    ) -> ProviderTable:
-        entries = [(plugin, plugin.built(settings)) for plugin in plugins if plugin.configured(settings)]
+        cls, setup: KindSetup, kind: str, plugins: Sequence[ProviderPlugin[Any, Provider]]
+    ) -> ProviderTable[Provider]:
+        entries = [(plugin, provider) for plugin in plugins if (provider := plugin.optional(setup)) is not None]
         if not entries:
             variables = sorted(name for plugin in plugins for name in plugin.environment)
             raise SettingsError(f"the {kind} kind needs the settings of one of its providers: {', '.join(variables)}")
         return cls(entries)
 
-    def provider_for(self, enricher: Enricher) -> EnricherProvider:
+    def provider_for(self, enricher: Enricher) -> Provider:
         if enricher.provider not in self._entries:
             raise JobFailure(f"provider_not_configured: {enricher.provider or 'none'}", retry=False)
         plugin, provider = self._entries[enricher.provider]

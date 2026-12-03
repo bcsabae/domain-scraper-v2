@@ -42,5 +42,5 @@ class HttpxRequest(transport.Request):
             options["timeout"] = timeout
         try:
             return HttpxResponse(self._client.request(method, url, **options))
-        except httpx.TransportError as error:
+        except httpx.HTTPError as error:
             raise exceptions.TransportError(type(error).__name__) from None

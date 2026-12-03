@@ -12,11 +12,11 @@ import respx
 from outreach_worker.client import ApiClient
 from outreach_worker.handlers import Handler, JobControl
 from outreach_worker.kinds.enrich import enrich_handler
-from outreach_worker.kinds.gmail_send import send_handler
+from outreach_worker.kinds.gmail_send import SENT_CANDIDATES_LIMIT, send_handler
 from outreach_worker.kinds.gmail_sync import sync_handler
 from outreach_worker.kinds.registry import registry_handler
 from tests.gmail_fakes import API, STORED_TOKEN, gmail_message, metadata_response, mock_login
-from tests.provider_fakes import PROVIDER_ENVIRONMENT, provider_settings
+from tests.provider_fakes import PROVIDER_ENVIRONMENT, provider_setup
 from tests.stack import Stack, Workspace, company_row, sql, throwaway_workspace
 from tests.test_kind_enrich_maps import page, place
 from tests.test_kind_registry import PACK_CONFIG, REGISTRY_ANSWER
@@ -78,7 +78,7 @@ def test_registry_values_land_on_the_company(
     local_stack.get(f"{PROVIDER_ENVIRONMENT['BESZAMOLO_URL']}/lookup").mock(
         return_value=httpx.Response(200, json=REGISTRY_ANSWER)
     )
-    run_one(worker_api, "registry", registry_handler(provider_settings()), tmp_path)
+    run_one(worker_api, "registry", registry_handler(provider_setup()), tmp_path)
     company = company_row(stack, company_id)
     assert company["legal_name"] == REGISTRY_ANSWER["CompanyName"]
     assert (company["attributes"]["ceo_name"], company["attributes"]["employees"]) == ("Kovács Béla", 6)
@@ -111,7 +111,7 @@ def test_ai_values_land_on_the_company(
     local_stack.post(f"{PROVIDER_ENVIRONMENT['LLM_BASE_URL']}/chat/completions").mock(
         return_value=httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": content}}]})
     )
-    run_one(worker_api, "enrich", enrich_handler(provider_settings()), tmp_path)
+    run_one(worker_api, "enrich", enrich_handler(provider_setup()), tmp_path)
     attributes = company_row(stack, company_id)["attributes"]
     assert (attributes["is_serious"], attributes["profile"]) == (True, "tile webshop")
 
@@ -173,7 +173,7 @@ def test_maps_companies_join_the_campaign(
         "maps_search", {"p_query": "építőanyag", "p_location": "@47.64,19.02,13z", "p_campaign_id": campaign_id}
     )
     local_stack.get("https://serpapi.com/search.json").mock(return_value=page([place(1), place(2)], has_next=False))
-    run_one(worker_api, "enrich", enrich_handler(provider_settings()), tmp_path)
+    run_one(worker_api, "enrich", enrich_handler(provider_setup()), tmp_path)
     rows = sql(
         stack,
         "select c.name, c.phone, c.country, c.source, array_agg(p.kind order by p.kind) as kinds "
@@ -224,11 +224,14 @@ def send_message(
     router.get(f"{API}/messages", params={"q": f"rfc822msgid:{message_id}@agency.example in:sent"}).mock(
         return_value=httpx.Response(200, json={"resultSizeEstimate": 0})
     )
+    router.get(f"{API}/messages", params={"maxResults": str(SENT_CANDIDATES_LIMIT)}).mock(
+        return_value=httpx.Response(200, json={"resultSizeEstimate": 0})
+    )
     router.post(f"{API}/messages/send").mock(
         return_value=httpx.Response(200, json={"id": "m-out", "threadId": "t-out"})
     )
     router.get(f"{API}/messages/m-out").mock(return_value=metadata_response("m-out"))
-    run_one(worker_api, "send", send_handler(provider_settings()), tmp_path)
+    run_one(worker_api, "send", send_handler(provider_setup()), tmp_path)
     return message_id, enrollment_id
 
 
@@ -273,7 +276,7 @@ def test_synced_reply_stops_the_sequence_once(
     local_stack.get(f"{API}/messages/m-reply").mock(return_value=httpx.Response(200, json=reply))
     for attempt in range(2):
         queue_sync(stack, workspace, mailbox["account"])
-        run_one(worker_api, "sync", sync_handler(provider_settings()), tmp_path / f"sync-{attempt}")
+        run_one(worker_api, "sync", sync_handler(provider_setup()), tmp_path / f"sync-{attempt}")
     replies = sql(
         stack,
         "select enrollment_id, body from core.messages where direction = 'in' and provider_message_id = 'm-reply' "
@@ -312,7 +315,7 @@ def test_a_draft_sent_from_gmail_is_recorded_as_sent_by_sync(
     local_stack.post(f"{API}/drafts").mock(
         return_value=httpx.Response(200, json={"id": "r-d1", "message": {"id": "m-d1", "threadId": "t-d1"}})
     )
-    run_one(worker_api, "send", send_handler(provider_settings()), tmp_path / "draft")
+    run_one(worker_api, "send", send_handler(provider_setup()), tmp_path / "draft")
     our_id = f"<{message_id}@agency.example>"
     [drafted] = sql(stack, "select * from core.messages where id = %(id)s", {"id": message_id})
     assert (drafted["status"], drafted["provider_draft_id"], drafted["rfc822_message_id"]) == (
@@ -335,6 +338,6 @@ def test_a_draft_sent_from_gmail_is_recorded_as_sent_by_sync(
     )
     local_stack.get(f"{API}/messages/m-d1-sent").mock(return_value=httpx.Response(200, json=sent_from_gmail))
     queue_sync(stack, workspace, mailbox["account"])
-    run_one(worker_api, "sync", sync_handler(provider_settings()), tmp_path / "sync")
+    run_one(worker_api, "sync", sync_handler(provider_setup()), tmp_path / "sync")
     [sent] = sql(stack, "select * from core.messages where id = %(id)s", {"id": message_id})
     assert (sent["status"], sent["provider_message_id"], sent["thread_id"]) == ("sent", "m-d1-sent", "t-d1")

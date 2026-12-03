@@ -18,12 +18,3 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-
-  registry:
-    profiles:
-      - registry
-    build:
-      context: ../beszamoloscraper
-    env_file:
-      - ../beszamoloscraper/.env
-    restart: unless-stopped

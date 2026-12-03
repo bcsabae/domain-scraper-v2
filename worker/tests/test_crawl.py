@@ -1,8 +1,10 @@
 import pytest
 
 from intel_framework import CrawlTarget, NetworkPolicy, load_pages, parse_signals, run_crawl, run_deadline_seconds
-from intel_framework.fetching import BROWSER_START_SECONDS, browser_deadline_seconds
+from intel_framework.fetching import KILL_BUFFER_SECONDS, run_browser_isolated
+from intel_framework.isolation import IsolationTimeout
 from scrapers.registry import CHECKS
+from tests.isolation_targets import sleep_then_return
 from tests.pack import pack_signals
 from tests.support import (
     ALLOW_LOCAL,
@@ -178,9 +180,21 @@ def test_run_deadline_grows_with_pages_and_screenshot_kinds():
     assert deadline(max_pages=20, request_timeout=20) > deadline(max_pages=20, request_timeout=10)
 
 
-def test_a_browser_fetch_may_take_its_page_timeout_after_a_cold_browser_start():
-    crawl = pack_config({"crawl": {"request_timeout": 10}}).crawl
-    assert browser_deadline_seconds(crawl) - crawl.request_timeout >= BROWSER_START_SECONDS
+SLOW_START_CRAWL = {"request_timeout": 1}
+SLOW_START_SECONDS = 2
+SLOW_TARGET_SECONDS = SLOW_START_CRAWL["request_timeout"] + KILL_BUFFER_SECONDS + 0.5
+
+
+def test_a_slow_starting_browser_target_is_not_killed_before_its_start_allowance():
+    crawl = pack_config({"crawl": SLOW_START_CRAWL}).crawl
+    args = (SLOW_TARGET_SECONDS, "started late")
+    assert run_browser_isolated(sleep_then_return, args, crawl, SLOW_START_SECONDS) == "started late"
+
+
+def test_without_a_start_allowance_the_same_target_is_killed():
+    crawl = pack_config({"crawl": SLOW_START_CRAWL}).crawl
+    with pytest.raises(IsolationTimeout):
+        run_browser_isolated(sleep_then_return, (SLOW_TARGET_SECONDS, "too late"), crawl, 0)
 
 
 def test_explicit_run_deadline_wins():

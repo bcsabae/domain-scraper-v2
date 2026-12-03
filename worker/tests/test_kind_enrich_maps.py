@@ -9,7 +9,7 @@ import respx
 from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
 from tests.kind_fakes import HandlerApi, handler_control
-from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_settings
+from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
 from tests.worker_fakes import make_job
 
 SEARCH_URL = "https://serpapi.com/search.json"
@@ -50,7 +50,7 @@ def maps_job(payload: dict, config: dict = CONFIG):
 
 
 def run(job, tmp_path: Path) -> dict:
-    return enrich_handler(provider_settings())(job, handler_control(HandlerApi(), tmp_path))
+    return enrich_handler(provider_setup())(job, handler_control(HandlerApi(), tmp_path))
 
 
 def failure_of(job, tmp_path: Path) -> JobFailure:
@@ -192,7 +192,7 @@ def test_cancelled_job_stops_paging(tmp_path: Path) -> None:
     control = handler_control(HandlerApi(), tmp_path)
     control.cancelled.set()
     with pytest.raises(JobCancelled):
-        enrich_handler(provider_settings())(maps_job({"query": "csempe"}), control)
+        enrich_handler(provider_setup())(maps_job({"query": "csempe"}), control)
     assert not route.called
 
 
