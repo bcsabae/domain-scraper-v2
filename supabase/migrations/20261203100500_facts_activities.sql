@@ -72,7 +72,7 @@ create table core.activities (
   payload jsonb not null default '{}' check (jsonb_typeof(payload) = 'object'),
   actor_kind text not null check (actor_kind in ('user', 'enricher', 'system')),
   actor_user_id uuid references auth.users (id) on delete set null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default now(),
   unique (workspace_id, id),
   foreign key (workspace_id, company_id) references core.companies (workspace_id, id) on delete cascade,

@@ -396,6 +396,35 @@ begin
 end;
 $$;
 
+create function private.write_fields(
+  p_workspace_id uuid,
+  p_entity text,
+  p_id uuid,
+  p_values jsonb,
+  p_source text,
+  p_source_url text default null
+)
+returns jsonb
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_fact_ids jsonb := '{}';
+  v_key text;
+  v_value jsonb;
+begin
+  if jsonb_typeof(p_values) is distinct from 'object' then
+    perform private.invalid('values_must_be_object');
+  end if;
+  for v_key, v_value in select key, value from jsonb_each(p_values) loop
+    v_fact_ids := v_fact_ids || jsonb_build_object(
+      v_key, private.write_fact(p_workspace_id, p_entity, p_id, v_key, v_value, p_source, p_source_url)
+    );
+  end loop;
+  return v_fact_ids;
+end;
+$$;
+
 create function api_v1.set_fields(
   p_entity text,
   p_id uuid,
@@ -410,20 +439,9 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.user_workspace();
-  v_fact_ids jsonb := '{}';
-  v_key text;
-  v_value jsonb;
 begin
   perform private.require_subject(v_workspace_id, p_entity, p_id);
-  if jsonb_typeof(p_values) is distinct from 'object' then
-    perform private.invalid('values_must_be_object');
-  end if;
-  for v_key, v_value in select key, value from jsonb_each(p_values) loop
-    v_fact_ids := v_fact_ids || jsonb_build_object(
-      v_key, private.write_fact(v_workspace_id, p_entity, p_id, v_key, v_value, p_source, p_source_url)
-    );
-  end loop;
-  return v_fact_ids;
+  return private.write_fields(v_workspace_id, p_entity, p_id, p_values, p_source, p_source_url);
 end;
 $$;
 
