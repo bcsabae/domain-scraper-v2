@@ -177,7 +177,9 @@ as $$
   select jsonb_build_object(
     'presence', (select jsonb_build_object('id', p.id, 'identifier', p.identifier_norm, 'url', p.url) from core.presences p where p.id = p_job.presence_id),
     'config', private.merged_profile_config(p_job.workspace_id, p_job.scrape_profile_id),
-    'signals', private.signal_definitions(p_job.workspace_id)
+    'signals', private.signal_definitions(p_job.workspace_id),
+    'saved_run', (select jsonb_build_object('id', r.id, 'status', r.status, 'stats', r.stats) from core.crawl_runs r
+                  where r.workspace_id = p_job.workspace_id and r.job_id = p_job.id)
   )
 $$;
 
@@ -512,6 +514,16 @@ begin
 end;
 $$;
 
+create function private.complete_sync_job(p_job core.jobs, p_result jsonb)
+returns void
+language sql
+set search_path = ''
+begin atomic
+  update core.mail_accounts set sync_cursor = p_result ->> 'cursor'
+  where workspace_id = p_job.workspace_id and id = (p_job.payload ->> 'mail_account_id')::uuid
+    and jsonb_typeof(p_result -> 'cursor') = 'string';
+end;
+
 create function private.complete_backfill_job(p_job core.jobs, p_result jsonb)
 returns void
 language plpgsql
@@ -568,6 +580,7 @@ begin
     when 'send' then perform private.complete_send_job(v_job, v_result);
     when 'enrich' then perform private.complete_enrich_job(v_job, v_result);
     when 'backfill' then perform private.complete_backfill_job(v_job, v_result);
+    when 'sync' then perform private.complete_sync_job(v_job, v_result);
     else null;
   end case;
   update core.jobs set result = v_result where id = p_job_id;
@@ -720,11 +733,13 @@ begin
     perform private.invalid('registry_result_empty');
   end if;
   select * into v_enricher from core.enrichers where workspace_id = v_workspace_id and id = v_job.enricher_id;
-  insert into core.registry_cache (country, id_kind, id_value, data, fetched_at)
-  select v_country, k.kind, k.value, v_data, now()
-  from (values ('tax', v_data ->> 'tax_no'), ('reg', v_data ->> 'reg_no')) k(kind, value)
-  where k.value is not null
-  on conflict (country, id_kind, id_value) do update set data = excluded.data, fetched_at = excluded.fetched_at;
+  if v_data ? 'record' then
+    insert into core.registry_cache (country, id_kind, id_value, data, fetched_at)
+    select v_country, k.kind, k.value, private.require_object(v_data -> 'record'), now()
+    from (values ('tax', v_data ->> 'tax_no'), ('reg', v_data ->> 'reg_no')) k(kind, value)
+    where k.value is not null
+    on conflict (country, id_kind, id_value) do update set data = excluded.data, fetched_at = excluded.fetched_at;
+  end if;
   perform private.write_fields(
     v_workspace_id, 'company', v_job.company_id, private.require_writable(v_enricher, v_data -> 'values'),
     'registry', v_data ->> 'source_url', v_job.enricher_id
@@ -840,7 +855,13 @@ begin
     and (
       (p_item ->> 'provider_draft_id' is not null and m.provider_draft_id = p_item ->> 'provider_draft_id')
       or (p_item ->> 'rfc822_message_id' is not null and m.rfc822_message_id = p_item ->> 'rfc822_message_id')
+      or (
+        m.provider_draft_id is not null and m.status in ('approved', 'scheduled')
+        and p_item ->> 'thread_id' is not null and m.thread_id = p_item ->> 'thread_id'
+        and lower(m.to_email) = lower(p_item ->> 'to_email')
+      )
     )
+  order by (m.rfc822_message_id = p_item ->> 'rfc822_message_id') desc nulls last, m.created_at
   limit 1;
   if v_message.id is null then
     return false;

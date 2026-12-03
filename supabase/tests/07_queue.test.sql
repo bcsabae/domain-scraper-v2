@@ -127,14 +127,14 @@ select tests.as_user(:'worker');
 select id as send_job, context as send_context from api_v1.claim_jobs(array['send'], 1, 'w1') \gset
 select is((:'send_context'::jsonb) #>> '{message,to_email}', 'ann@a.test', 'a send job carries the message');
 select is((:'send_context'::jsonb) #>> '{mail_account,login_email}', 'me@agency.test', 'and the mailbox to use');
-select api_v1.complete_job(:'send_job', 'w1', '{"provider_draft_id": "d-1"}');
+select api_v1.complete_job(:'send_job', 'w1', '{"provider_draft_id": "d-1", "thread_id": "t-1"}');
 select tests.as_admin();
 select private.enqueue_job(:'ws', 'sync', 'sync-test', p_payload => jsonb_build_object('mail_account_id', :'account')) as sync_job \gset
 select tests.as_user(:'worker');
 select id from api_v1.claim_jobs(array['sync'], 1, 'w1');
 select is(
-  api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"direction": "out", "provider_message_id": "m-1", "provider_draft_id": "d-1", "thread_id": "t-1", "rfc822_message_id": "<r1@x>"}]', 'h-1'),
-  1, 'a Gmail draft the user sent is picked up by the sync'
+  api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"direction": "out", "provider_message_id": "m-1", "thread_id": "t-1", "to_email": "Ann@a.test", "rfc822_message_id": "<edited@x>"}]', 'h-1'),
+  1, 'a Gmail draft the user sent (even edited) is picked up by the sync through its thread'
 );
 select tests.as_admin();
 select results_eq(
