@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(50);
+select plan(51);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -78,6 +78,12 @@ select is((select count(*)::int from core.jobs where enricher_id = :'enr_ai' and
 select is((select count(*)::int from core.jobs where enricher_id = :'enr_registry' and company_id = :'co_a'), 1, 'without re-queuing the registry itself');
 select tests.as_user(:'worker');
 select api_v1.complete_job(:'reg_job', 'w1', '{}');
+select id as ai_job, context as ai_context from api_v1.claim_jobs(array['enrich'], 1, 'w1') \gset
+select is(
+  (:'ai_context'::jsonb) #>> '{crawl_run,raw_path}', :'ws' || '/' || :'crawl_a' || '/pages.jsonl.gz',
+  'an AI enricher gets the company''s latest finished crawl (pages and extracts)'
+);
+select api_v1.complete_job(:'ai_job', 'w1', '{"values": {}}');
 
 select tests.as_user(:'bob_worker');
 select throws_ok(format($$select api_v1.complete_job(%L, 'w1')$$, :'reg_job'), 'P0002', 'job_not_found', 'another workspace''s worker cannot touch the job');

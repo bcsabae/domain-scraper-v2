@@ -194,6 +194,20 @@ as $$
   )
 $$;
 
+create function private.latest_crawl_run(p_workspace_id uuid, p_company_id uuid)
+returns jsonb
+language sql
+stable
+set search_path = ''
+as $$
+  select jsonb_build_object('id', r.id, 'raw_path', r.raw_path, 'extracts', r.extracts, 'finished_at', r.finished_at)
+  from core.crawl_runs r
+  join core.presences p on p.workspace_id = r.workspace_id and p.id = r.presence_id
+  where r.workspace_id = p_workspace_id and p.company_id = p_company_id and r.status = 'done'
+  order by r.finished_at desc
+  limit 1
+$$;
+
 create function private.enrich_job_context(p_job core.jobs)
 returns jsonb
 language sql
@@ -203,6 +217,7 @@ as $$
   select jsonb_build_object(
     'enricher', jsonb_build_object('id', e.id, 'kind', e.kind, 'config', e.config, 'writes', e.writes),
     'company', private.company_data(p_job.workspace_id, p_job.company_id),
+    'crawl_run', case when p_job.kind = 'enrich' then private.latest_crawl_run(p_job.workspace_id, p_job.company_id) end,
     'registry_cache', case when p_job.kind = 'registry' then private.cached_registry(p_job.workspace_id, p_job.company_id, e.refresh_after) end
   )
   from core.enrichers e where e.workspace_id = p_job.workspace_id and e.id = p_job.enricher_id
