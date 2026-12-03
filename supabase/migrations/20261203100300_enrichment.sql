@@ -163,7 +163,7 @@ create table core.signals (
   field_definition_id uuid not null,
   kind text not null check (kind in ('contains', 'contains_any', 'pattern')),
   value jsonb not null,
-  target text not null default 'text' check (target in ('html', 'text')),
+  target text not null default 'text' check (target = any (private.signal_targets())),
   fails_run boolean not null default false,
   enabled boolean not null default true,
   created_at timestamptz not null default now(),

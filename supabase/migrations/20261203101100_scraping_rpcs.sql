@@ -209,5 +209,3 @@ begin
   );
 end;
 $$;
-
-grant execute on all functions in schema api_v1 to authenticated;

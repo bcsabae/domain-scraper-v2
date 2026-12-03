@@ -28,8 +28,9 @@ Deno.test('ingest creates the company and contact from a website form', async ()
     contact: { email: 'lead@form-co.test', full_name: 'Lea' },
     message: 'Please call me',
   });
-  const body = await response.json();
   assertEquals(response.status, 200);
+  assertEquals(await response.json(), { ok: true });
+  const body = JSON.parse(await sql(`select result from core.ingest_submissions where payload #>> '{contact,email}' = 'lead@form-co.test'`));
   assertMatch(body.company_id, /^[0-9a-f-]{36}$/);
   assertEquals(await sql(`select name || '|' || source from core.companies where id = '${body.company_id}'`), 'Form Co|website form');
   assertEquals(await sql(`select email from core.contacts where id = '${body.contact_id}'`), 'lead@form-co.test');
@@ -46,6 +47,12 @@ Deno.test('ingest refuses a missing email with a stable code', async () => {
   const response = await ingest({ company: { name: 'No mail' }, contact: {} });
   assertEquals(response.status, 400);
   assertEquals((await response.json()).error, 'contact_email_required');
+});
+
+Deno.test('ingest refuses oversized bodies', async () => {
+  const response = await ingest({ contact: { email: 'big@form-co.test' }, message: 'x'.repeat(20000) });
+  assertEquals(response.status, 413);
+  await response.body?.cancel();
 });
 
 Deno.test('ingest refuses non-JSON and non-POST requests', async () => {
@@ -73,6 +80,12 @@ function serveMockGoogle(): { stop: () => Promise<void> } {
 function callback(code: string): Promise<Response> {
   return fetch(`${functionsUrl}/gmail-oauth-callback?code=${code}&state=${oauthState}`);
 }
+
+Deno.test('gmail-oauth-callback refuses an unknown state before calling Google', async () => {
+  const response = await fetch(`${functionsUrl}/gmail-oauth-callback?code=good-code&state=unknown`);
+  assertEquals(response.status, 403);
+  await response.body?.cancel();
+});
 
 Deno.test('gmail-oauth-callback reports a failed code exchange', async () => {
   const google = serveMockGoogle();

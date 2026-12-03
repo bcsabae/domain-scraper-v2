@@ -1,26 +1,25 @@
-create function private.entity(p_entity text)
-returns record
+create function private.entity_table(p_entity text)
+returns text
 language plpgsql
 stable
 set search_path = ''
 as $$
 declare
-  v_entity record;
+  v_table text := (select e.table_name from private.entities() e where e.entity = p_entity);
 begin
-  select * into v_entity from private.entities() e where e.entity = p_entity;
-  if not found then
+  if v_table is null then
     perform private.invalid('unknown_entity', p_entity);
   end if;
-  return v_entity;
+  return v_table;
 end;
 $$;
 
-create function private.entity_table(p_entity text)
-returns text
+create function private.fact_subject_id(p_fact core.facts)
+returns uuid
 language sql
-stable
+immutable
 set search_path = ''
-as $$ select e.table_name from private.entities() e where e.entity = p_entity $$;
+as $$ select coalesce(p_fact.company_id, p_fact.contact_id, p_fact.enrollment_id, p_fact.deal_id) $$;
 
 create function private.subject_column(p_entity text)
 returns text
@@ -266,7 +265,7 @@ begin
   perform private.project_field(
     v_fact.workspace_id,
     private.fact_entity(v_fact),
-    coalesce(v_fact.company_id, v_fact.contact_id, v_fact.enrollment_id, v_fact.deal_id),
+    private.fact_subject_id(v_fact),
     v_fact.field_key
   );
   return null;
@@ -377,7 +376,7 @@ set search_path = ''
 as $$
 begin
   perform private.subject_column(p_entity);
-  if p_key is null or p_key !~ '^[a-z][a-z0-9_]{0,62}$' then
+  if p_key is null or not pg_input_is_valid(p_key, 'core.field_key') then
     perform private.invalid('invalid_field_key', p_key);
   end if;
   if coalesce(btrim(p_label), '') = '' then
@@ -520,7 +519,7 @@ begin
     return;
   end if;
   v_entity := private.fact_entity(v_fact);
-  v_subject_id := coalesce(v_fact.company_id, v_fact.contact_id, v_fact.enrollment_id, v_fact.deal_id);
+  v_subject_id := private.fact_subject_id(v_fact);
   v_before := private.projected_values(v_workspace_id, v_entity, v_subject_id);
   update core.facts set retracted_at = now() where workspace_id = v_workspace_id and id = p_fact_id;
   perform private.record_field_changes(v_workspace_id, v_entity, v_subject_id, v_before, array[v_fact.field_key::text], 'retraction');
@@ -546,6 +545,13 @@ declare
   v_id uuid;
 begin
   perform private.require_field_definition(p_entity, p_key, p_label, p_type, v_options, p_campaign_id);
+  select id into v_id from core.field_definitions
+  where workspace_id = v_workspace_id and entity = p_entity and key = p_key
+    and campaign_id is not distinct from p_campaign_id and type = p_type;
+  if v_id is not null then
+    update core.field_definitions set label = p_label, options = v_options where id = v_id;
+    return v_id;
+  end if;
   if p_campaign_id is not null
      and not exists (select 1 from core.campaigns where workspace_id = v_workspace_id and id = p_campaign_id) then
     perform private.not_found('campaign_not_found');
@@ -556,9 +562,3 @@ begin
   return v_id;
 end;
 $$;
-
-grant execute on function
-  api_v1.set_fields(text, uuid, jsonb, text, text),
-  api_v1.retract_fact(uuid),
-  api_v1.define_field(text, text, text, text, jsonb, uuid)
-to authenticated;

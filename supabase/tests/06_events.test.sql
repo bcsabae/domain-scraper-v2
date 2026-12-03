@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(21);
+select plan(22);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_workspace('Alpha', :'alice') as ws \gset
@@ -77,12 +77,15 @@ select api_v1.move_stage(:'enr', 'disqualified');
 select is((select count(*)::int from core.jobs where kind = 'webhook' and payload ->> 'webhook_id' = :'hook'), 1, 'an event outside the webhook filter queues nothing');
 select tests.as_admin();
 
-select is(
-  (select array_agg(tablename::text order by tablename) from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'core'),
-  array['activities', 'crawl_runs', 'enrollments', 'jobs', 'messages'],
-  'the UI''s live tables are published to Realtime'
+select is_empty(
+  $$select tablename from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'core'$$,
+  'no core table is published; clients get events, not table rows'
 );
 select is((select count(*)::int from cron.job where jobname = 'emit-due-tasks'), 1, 'due tasks are checked on a schedule');
+select is(
+  (select count(*)::int from realtime.messages where topic = 'workspace:' || :'ws' and event = 'deal.closed'),
+  1, 'each event is broadcast on the workspace topic'
+);
 select ok(
   (select bool_and(type = any (private.event_names()) or type = 'note') from core.activities),
   'every recorded type is a contract event or a note'

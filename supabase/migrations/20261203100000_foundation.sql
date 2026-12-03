@@ -83,12 +83,26 @@ begin
 end;
 $$;
 
+create function private.make_foreign_keys_deferrable(p_table regclass)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_name text;
+begin
+  for v_name in select conname from pg_constraint where conrelid = p_table and contype = 'f' and not condeferrable loop
+    execute format('alter table %s alter constraint %I deferrable initially immediate', p_table, v_name);
+  end loop;
+end;
+$$;
+
 create function private.setup_tenant_tables(p_tables regclass[])
 returns void
 language sql
 set search_path = ''
 begin atomic
-  select private.enable_workspace_rls(t), private.track_updated_at(t) from unnest(p_tables) t;
+  select private.enable_workspace_rls(t), private.track_updated_at(t), private.make_foreign_keys_deferrable(t) from unnest(p_tables) t;
 end;
 
 create function private.entities()
@@ -157,7 +171,70 @@ returns boolean
 language sql
 immutable
 set search_path = ''
-as $$ select p_value ~ '^[a-z0-9-]+(\.[a-z0-9-]+)+$' $$;
+as $$
+  select p_value ~ '^[a-z0-9-]+(\.[a-z0-9-]+)+$'
+    and p_value !~ '^[0-9.]+$'
+    and p_value !~ '(^|\.)(localhost|local|internal|lan|home)$'
+$$;
+
+create function private.is_public_https_url(p_value text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_value ~ '^https://[^/?#@\s]+([/?#]\S*)?$'
+    and private.is_domain(lower(substring(p_value from '^https://([^/?#:@]+)')))
+$$;
+
+create function private.pipeline_kinds()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['outreach', 'sales'] $$;
+
+create function private.stage_kinds()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['open', 'won', 'lost'] $$;
+
+create function private.signal_targets()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['html', 'text'] $$;
+
+create function private.step_channels()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['email', 'call'] $$;
+
+create function private.send_modes()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['draft_only', 'scheduled'] $$;
+
+create function private.campaign_statuses()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['active', 'paused', 'finished'] $$;
+
+create function private.pending_outgoing_statuses()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['draft', 'approved', 'scheduled'] $$;
 
 create function private.presence_kinds()
 returns text[]

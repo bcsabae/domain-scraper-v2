@@ -1,7 +1,7 @@
 begin;
 \ir _helpers.psql
 select tests.allow_direct_writes();
-select plan(34);
+select plan(36);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('dave@example.test') as dave \gset
@@ -34,6 +34,17 @@ select is_empty(
   $$select table_name || ' ' || privilege_type from information_schema.role_table_grants
     where table_schema = 'core' and grantee in ('anon', 'authenticated') and privilege_type <> 'SELECT'$$,
   'clients have no write grant on any core table'
+);
+
+select is_empty(
+  $$select conrelid::regclass::text || ' ' || conname from pg_constraint
+    where contype = 'f' and connamespace = 'core'::regnamespace and not condeferrable$$,
+  'every core foreign key is deferrable, so merges can repoint in any order'
+);
+select is_empty(
+  $$select c.relname from pg_class c where c.relnamespace = 'api_v1'::regnamespace and c.relkind = 'v'
+    and not coalesce('security_invoker=on' = any (c.reloptions) or 'security_invoker=true' = any (c.reloptions), false)$$,
+  'every api_v1 view reads through row level security'
 );
 
 select tests.company(:'ws', 'A') as co_a \gset

@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(44);
+select plan(50);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('bob@example.test') as bob \gset
@@ -29,9 +29,15 @@ select throws_ok($$select api_v1.upsert_company('{}', '[{"kind": "domain", "url"
 select throws_ok($$select api_v1.upsert_company('{}', '[{"kind": "fax", "url": "x"}]')$$, '22023', 'invalid_presence_kind', 'presence kinds are fixed');
 
 select api_v1.upsert_company('{"name": "Beta Shop"}') as co2 \gset
+select api_v1.add_presence(:'co2', null, 'domain', 'javascript://evil.example/%0aalert(1)') as js_presence \gset
+select is((select url from core.presences where id = :'js_presence'), 'https://evil.example', 'a website is stored as a clean https URL, whatever was sent');
+select throws_ok(format($$select api_v1.add_presence(%L, null, 'domain', 'http://169.254.169.254/latest')$$, :'co2'), '22023', 'invalid_domain', 'IP addresses are not websites');
+select throws_ok(format($$select api_v1.add_presence(%L, null, 'domain', 'http://intranet.internal')$$, :'co2'), '22023', 'invalid_domain', 'internal host names are not websites');
+select throws_ok(format($$select api_v1.add_presence(%L, null, 'domain', 'http://localhost:8080')$$, :'co2'), '22023', 'invalid_domain', 'localhost is not a website');
 select lives_ok(format($$select api_v1.add_presence(%L, null, 'maps', null, 'PlaceID-Abc')$$, :'co2'), 'a maps listing keeps its case-sensitive id');
 select is((select identifier_norm from core.presences where company_id = :'co2' and kind = 'maps'), 'PlaceID-Abc', 'as given');
 select throws_ok(format($$select api_v1.add_presence(%L, null, 'domain', 'https://acme.test')$$, :'co2'), '22023', 'presence_taken', 'a website of another company is refused');
+select is((select count(*)::int from api_v1.company_detail where id = :'co' and jsonb_array_length(presences) = 1), 1, 'company_detail lists the company''s presences');
 select throws_ok($$select api_v1.add_presence(null, null, 'domain', 'x.test')$$, '22023', 'subject_required', 'a presence needs an owner');
 
 select api_v1.pick_contact(:'co', 'ann@acme.test', '+36301234567', 'Ann Smith', 'https://acme.test/kapcsolat') as ann \gset
@@ -76,6 +82,9 @@ select lives_ok(format($$select api_v1.assign_owner('company', %L, %L)$$, :'co',
 select throws_ok(format($$select api_v1.assign_owner('planet', %L, %L)$$, :'co', :'alice'), '22023', 'not_ownable', 'only some records have owners');
 
 select lives_ok($$select api_v1.add_suppression('domain', 'https://www.Spam.test/x', 'asked')$$, 'add_suppression normalises a domain');
+select tests.as_user(:'bot');
+select throws_ok(format($$select api_v1.remove_suppression(%L)$$, (select id from core.suppressions limit 1)), '42501', 'forbidden', 'only an owner lifts a do-not-contact entry');
+select tests.as_user(:'alice');
 select is((select value from api_v1.suppressions where kind = 'domain'), 'spam.test', 'stored normalised');
 select throws_ok($$select api_v1.add_suppression('email', 'nope', null)$$, '22023', 'invalid_suppression', 'a suppressed email must be an email');
 

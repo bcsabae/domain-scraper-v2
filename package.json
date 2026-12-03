@@ -7,7 +7,8 @@
     "types": "node scripts/gen-types.mjs",
     "types:check": "tsc -p types/tsconfig.json",
     "test:functions": "scripts/test-functions.sh",
-    "test:packs": "packs/test.sh"
+    "test:packs": "packs/test.sh",
+    "check:functions": "deno check supabase/functions/*/index.ts && deno lint supabase/functions"
   },
   "devDependencies": {
     "supabase": "3.5.0",

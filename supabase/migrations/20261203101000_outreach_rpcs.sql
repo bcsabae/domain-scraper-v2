@@ -35,10 +35,10 @@ begin
   if p_values ? 'settings' and not extensions.jsonb_matches_schema(private.campaign_settings_schema(), p_values -> 'settings') then
     perform private.invalid('invalid_campaign_settings');
   end if;
-  if p_values ? 'default_send_mode' and not coalesce(p_values ->> 'default_send_mode' in ('draft_only', 'scheduled'), false) then
+  if p_values ? 'default_send_mode' and not coalesce(p_values ->> 'default_send_mode' = any (private.send_modes()), false) then
     perform private.invalid('invalid_send_mode', p_values ->> 'default_send_mode');
   end if;
-  if p_values ? 'status' and not coalesce(p_values ->> 'status' in ('active', 'paused', 'finished'), false) then
+  if p_values ? 'status' and not coalesce(p_values ->> 'status' = any (private.campaign_statuses()), false) then
     perform private.invalid('invalid_campaign_status', p_values ->> 'status');
   end if;
 end;
@@ -160,30 +160,31 @@ stable
 set search_path = ''
 as $$ select key from core.stages where id = p_stage_id $$;
 
+create function private.matching_rule(p_workspace_id uuid, p_enrollment core.enrollments)
+returns core.qualification_rules
+language sql
+stable
+set search_path = ''
+as $$
+  select r.* from core.qualification_rules r
+  where r.workspace_id = p_workspace_id and r.campaign_id = p_enrollment.campaign_id
+    and private.matches_condition(r.condition, private.enrollment_data(p_workspace_id, p_enrollment))
+  order by r.position
+  limit 1
+$$;
+
 create function private.apply_qualification(p_workspace_id uuid, p_enrollment_id uuid)
-returns boolean
+returns void
 language plpgsql
 set search_path = ''
 as $$
 declare
-  v_enrollment core.enrollments;
-  v_rule core.qualification_rules;
-  v_data jsonb;
+  v_rule core.qualification_rules := private.matching_rule(p_workspace_id, private.load_enrollment(p_workspace_id, p_enrollment_id));
 begin
-  select * into v_enrollment from core.enrollments where workspace_id = p_workspace_id and id = p_enrollment_id;
-  v_data := private.enrollment_data(p_workspace_id, v_enrollment);
-  for v_rule in
-    select * from core.qualification_rules
-    where workspace_id = p_workspace_id and campaign_id = v_enrollment.campaign_id
-    order by position
-  loop
-    if private.matches_condition(v_rule.condition, v_data) then
-      update core.enrollments set stage_id = v_rule.stage_id, outcome_reason = v_rule.outcome_reason
-      where workspace_id = p_workspace_id and id = p_enrollment_id;
-      return true;
-    end if;
-  end loop;
-  return false;
+  if v_rule.id is not null then
+    update core.enrollments set stage_id = v_rule.stage_id, outcome_reason = v_rule.outcome_reason
+    where workspace_id = p_workspace_id and id = p_enrollment_id;
+  end if;
 end;
 $$;
 
@@ -585,7 +586,7 @@ set search_path = ''
 as $$
 declare
   v_message core.messages := private.load_outgoing(p_workspace_id, p_message_id, array['draft', 'approved', 'scheduled']);
-  v_action text := (private.send_actions())[case p_delivery when 'gmail_draft' then 1 else 2 end];
+  v_action text := private.send_action(p_delivery);
 begin
   perform private.require_deliverable(p_workspace_id, v_message);
   perform private.cancel_send_jobs(p_workspace_id, p_message_id);
@@ -654,6 +655,27 @@ begin
 end;
 $$;
 
+create function private.scheduled_send_at(p_campaign core.campaigns)
+returns timestamptz
+language sql
+stable
+set search_path = ''
+as $$ select now() + make_interval(mins => coalesce((p_campaign.settings ->> 'send_delay_minutes')::integer, 0)) $$;
+
+create function private.deliver_by_campaign(p_workspace_id uuid, p_message_id uuid, p_campaign core.campaigns)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if p_campaign.default_send_mode = 'scheduled' then
+    perform private.request_delivery(p_workspace_id, p_message_id, 'app_send', private.scheduled_send_at(p_campaign));
+  else
+    perform private.request_delivery(p_workspace_id, p_message_id, 'gmail_draft', null);
+  end if;
+end;
+$$;
+
 create function api_v1.approve_message(p_message_id uuid)
 returns void
 language plpgsql
@@ -667,13 +689,8 @@ declare
 begin
   select c.* into v_campaign from core.enrollments e join core.campaigns c on c.workspace_id = e.workspace_id and c.id = e.campaign_id
   where e.workspace_id = v_workspace_id and e.id = v_message.enrollment_id;
-  if v_campaign.default_send_mode = 'scheduled' then
-    perform private.request_delivery(
-      v_workspace_id, p_message_id, 'app_send',
-      now() + make_interval(mins => coalesce((v_campaign.settings ->> 'send_delay_minutes')::integer, 0))
-    );
-  elsif v_campaign.id is not null then
-    perform private.request_delivery(v_workspace_id, p_message_id, 'gmail_draft', null);
+  if v_campaign.id is not null then
+    perform private.deliver_by_campaign(v_workspace_id, p_message_id, v_campaign);
   else
     update core.messages set status = 'approved', approved_at = now() where workspace_id = v_workspace_id and id = p_message_id;
   end if;
@@ -693,12 +710,12 @@ as $$
     )
 $$;
 
-create function private.send_actions()
-returns text[]
+create function private.send_action(p_delivery text)
+returns text
 language sql
 immutable
 set search_path = ''
-as $$ select array['create_draft', 'send'] $$;
+as $$ select case p_delivery when 'gmail_draft' then 'create_draft' when 'app_send' then 'send' end $$;
 
 create function private.record_sent(p_workspace_id uuid, p_message_id uuid, p_sent_at timestamptz)
 returns void
@@ -902,5 +919,3 @@ begin
     jsonb_build_object('deal_id', p_deal_id, 'won', p_won, 'reason', p_reason, 'stage_key', private.stage_key(v_stage_id)));
 end;
 $$;
-
-grant execute on all functions in schema api_v1 to authenticated;

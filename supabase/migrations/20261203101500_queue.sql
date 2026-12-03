@@ -77,10 +77,7 @@ begin
     where e.workspace_id = p_workspace_id and e.company_id = p_company_id
       and e.stage_id = private.first_stage(p_workspace_id, e.pipeline_id)
   loop
-    select r.* into v_rule from core.qualification_rules r
-    where r.workspace_id = p_workspace_id and r.campaign_id = v_enrollment.campaign_id
-      and private.matches_condition(r.condition, private.enrollment_data(p_workspace_id, v_enrollment))
-    order by r.position limit 1;
+    v_rule := private.matching_rule(p_workspace_id, v_enrollment);
     if v_rule.id is not null then
       perform private.change_enrollment_stage(p_workspace_id, v_enrollment, private.stage_key(v_rule.stage_id), v_rule.outcome_reason);
     end if;
@@ -441,7 +438,7 @@ begin
       rfc822_message_id = coalesce(p_result ->> 'rfc822_message_id', rfc822_message_id),
       thread_id = coalesce(p_result ->> 'thread_id', thread_id)
   where workspace_id = p_job.workspace_id and id = v_message_id;
-  if p_job.payload ->> 'action' = (private.send_actions())[2] then
+  if p_job.payload ->> 'action' = private.send_action('app_send') then
     perform private.record_sent(p_job.workspace_id, v_message_id, coalesce((p_result ->> 'sent_at')::timestamptz, now()));
   end if;
 end;
@@ -707,7 +704,7 @@ begin
   for v_message_id in
     select id from core.messages
     where workspace_id = p_workspace_id and enrollment_id = p_enrollment_id and direction = 'out'
-      and status in ('draft', 'approved', 'scheduled')
+      and status = any (private.pending_outgoing_statuses())
   loop
     perform private.cancel_send_jobs(p_workspace_id, v_message_id);
     update core.messages set status = 'cancelled', scheduled_at = null where id = v_message_id;
@@ -781,7 +778,7 @@ begin
 end;
 $$;
 
-create function api_v1.save_messages(p_sender_identity_id uuid, p_messages jsonb, p_cursor text)
+create function api_v1.save_messages(p_job_id uuid, p_worker text, p_sender_identity_id uuid, p_messages jsonb, p_cursor text)
 returns integer
 language plpgsql
 security definer
@@ -789,10 +786,16 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.worker_workspace();
+  v_job core.jobs := private.held_job(v_workspace_id, p_job_id, p_worker, array['sync']);
   v_item jsonb;
   v_count integer := 0;
 begin
-  perform private.require_row(v_workspace_id, 'sender_identities', p_sender_identity_id, 'sender_identity_not_found');
+  if not exists (
+    select 1 from core.sender_identities s
+    where s.workspace_id = v_workspace_id and s.id = p_sender_identity_id and s.mail_account_id = (v_job.payload ->> 'mail_account_id')::uuid
+  ) then
+    perform private.not_found('sender_identity_not_found');
+  end if;
   for v_item in select jsonb_array_elements(private.require_array(p_messages)) loop
     if coalesce(v_item ->> 'provider_message_id', '') = '' then
       perform private.invalid('provider_message_id_required');
@@ -853,10 +856,7 @@ begin
       return;
   end;
   if v_campaign.default_send_mode = 'scheduled' then
-    perform private.request_delivery(
-      p_enrollment.workspace_id, v_message_id, 'app_send',
-      now() + make_interval(mins => coalesce((v_campaign.settings ->> 'send_delay_minutes')::integer, 0))
-    );
+    perform private.deliver_by_campaign(p_enrollment.workspace_id, v_message_id, v_campaign);
   end if;
 end;
 $$;
@@ -882,7 +882,12 @@ begin
     continue when not private.sequence_active(v_enrollment.workspace_id, v_enrollment);
     v_step := private.next_step(v_enrollment.workspace_id, v_enrollment);
     continue when v_step.id is null;
-    perform private.act_on_step(v_enrollment, v_step);
+    begin
+      perform private.act_on_step(v_enrollment, v_step);
+    exception
+      when others then
+        perform private.create_step_task(v_enrollment, v_step, 'todo', sqlerrm);
+    end;
     v_count := v_count + 1;
   end loop;
   return v_count;
@@ -901,8 +906,13 @@ begin
   for v_job in
     select * from core.jobs where status = 'running' and locked_until < now() for update skip locked
   loop
-    perform private.retry_or_bury(v_job, 'lease_expired', p_backoff => false);
-    v_count := v_count + 1;
+    begin
+      perform private.retry_or_bury(v_job, 'lease_expired', p_backoff => false);
+      v_count := v_count + 1;
+    exception
+      when others then
+        raise warning 'reclaim_failed job=% error=%', v_job.id, sqlerrm;
+    end;
   end loop;
   return v_count;
 end;
@@ -938,9 +948,14 @@ begin
         '-infinity'
       ) < now() - private.recrawl_after(w.settings)
   loop
-    if private.enqueue_crawl(v_presence.workspace_id, v_presence, private.default_scrape_profile(v_presence.workspace_id)) is not null then
-      v_count := v_count + 1;
-    end if;
+    begin
+      if private.enqueue_crawl(v_presence.workspace_id, v_presence, private.default_scrape_profile(v_presence.workspace_id)) is not null then
+        v_count := v_count + 1;
+      end if;
+    exception
+      when others then
+        raise warning 'recrawl_failed presence=% error=%', v_presence.id, sqlerrm;
+    end;
   end loop;
   return v_count;
 end;
@@ -966,18 +981,3 @@ begin
   return v_count;
 end;
 $$;
-
-select cron.schedule('reclaim-expired-jobs', '* * * * *', 'select private.reclaim_expired_jobs()');
-select cron.schedule('schedule-due-steps', '*/5 * * * *', 'select private.schedule_due_steps()');
-select cron.schedule('queue-gmail-sync', '*/5 * * * *', 'select private.queue_gmail_sync()');
-select cron.schedule('queue-due-recrawls', '17 3 * * *', 'select private.queue_due_recrawls()');
-
-grant execute on function
-  api_v1.claim_jobs(text[], integer, text, integer),
-  api_v1.renew_job(uuid, text, integer),
-  api_v1.complete_job(uuid, text, jsonb),
-  api_v1.fail_job(uuid, text, text, boolean),
-  api_v1.save_crawl_run(uuid, text, jsonb),
-  api_v1.save_registry_result(uuid, text, jsonb),
-  api_v1.save_messages(uuid, jsonb, text)
-to authenticated;

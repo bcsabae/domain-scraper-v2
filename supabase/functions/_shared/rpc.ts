@@ -39,9 +39,11 @@ export async function callRpc(name: string, args: Record<string, unknown>): Prom
     return { ok: true, data: body };
   }
   const status = STATUS_BY_SQLSTATE[String(body.code)];
-  return status
-    ? { ok: false, status, error: String(body.message) }
-    : { ok: false, status: 500, error: INTERNAL_ERROR };
+  if (status) {
+    return { ok: false, status, error: String(body.message) };
+  }
+  console.error({ rpc: name, status: response.status, code: body.code, message: body.message });
+  return { ok: false, status: 500, error: INTERNAL_ERROR };
 }
 
 export function jsonResponse(body: unknown, status: number, headers: HeadersInit = {}): Response {

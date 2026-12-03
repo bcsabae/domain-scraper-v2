@@ -136,7 +136,7 @@ from core.activities a;
 
 create view api_v1.facts with (security_invoker = on) as
 select
-  f.id, private.fact_entity(f) as entity, coalesce(f.company_id, f.contact_id, f.enrollment_id, f.deal_id) as subject_id,
+  f.id, private.fact_entity(f) as entity, private.fact_subject_id(f) as subject_id,
   f.field_key::text as field_key, f.value, f.source, f.priority, f.enricher_id, f.crawl_run_id, f.source_url, f.observed_at, f.retracted_at, f.created_at
 from core.facts f;
 
@@ -279,11 +279,11 @@ $$;
 
 grant execute on function
   private.fact_entity(core.facts),
+  private.fact_subject_id(core.facts),
   private.placeholders(text),
   private.member_email(uuid),
   private.segment_company_ids(uuid),
   private.primary_domain(uuid, uuid)
 to authenticated;
 
-grant execute on all functions in schema api_v1 to authenticated;
 grant select on all tables in schema api_v1 to authenticated;

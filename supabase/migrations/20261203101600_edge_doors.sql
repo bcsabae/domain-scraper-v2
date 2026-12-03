@@ -239,8 +239,36 @@ begin
 end;
 $$;
 
-create function private.ingest_company(p_workspace_id uuid, p_company jsonb, p_contact core.contacts)
-returns uuid
+create function private.ingest_max_message_length()
+returns integer
+language sql
+immutable
+set search_path = ''
+as $$ select 5000 $$;
+
+create function private.ingest_fields(p_payload jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  if length(p_payload ->> 'message') > private.ingest_max_message_length() then
+    perform private.invalid('message_too_long');
+  end if;
+  return jsonb_strip_nulls(jsonb_build_object(
+    'company', jsonb_strip_nulls(jsonb_build_object('name', p_payload #>> '{company,name}', 'website', p_payload #>> '{company,website}')),
+    'contact', jsonb_strip_nulls(jsonb_build_object(
+      'email', p_payload #>> '{contact,email}',
+      'full_name', p_payload #>> '{contact,full_name}',
+      'phone_e164', p_payload #>> '{contact,phone_e164}'
+    )),
+    'message', nullif(btrim(p_payload ->> 'message'), '')
+  ));
+end;
+$$;
+
+create function private.ingest_company(p_workspace_id uuid, p_company jsonb, p_contact core.contacts, out company_id uuid, out created boolean)
 language plpgsql
 set search_path = ''
 as $$
@@ -252,15 +280,17 @@ declare
     case when p_company ->> 'website' is null then p_contact.company_id end
   );
 begin
-  if v_company_id is null then
-    return private.upsert_company(
+  created := v_company_id is null;
+  if created then
+    company_id := private.upsert_company(
       p_workspace_id,
       jsonb_strip_nulls(jsonb_build_object('name', p_company ->> 'name', 'source', private.ingest_source())),
       v_presences, 'form'
     );
+    return;
   end if;
   perform private.fill_gaps(p_workspace_id, 'company', v_company_id, jsonb_build_object('name', p_company ->> 'name'), 'form');
-  return v_company_id;
+  company_id := v_company_id;
 end;
 $$;
 
@@ -272,49 +302,48 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.ingest_workspace(p_key);
-  v_payload jsonb := private.require_object(p_payload);
-  v_submission_id uuid := private.record_ingest_submission(v_workspace_id, v_payload);
-  v_company jsonb := coalesce(v_payload -> 'company', '{}');
-  v_contact_values jsonb := jsonb_strip_nulls(jsonb_build_object(
-    'email', v_payload #>> '{contact,email}',
-    'full_name', v_payload #>> '{contact,full_name}',
-    'phone_e164', v_payload #>> '{contact,phone_e164}'
-  ));
+  v_fields jsonb := private.ingest_fields(private.require_object(p_payload));
+  v_contact_values jsonb := coalesce(v_fields -> 'contact', '{}');
+  v_submission_id uuid;
+  v_company record;
   v_contact core.contacts;
-  v_company_id uuid;
   v_enrollment_id uuid;
   v_campaign_id uuid := private.ingest_campaign(v_workspace_id);
-  v_result jsonb;
 begin
   if private.is_email(v_contact_values ->> 'email') is not true then
     perform private.invalid('contact_email_required');
   end if;
+  v_submission_id := private.record_ingest_submission(v_workspace_id, v_fields);
   v_contact := private.contact_by_email(v_workspace_id, v_contact_values ->> 'email');
-  v_company_id := private.ingest_company(v_workspace_id, v_company, v_contact);
+  v_company := private.ingest_company(v_workspace_id, coalesce(v_fields -> 'company', '{}'), v_contact);
   v_contact := private.find_or_create_contact(
-    v_workspace_id, v_contact_values ->> 'email', v_company_id,
+    v_workspace_id, v_contact_values ->> 'email', v_company.company_id,
     case when v_contact_values ? 'full_name' then 'person' else 'generic' end, private.ingest_source()
   );
   perform private.fill_gaps(v_workspace_id, 'contact', v_contact.id, v_contact_values, 'form');
-  perform private.adopt_primary_contact(v_workspace_id, v_company_id, v_contact.id);
-  if v_campaign_id is not null then
-    v_enrollment_id := (select e from private.enroll(v_workspace_id, v_campaign_id, array[v_company_id], null, private.ingest_source()) e limit 1);
+  if v_company.created then
+    perform private.adopt_primary_contact(v_workspace_id, v_company.company_id, v_contact.id);
   end if;
-  if coalesce(btrim(v_payload ->> 'message'), '') <> '' then
+  if v_campaign_id is not null then
+    v_enrollment_id := (select e from private.enroll(v_workspace_id, v_campaign_id, array[v_company.company_id], null, private.ingest_source()) e limit 1);
+  end if;
+  if v_fields ? 'message' then
     perform private.record_activity(
       v_workspace_id, 'note',
       jsonb_strip_nulls(jsonb_build_object(
-        'company_id', v_company_id,
-        'contact_id', case when v_contact.company_id = v_company_id then v_contact.id end
+        'company_id', v_company.company_id,
+        'contact_id', case when v_contact.company_id = v_company.company_id then v_contact.id end
       )),
-      jsonb_build_object('text', v_payload ->> 'message', 'source', private.ingest_source())
+      jsonb_build_object('text', v_fields ->> 'message', 'source', private.ingest_source())
     );
   end if;
-  v_result := jsonb_build_object('company_id', v_company_id, 'contact_id', v_contact.id, 'enrollment_id', v_enrollment_id);
-  update core.ingest_submissions set result = v_result where id = v_submission_id;
-  return v_result;
+  update core.ingest_submissions
+  set result = jsonb_build_object('company_id', v_company.company_id, 'contact_id', v_contact.id, 'enrollment_id', v_enrollment_id)
+  where id = v_submission_id;
+  return jsonb_build_object('ok', true);
 end;
 $$;
+
 
 create function api_v1.start_mailbox_connect(p_mail_account_id uuid)
 returns text
@@ -331,10 +360,30 @@ begin
   perform private.purge_expired_oauth_states();
   perform private.put_secret(
     private.oauth_state_secret(v_state),
-    jsonb_build_object('workspace_id', v_workspace_id, 'mail_account_id', p_mail_account_id, 'expires_at', now() + interval '15 minutes')::text
+    jsonb_build_object('workspace_id', v_workspace_id, 'mail_account_id', p_mail_account_id, 'expires_at', now() + private.oauth_state_ttl())::text
   );
   return v_state;
 end;
+$$;
+
+create function private.oauth_state_ttl()
+returns interval
+language sql
+immutable
+set search_path = ''
+as $$ select interval '15 minutes' $$;
+
+create function api_v1.check_oauth_state(p_state text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((
+    select (d.decrypted_secret::jsonb ->> 'expires_at')::timestamptz > now()
+    from vault.decrypted_secrets d where d.name = private.oauth_state_secret(p_state)
+  ), false)
 $$;
 
 create function api_v1.store_mailbox_token(p_state text, p_token jsonb)
@@ -394,13 +443,3 @@ begin
 end;
 $$;
 
-select cron.schedule('purge-expired-oauth-states', '7 * * * *', 'select private.purge_expired_oauth_states()');
-
-grant execute on function
-  api_v1.store_secret(text, text, text),
-  api_v1.rotate_ingest_key(),
-  api_v1.start_mailbox_connect(uuid),
-  api_v1.read_secret(text)
-to authenticated;
-
-grant execute on function api_v1.ingest_lead(text, jsonb), api_v1.store_mailbox_token(text, jsonb) to service_role;

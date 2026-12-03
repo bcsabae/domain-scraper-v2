@@ -171,5 +171,7 @@ select api_v1.save_pipeline($json${
   ]
 }$json$::jsonb);
 
+select api_v1.update_workspace_settings('{"packs": {"hu-webshop": 1}}');
+
 select set_config('request.jwt.claims', '', true);
 select set_config('request.headers', '', true);

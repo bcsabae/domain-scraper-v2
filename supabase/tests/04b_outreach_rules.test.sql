@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(29);
+select plan(31);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_workspace('Alpha', :'alice') as ws \gset
@@ -53,6 +53,13 @@ select is(api_v1.upsert_company('{"tax_no": "777"}'), :'co'::uuid, 'a tax number
 select api_v1.pick_contact(:'co', 'ann@acme.test', null, 'Ann') as ann \gset
 select api_v1.enroll(:'camp', array[:'co']::uuid[]) as enr \gset
 select api_v1.draft_message(:'enr') as msg \gset
+select api_v1.create_gmail_draft(:'msg');
+select results_eq(
+  format($$select status, delivery, (select payload ->> 'action' from core.jobs where kind = 'send' and payload ->> 'message_id' = %L) from core.messages where id = %L$$, :'msg', :'msg'),
+  $$values ('approved'::text, 'gmail_draft'::text, 'create_draft'::text)$$,
+  'create_gmail_draft approves the message and queues the Gmail call'
+);
+select is((select jsonb_array_length(messages) from api_v1.enrollment_detail where id = :'enr'), 1, 'enrollment_detail lists its messages');
 select tests.as_admin();
 select throws_ok(
   format($$insert into core.messages (workspace_id, enrollment_id, step_id, direction, status) select workspace_id, enrollment_id, step_id, 'out', 'draft' from core.messages where id = %L$$, :'msg'),

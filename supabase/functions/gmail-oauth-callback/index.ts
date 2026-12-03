@@ -2,9 +2,21 @@ import { requiredEnv } from '../_shared/env.ts';
 import { callRpc, jsonResponse } from '../_shared/rpc.ts';
 
 const DEFAULT_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const LOCAL_TOKEN_HOSTS = ['localhost', '127.0.0.1', 'host.docker.internal'];
+
+function tokenUrl(): string {
+  const override = Deno.env.get('GOOGLE_TOKEN_URL');
+  if (!override) {
+    return DEFAULT_TOKEN_URL;
+  }
+  if (!LOCAL_TOKEN_HOSTS.includes(new URL(override).hostname)) {
+    throw new Error('GOOGLE_TOKEN_URL may only point at a local test server');
+  }
+  return override;
+}
 
 async function exchangeCode(code: string): Promise<Record<string, unknown> | undefined> {
-  const response = await fetch(Deno.env.get('GOOGLE_TOKEN_URL') ?? DEFAULT_TOKEN_URL, {
+  const response = await fetch(tokenUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -15,7 +27,12 @@ async function exchangeCode(code: string): Promise<Record<string, unknown> | und
       grant_type: 'authorization_code',
     }),
   });
-  return response.ok ? await response.json() : undefined;
+  if (response.ok) {
+    return await response.json();
+  }
+  const failure = await response.json().catch(() => ({}));
+  console.error({ step: 'token_exchange', status: response.status, error: failure.error });
+  return undefined;
 }
 
 function finish(status: string, httpStatus: number): Response {
@@ -34,6 +51,10 @@ Deno.serve(async (req) => {
   const state = params.get('state');
   if (!code || !state) {
     return finish('missing_code_or_state', 400);
+  }
+  const check = await callRpc('check_oauth_state', { p_state: state });
+  if (!check.ok || check.data !== true) {
+    return finish('invalid_oauth_state', 403);
   }
   const token = await exchangeCode(code);
   if (!token) {

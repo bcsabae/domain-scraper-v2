@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(31);
+select plan(32);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('mia@example.test') as mia \gset
@@ -32,13 +32,14 @@ select pg_temp.as_service();
 select throws_ok($$select api_v1.ingest_lead('wrong', '{"contact": {"email": "a@b.test"}}')$$, '42501', 'invalid_ingest_key', 'a wrong ingest key is refused');
 select throws_ok($$select api_v1.ingest_lead(null, '{"contact": {"email": "a@b.test"}}')$$, '42501', 'invalid_ingest_key', 'a missing ingest key is refused');
 select throws_ok(format($$select api_v1.ingest_lead(%L, '{"company": {"name": "X"}}')$$, :'ingest_key'), '22023', 'contact_email_required', 'a form needs an email');
-select api_v1.ingest_lead(:'ingest_key', jsonb_build_object(
+select is(api_v1.ingest_lead(:'ingest_key', jsonb_build_object(
   'campaign_id', :'camp_other',
   'company', jsonb_build_object('name', 'Lead Co', 'website', 'https://lead.test', 'tax_no', '999'),
   'contact', jsonb_build_object('email', 'boss@lead.test', 'full_name', 'Boss'),
   'message', 'Hello'
-)) as result \gset
+)), '{"ok": true}'::jsonb, 'the public answer reveals nothing');
 select tests.as_admin();
+select result from core.ingest_submissions where workspace_id = :'ws' order by created_at desc limit 1 \gset
 select results_eq(
   format($$select c.name, c.source, c.tax_no, ct.email::text, ct.source, e.campaign_id from core.companies c
     join core.contacts ct on ct.id = %L join core.enrollments e on e.id = %L where c.id = %L$$,
@@ -55,8 +56,9 @@ select tests.as_user(:'alice');
 select api_v1.upsert_company('{"name": "Real Name"}', '[{"kind": "domain", "url": "real.test"}]') as co_real \gset
 select api_v1.pick_contact(:'co_real', 'owner@real.test', null, 'Owner') as ct_real \gset
 select pg_temp.as_service();
-select api_v1.ingest_lead(:'ingest_key', '{"company": {"name": "Spoofed", "website": "real.test"}, "contact": {"email": "owner@real.test", "full_name": "Spoof"}}') as result2 \gset
+select api_v1.ingest_lead(:'ingest_key', '{"company": {"name": "Spoofed", "website": "real.test"}, "contact": {"email": "owner@real.test", "full_name": "Spoof"}}');
 select tests.as_admin();
+select result as result2 from core.ingest_submissions where workspace_id = :'ws' order by created_at desc limit 1 \gset
 select results_eq(
   format($$select (select name from core.companies where id = %L), (select full_name from core.contacts where id = %L)$$, :'co_real', :'ct_real'),
   $$values ('Real Name'::text, 'Owner'::text)$$,
@@ -68,8 +70,9 @@ select tests.as_user(:'alice');
 select api_v1.upsert_company('{"name": "Elsewhere"}') as co_else \gset
 select api_v1.pick_contact(:'co_else', 'roamer@else.test', null, 'Roamer') as ct_roamer \gset
 select pg_temp.as_service();
-select api_v1.ingest_lead(:'ingest_key', '{"company": {"name": "New Place", "website": "newplace.test"}, "contact": {"email": "roamer@else.test"}, "message": "Hi again"}') as result3 \gset
+select api_v1.ingest_lead(:'ingest_key', '{"company": {"name": "New Place", "website": "newplace.test"}, "contact": {"email": "roamer@else.test"}, "message": "Hi again"}');
 select tests.as_admin();
+select result as result3 from core.ingest_submissions where workspace_id = :'ws' order by created_at desc limit 1 \gset
 select results_eq(
   format($$select (select company_id from core.contacts where id = %L), (select contact_id from core.activities where type = 'note' and company_id = %L)$$,
     :'ct_roamer', (:'result3'::jsonb) ->> 'company_id'),

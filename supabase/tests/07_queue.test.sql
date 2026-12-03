@@ -122,8 +122,12 @@ select id as send_job, context as send_context from api_v1.claim_jobs(array['sen
 select is((:'send_context'::jsonb) #>> '{message,to_email}', 'ann@a.test', 'a send job carries the message');
 select is((:'send_context'::jsonb) #>> '{mail_account,login_email}', 'me@agency.test', 'and the mailbox to use');
 select api_v1.complete_job(:'send_job', 'w1', '{"provider_draft_id": "d-1"}');
+select tests.as_admin();
+select private.enqueue_job(:'ws', 'sync', 'sync-test', p_payload => jsonb_build_object('mail_account_id', :'account')) as sync_job \gset
+select tests.as_user(:'worker');
+select id from api_v1.claim_jobs(array['sync'], 1, 'w1');
 select is(
-  api_v1.save_messages(:'sender', '[{"direction": "out", "provider_message_id": "m-1", "provider_draft_id": "d-1", "thread_id": "t-1", "rfc822_message_id": "<r1@x>"}]', 'h-1'),
+  api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"direction": "out", "provider_message_id": "m-1", "provider_draft_id": "d-1", "thread_id": "t-1", "rfc822_message_id": "<r1@x>"}]', 'h-1'),
   1, 'a Gmail draft the user sent is picked up by the sync'
 );
 select tests.as_admin();
@@ -145,10 +149,10 @@ select is(private.schedule_due_steps(), 0, 'a step is acted on once');
 
 select tests.as_user(:'worker');
 select is(
-  api_v1.save_messages(:'sender', '[{"provider_message_id": "in-1", "thread_id": "t-1", "from_email": "ann@a.test", "subject": "Re: Hi"}]', 'h-2'),
+  api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"provider_message_id": "in-1", "thread_id": "t-1", "from_email": "ann@a.test", "subject": "Re: Hi"}]', 'h-2'),
   1, 'save_messages stores a reply'
 );
-select is(api_v1.save_messages(:'sender', '[{"provider_message_id": "in-1", "thread_id": "t-1"}]', 'h-3'), 0, 'the same reply is stored once');
+select is(api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"provider_message_id": "in-1", "thread_id": "t-1"}]', 'h-3'), 0, 'the same reply is stored once');
 select tests.as_admin();
 select results_eq(
   format($$select (select key::text from core.stages where id = e.stage_id), e.next_action_at,
@@ -217,7 +221,7 @@ update core.mail_accounts set secret_ref = 'vault-token' where id = :'account';
 select is(private.queue_gmail_sync(), 1, 'connected mailboxes get a sync job, once');
 select is(
   (select array_agg(jobname order by jobname) from cron.job),
-  array['emit-due-tasks', 'purge-expired-oauth-states', 'queue-due-recrawls', 'queue-gmail-sync', 'reclaim-expired-jobs', 'schedule-due-steps'],
+  array['emit-due-tasks', 'purge-expired-oauth-states', 'purge-old-records', 'queue-due-recrawls', 'queue-gmail-sync', 'reclaim-expired-jobs', 'schedule-due-steps'],
   'the scheduled functions are registered with pg_cron'
 );
 

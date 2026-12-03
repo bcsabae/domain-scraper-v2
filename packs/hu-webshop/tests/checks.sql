@@ -1,4 +1,4 @@
-select plan(16);
+select plan(17);
 select tests.as_admin();
 
 select is((select count(*)::int from core.signals where workspace_id = :'workspace_id'), 17, 'all 17 signals are installed');
@@ -60,6 +60,11 @@ select is(
   'the company fields are installed'
 );
 select tests.as_user(:'owner_id');
-select throws_ok($$select api_v1.define_field('company', 'brand_name', 'Brand name', 'text')$$, '22023', 'field_key_taken', 'installing twice stops at the first step with a clear code');
+select is(
+  api_v1.define_field('company', 'brand_name', 'Brand name', 'text'),
+  (select id from api_v1.field_definitions where entity = 'company' and key = 'brand_name'),
+  'pack steps can be re-applied without duplicates'
+);
+select is((select settings #>> '{packs,hu-webshop}' from api_v1.workspaces), '1', 'the workspace records the installed pack version');
 
 select * from finish();

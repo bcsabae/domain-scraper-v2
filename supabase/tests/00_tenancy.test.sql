@@ -52,7 +52,7 @@ select is_empty(
   $$select p.oid::regprocedure::text
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('core', 'private')
-      and p.oid::regprocedure::text not in ('private.readable_workspaces()', 'private.fact_entity(core.facts)', 'private.placeholders(text)', 'private.member_email(uuid)', 'private.segment_company_ids(uuid)', 'private.primary_domain(uuid,uuid)')
+      and p.oid::regprocedure::text not in ('private.readable_workspaces()', 'private.fact_entity(core.facts)', 'private.placeholders(text)', 'private.member_email(uuid)', 'private.segment_company_ids(uuid)', 'private.primary_domain(uuid,uuid)', 'private.can_join_topic(text)', 'private.my_role(uuid)', 'private.fact_subject_id(core.facts)')
       and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'))$$,
   'internal functions are not executable by clients'
 );

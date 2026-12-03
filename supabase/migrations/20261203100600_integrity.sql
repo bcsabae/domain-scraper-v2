@@ -230,16 +230,5 @@ $$;
 create trigger segment_members_static before insert or update on core.segment_members
   for each row execute function private.require_static_segment();
 
-do $$
-declare
-  v_constraint record;
-begin
-  for v_constraint in
-    select conrelid::regclass as table_name, conname
-    from pg_constraint
-    where contype = 'f' and connamespace = 'core'::regnamespace
-  loop
-    execute format('alter table %s alter constraint %I deferrable initially immediate', v_constraint.table_name, v_constraint.conname);
-  end loop;
-end;
-$$;
+select private.make_foreign_keys_deferrable(c.oid::regclass)
+from pg_class c where c.relnamespace = 'core'::regnamespace and c.relkind = 'r';

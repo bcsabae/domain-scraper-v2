@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(36);
+select plan(40);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('bob@example.test') as bob \gset
@@ -50,6 +50,8 @@ select is((select payload from core.jobs where payload ->> 'query' = 'builders')
 select throws_ok($$select api_v1.maps_search('builders', 'Budapest')$$, '22023', 'maps_search_already_queued', 'the same search is not queued twice');
 
 select api_v1.save_signal('{"name": "Cart", "field_key": "has_cart", "kind": "contains_any", "value": ["cart", "kosar"]}') as sig \gset
+select is(api_v1.save_signal('{"name": "Cart", "kind": "contains_any", "value": ["cart", "basket"]}'), :'sig'::uuid, 'saving a signal by name updates it, so a pack can be re-applied');
+select is(api_v1.define_field('company', 'has_cart', 'Cart', 'boolean'), (select field_definition_id from core.signals where id = :'sig'), 'defining an identical field again returns it');
 select results_eq(
   format($$select field_key, kind, target from api_v1.signals where id = %L$$, :'sig'),
   $$values ('has_cart'::text, 'contains_any'::text, 'text'::text)$$,
@@ -65,7 +67,9 @@ select is(api_v1.backfill_signal(:'sig'), 2, 'backfill_signal queues one job per
 select api_v1.save_webhook('{"event": "manual", "url": "https://n8n.test/hook"}') as hook_manual \gset
 select api_v1.save_webhook('{"event": "enrollment.stage_changed", "url": "https://n8n.test/stage"}') as hook_stage \gset
 select throws_ok($$select api_v1.save_webhook('{"event": "company.exploded", "url": "https://n8n.test"}')$$, '22023', 'unknown_event', 'webhook events come from the contract');
-select throws_ok($$select api_v1.save_webhook('{"event": "manual", "url": "ftp://x"}')$$, '22023', 'invalid_url', 'webhook urls are http(s)');
+select throws_ok($$select api_v1.save_webhook('{"event": "manual", "url": "http://n8n.example"}')$$, '22023', 'invalid_url', 'webhooks use https');
+select throws_ok($$select api_v1.save_webhook('{"event": "manual", "url": "https://kong:8000/x"}')$$, '22023', 'invalid_url', 'webhooks cannot target internal hosts');
+select throws_ok($$select api_v1.save_webhook('{"event": "manual", "url": "https://10.0.0.5/x"}')$$, '22023', 'invalid_url', 'nor IP addresses');
 select lives_ok(format($$select api_v1.trigger_webhook(%L, jsonb_build_object('company_id', %L))$$, :'hook_manual', :'co_a'), 'trigger_webhook queues a delivery');
 select throws_ok(format($$select api_v1.trigger_webhook(%L, jsonb_build_object('company_id', %L))$$, :'hook_stage', :'co_a'), '22023', 'webhook_not_manual', 'only manual webhooks have a button');
 select is((select has_secret from api_v1.webhooks where id = :'hook_manual'), false, 'the webhook view shows whether a secret exists, not the secret');

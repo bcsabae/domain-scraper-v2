@@ -7,12 +7,12 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
   v_values jsonb := private.require_object(p_values);
-  v_id uuid := (v_values ->> 'id')::uuid;
+  v_id uuid := coalesce((v_values ->> 'id')::uuid, (select x.id from core.pipelines x where x.workspace_id = v_workspace_id and x.name = v_values ->> 'name'));
   v_stage jsonb;
   v_position integer := 0;
   v_keys text[] := '{}';
 begin
-  if v_id is null and (coalesce(btrim(v_values ->> 'name'), '') = '' or not coalesce(v_values ->> 'kind' in ('outreach', 'sales'), false)) then
+  if v_id is null and (coalesce(btrim(v_values ->> 'name'), '') = '' or not coalesce(v_values ->> 'kind' = any (private.pipeline_kinds()), false)) then
     perform private.invalid('invalid_pipeline');
   end if;
   if v_id is null then
@@ -27,10 +27,10 @@ begin
   if v_values ? 'stages' then
     set constraints all deferred;
     for v_stage in select jsonb_array_elements(private.require_array(v_values -> 'stages')) loop
-      if coalesce(v_stage ->> 'key', '') !~ '^[a-z][a-z0-9_]{0,62}$' then
+      if not pg_input_is_valid(coalesce(v_stage ->> 'key', ''), 'core.field_key') then
         perform private.invalid('invalid_stage_key', v_stage ->> 'key');
       end if;
-      if not coalesce(coalesce(v_stage ->> 'kind', 'open') in ('open', 'won', 'lost'), false) then
+      if not coalesce(coalesce(v_stage ->> 'kind', 'open') = any (private.stage_kinds()), false) then
         perform private.invalid('invalid_stage_kind', v_stage ->> 'kind');
       end if;
       insert into core.stages (workspace_id, pipeline_id, key, label, position, kind)
@@ -61,7 +61,7 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
   v_values jsonb := private.require_object(p_values);
-  v_id uuid := (v_values ->> 'id')::uuid;
+  v_id uuid := coalesce((v_values ->> 'id')::uuid, (select x.id from core.scrape_profiles x where x.workspace_id = v_workspace_id and x.name = v_values ->> 'name'));
   v_first boolean := not exists (select 1 from core.scrape_profiles where workspace_id = v_workspace_id);
   v_default boolean := coalesce((v_values ->> 'is_default')::boolean, v_first);
 begin
@@ -71,6 +71,9 @@ begin
   if v_values ? 'secret_refs' then
     perform private.require_object(v_values -> 'secret_refs');
     perform private.require_secret_ref(v_workspace_id, 'profile', value) from jsonb_each_text(v_values -> 'secret_refs');
+    if (v_values -> 'secret_refs') is distinct from coalesce((select secret_refs from core.scrape_profiles where workspace_id = v_workspace_id and id = v_id), '{}'::jsonb) then
+      perform private.require_owner(v_workspace_id);
+    end if;
   end if;
   set constraints all deferred;
   if v_default then
@@ -123,7 +126,7 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
   v_values jsonb := private.require_object(p_values);
-  v_id uuid := (v_values ->> 'id')::uuid;
+  v_id uuid := coalesce((v_values ->> 'id')::uuid, (select x.id from core.signals x where x.workspace_id = v_workspace_id and x.name = v_values ->> 'name'));
   v_field_id uuid;
 begin
   if v_values ? 'kind' or v_values ? 'value' then
@@ -134,7 +137,7 @@ begin
       perform private.invalid('invalid_signal');
     end if;
   end if;
-  if v_values ? 'target' and not coalesce(v_values ->> 'target' in ('html', 'text'), false) then
+  if v_values ? 'target' and not coalesce(v_values ->> 'target' = any (private.signal_targets()), false) then
     perform private.invalid('invalid_signal_target', v_values ->> 'target');
   end if;
   if v_values ? 'field_key' then
@@ -305,7 +308,13 @@ declare
   v_id uuid := (v_values ->> 'id')::uuid;
 begin
   perform private.require_secret_ref(v_workspace_id, 'webhook', v_values ->> 'secret_ref');
-  if v_values ? 'url' and not coalesce(private.is_http_url(v_values ->> 'url'), false) then
+  if (v_values ? 'secret_ref' and (v_values ->> 'secret_ref') is distinct from (select secret_ref from core.webhooks where workspace_id = v_workspace_id and id = v_id))
+     or (v_values ? 'url' and exists (
+       select 1 from core.webhooks w where w.workspace_id = v_workspace_id and w.id = v_id and w.secret_ref is not null and w.url is distinct from v_values ->> 'url'
+     )) then
+    perform private.require_owner(v_workspace_id);
+  end if;
+  if v_values ? 'url' and not coalesce(private.is_public_https_url(v_values ->> 'url'), false) then
     perform private.invalid('invalid_url');
   end if;
   if v_values ? 'event' and not coalesce(private.is_webhook_event(v_values ->> 'event'), false) then
@@ -354,7 +363,7 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
   v_values jsonb := private.require_object(p_values);
-  v_id uuid := (v_values ->> 'id')::uuid;
+  v_id uuid := coalesce((v_values ->> 'id')::uuid, (select x.id from core.enrichers x where x.workspace_id = v_workspace_id and x.name = v_values ->> 'name'));
 begin
   perform private.require_condition(v_values -> 'condition');
   if v_values ? 'config' and jsonb_typeof(v_values #> '{config,provider}') is distinct from 'string' then
@@ -429,7 +438,7 @@ begin
   perform private.require_row(v_workspace_id, 'campaigns', p_campaign_id, 'campaign_not_found');
   set constraints all deferred;
   for v_step in select jsonb_array_elements(private.require_array(p_steps)) loop
-    if not coalesce(v_step ->> 'channel' in ('email', 'call'), false) then
+    if not coalesce(v_step ->> 'channel' = any (private.step_channels()), false) then
       perform private.invalid('invalid_step_channel', v_step ->> 'channel');
     end if;
     if v_step ->> 'channel' = 'email' and v_step ->> 'template_id' is null then
@@ -547,5 +556,3 @@ begin
   where workspace_id = v_workspace_id and id = p_id;
 end;
 $$;
-
-grant execute on all functions in schema api_v1 to authenticated;

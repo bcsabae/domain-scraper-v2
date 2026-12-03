@@ -29,7 +29,11 @@ begin
     perform private.invalid('presence_taken', v_existing.id::text);
   end if;
   insert into core.presences (workspace_id, company_id, contact_id, kind, identifier_norm, url)
-  values (p_workspace_id, p_company_id, p_contact_id, p_kind, v_identifier, p_url)
+  values (
+    p_workspace_id, p_company_id, p_contact_id, p_kind, v_identifier,
+    case when p_kind = 'domain' then 'https://' || v_identifier
+         when private.is_public_https_url(p_url) or p_url ~ '^http://[^\s]+$' then p_url end
+  )
   returning id into v_id;
   return v_id;
 end;
@@ -63,11 +67,11 @@ $$;
 create function private.require_country(p_country text)
 returns text
 language plpgsql
-immutable
+stable
 set search_path = ''
 as $$
 begin
-  if p_country is not null and p_country !~ '^[A-Z]{2}$' then
+  if p_country is not null and not pg_input_is_valid(p_country, 'core.country_code') then
     perform private.invalid('invalid_country', p_country);
   end if;
   return p_country;
@@ -508,18 +512,23 @@ begin
 end;
 $$;
 
-create function private.archivable_table(p_entity text)
-returns text
-language plpgsql
+create function private.archivables()
+returns table (entity text, table_name text, not_found_code text)
+language sql
 immutable
 set search_path = ''
 as $$
-begin
-  if p_entity not in ('company', 'contact', 'campaign') then
-    perform private.invalid('not_archivable', p_entity);
-  end if;
-  return case p_entity when 'company' then 'companies' when 'contact' then 'contacts' else 'campaigns' end;
-end;
+  values ('company', 'companies', 'company_not_found'), ('contact', 'contacts', 'contact_not_found'), ('campaign', 'campaigns', 'campaign_not_found')
+$$;
+
+create function private.ownables()
+returns table (entity text, table_name text, not_found_code text)
+language sql
+immutable
+set search_path = ''
+as $$
+  values ('company', 'companies', 'company_not_found'), ('enrollment', 'enrollments', 'enrollment_not_found'),
+         ('deal', 'deals', 'deal_not_found'), ('task', 'tasks', 'task_not_found')
 $$;
 
 create function private.set_archived(p_entity text, p_id uuid, p_archived boolean)
@@ -529,16 +538,20 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.user_workspace();
-  v_table text := private.archivable_table(p_entity);
+  v_target record;
   v_count integer;
 begin
+  select * into v_target from private.archivables() a where a.entity = p_entity;
+  if v_target.table_name is null then
+    perform private.invalid('not_archivable', p_entity);
+  end if;
   execute format(
     'update core.%I set archived_at = case when $3 then coalesce(archived_at, now()) end where workspace_id = $1 and id = $2',
-    v_table
+    v_target.table_name
   ) using v_workspace_id, p_id, p_archived;
   get diagnostics v_count = row_count;
   if v_count = 0 then
-    perform private.not_found(p_entity || '_not_found');
+    perform private.not_found(v_target.not_found_code);
   end if;
   if p_entity = 'contact' and p_archived then
     update core.companies set primary_contact_id = null where workspace_id = v_workspace_id and primary_contact_id = p_id;
@@ -638,19 +651,18 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.user_workspace();
-  v_table text := case p_entity
-    when 'company' then 'companies' when 'enrollment' then 'enrollments' when 'deal' then 'deals' when 'task' then 'tasks'
-  end;
+  v_target record;
   v_count integer;
 begin
-  if v_table is null then
+  select * into v_target from private.ownables() o where o.entity = p_entity;
+  if v_target.table_name is null then
     perform private.invalid('not_ownable', p_entity);
   end if;
-  execute format('update core.%I set owner_id = $3 where workspace_id = $1 and id = $2', v_table)
+  execute format('update core.%I set owner_id = $3 where workspace_id = $1 and id = $2', v_target.table_name)
     using v_workspace_id, p_id, p_user_id;
   get diagnostics v_count = row_count;
   if v_count = 0 then
-    perform private.not_found(p_entity || '_not_found');
+    perform private.not_found(v_target.not_found_code);
   end if;
 end;
 $$;
@@ -702,11 +714,10 @@ as $$
 declare
   v_workspace_id uuid := private.user_workspace();
 begin
+  perform private.require_owner(v_workspace_id);
   delete from core.suppressions where workspace_id = v_workspace_id and id = p_id;
   if not found then
     perform private.not_found('suppression_not_found');
   end if;
 end;
 $$;
-
-grant execute on all functions in schema api_v1 to authenticated;

@@ -160,7 +160,13 @@ export type Database = {
                            "created_at"?: string | null,"deactivated_at"?: string | null,"email"?: never,"role"?: string | null,"user_id"?: string | null,"workspace_id"?: string | null
                          }
                         Relationships: [
-                    
+                    {
+      foreignKeyName: "members_workspace_id_fkey"
+      columns: ["workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"my_tasks": {
                   Row: {
@@ -326,6 +332,20 @@ export type Database = {
                         Relationships: [
                     
                   ]
+                },"workspaces": {
+                  Row: {
+                    "created_at": string,"id": string,"name": string,"role": string | null,"settings": Json | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                           "created_at"?: string | null,"id"?: string | null,"name"?: string | null,"role"?: never,"settings"?: never,"updated_at"?: string | null
+                         }
+                        Update: {
+                           "created_at"?: string | null,"id"?: string | null,"name"?: string | null,"role"?: never,"settings"?: never,"updated_at"?: string | null
+                         }
+                        Relationships: [
+                    
+                  ]
                 }
           }
           Functions: {
@@ -355,6 +375,9 @@ export type Database = {
                            },
 "backfill_signal":
 { Args: { "p_signal_id": string }; Returns: number
+                           },
+"check_oauth_state":
+{ Args: { "p_state": string }; Returns: boolean
                            },
 "claim_jobs":
 { Args: { "p_kinds": (string)[],"p_lease_seconds"?: number,"p_n": number,"p_worker": string }; Returns: {
@@ -393,6 +416,12 @@ export type Database = {
                            },
 "enroll":
 { Args: { "p_campaign_id": string,"p_company_ids"?: (string)[],"p_contact_ids"?: (string)[],"p_source"?: string }; Returns: string[]
+                           },
+"erase_company":
+{ Args: { "p_company_id": string,"p_suppress"?: boolean }; Returns: undefined
+                           },
+"erase_contact":
+{ Args: { "p_contact_id": string,"p_suppress"?: boolean }; Returns: undefined
                            },
 "fail_job":
 { Args: { "p_error": string,"p_job_id": string,"p_retry"?: boolean,"p_worker": string }; Returns: string
@@ -458,7 +487,7 @@ export type Database = {
 { Args: { "p_login_email": string,"p_provider": string }; Returns: string
                            },
 "save_messages":
-{ Args: { "p_cursor": string,"p_messages": Json,"p_sender_identity_id": string }; Returns: number
+{ Args: { "p_cursor": string,"p_job_id": string,"p_messages": Json,"p_sender_identity_id": string,"p_worker": string }; Returns: number
                            },
 "save_pipeline":
 { Args: { "p_values": Json }; Returns: string
@@ -550,6 +579,9 @@ export type Database = {
                            },
 "update_field":
 { Args: { "p_id": string,"p_label"?: string,"p_options"?: Json }; Returns: undefined
+                           },
+"update_workspace_settings":
+{ Args: { "p_values": Json }; Returns: Json
                            },
 "upsert_company":
 { Args: { "p_presences"?: Json,"p_source"?: string,"p_values": Json }; Returns: string
