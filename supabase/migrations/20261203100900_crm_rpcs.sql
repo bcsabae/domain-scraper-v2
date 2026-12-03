@@ -90,6 +90,7 @@ declare
   v_fields jsonb := v_values - 'country' - 'source';
   v_presence jsonb;
   v_id uuid;
+  v_created boolean := false;
 begin
   if jsonb_typeof(v_values) <> 'object' then
     perform private.invalid('values_must_be_object');
@@ -104,6 +105,7 @@ begin
     returning id into v_id;
     perform private.record_activity(p_workspace_id, 'company.created', jsonb_build_object('company_id', v_id),
       jsonb_build_object('company_id', v_id, 'source', v_values ->> 'source'));
+    v_created := true;
   elsif v_country is not null then
     update core.companies set country = v_country where id = v_id and country is null;
   end if;
@@ -111,6 +113,9 @@ begin
   for v_presence in select jsonb_array_elements(coalesce(p_presences, '[]')) loop
     perform private.attach_presence(p_workspace_id, v_id, null, v_presence ->> 'kind', v_presence ->> 'url', v_presence ->> 'identifier');
   end loop;
+  if v_created then
+    perform private.queue_triggered_enrichers(p_workspace_id, v_id, 'on_create');
+  end if;
   return v_id;
 end;
 $$;

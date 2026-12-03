@@ -214,6 +214,12 @@ begin
   end if;
   perform private.apply_qualification(p_workspace_id, v_id);
   select * into v_enrollment from core.enrollments where id = v_id;
+  if v_enrollment.company_id is not null and not exists (
+    select 1 from core.crawl_runs r join core.presences p on p.workspace_id = r.workspace_id and p.id = r.presence_id
+    where p.workspace_id = p_workspace_id and p.company_id = v_enrollment.company_id
+  ) then
+    perform private.queue_crawl(p_workspace_id, array[v_enrollment.company_id], p_campaign.scrape_profile_id);
+  end if;
   perform private.record_activity(
     p_workspace_id, 'enrollment.created',
     private.enrollment_subject(v_enrollment),
