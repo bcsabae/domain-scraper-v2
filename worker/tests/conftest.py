@@ -6,17 +6,17 @@ from contextlib import ExitStack
 
 import pytest
 
-from tests.support import PUBLIC_IP, Answers, Route, fake_getaddrinfo, running_site, shop_routes
+from tests.support import PUBLIC_IP, Answers, fake_getaddrinfo, is_local_address, running_site, shop_routes
 
 
 @pytest.fixture
-def serve_site() -> Iterator[Callable[[dict[str, Route]], str]]:
+def serve_site() -> Iterator[Callable[..., str]]:
     with ExitStack() as stack:
-        yield lambda routes: stack.enter_context(running_site(routes))
+        yield lambda routes, hits=None: stack.enter_context(running_site(routes, hits))
 
 
 @pytest.fixture
-def shop_site(serve_site: Callable[[dict[str, Route]], str]) -> str:
+def shop_site(serve_site: Callable[..., str]) -> str:
     return serve_site(shop_routes())
 
 
@@ -28,15 +28,19 @@ def fake_dns(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, Answers]], 
     return install
 
 
-@pytest.fixture
-def public_ip_connections(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+@pytest.fixture(autouse=True)
+def outbound_connections(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     connections: list[tuple[str, int]] = []
     real_create_connection = socket.create_connection
 
     def create_connection(address, *args, **kwargs):
-        connections.append((address[0], address[1]))
-        host = "127.0.0.1" if address[0] == PUBLIC_IP else address[0]
-        return real_create_connection((host, address[1]), *args, **kwargs)
+        host, port = address[0], address[1]
+        connections.append((host, port))
+        if host == PUBLIC_IP:
+            return real_create_connection(("127.0.0.1", port), *args, **kwargs)
+        if not is_local_address(host):
+            raise ConnectionRefusedError(f"tests never reach {host}")
+        return real_create_connection(address, *args, **kwargs)
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
     return connections

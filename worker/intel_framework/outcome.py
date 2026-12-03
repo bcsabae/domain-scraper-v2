@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from .models import FailedPage
+from .storage import file_name_of
 from .strict import StrictModel
 
 
@@ -23,16 +25,10 @@ class ScreenshotError(StrictModel):
     error: str
 
 
-class FailedPageStat(StrictModel):
-    url: str
-    depth: int
-    reason: str
-
-
 class CrawlStats(StrictModel):
     pages: int = 0
     page_types: dict[str, int] = Field(default_factory=dict)
-    failed_pages: list[FailedPageStat] = Field(default_factory=list)
+    failed_pages: list[FailedPage] = Field(default_factory=list)
     skipped_candidates: list[str] = Field(default_factory=list)
     check_errors: dict[str, str] = Field(default_factory=dict)
     screenshot_errors: list[ScreenshotError] = Field(default_factory=list)
@@ -61,7 +57,7 @@ class CrawlOutcome(StrictModel):
     output_dir: Path = Field(exclude=True)
 
     def local_file(self, object_path: str) -> Path:
-        return self.output_dir / object_path.rsplit("/", 1)[-1]
+        return self.output_dir / file_name_of(object_path)
 
     def uploads(self) -> list[Upload]:
         files = [(self.raw_path, "application/gzip")] if self.raw_path else []

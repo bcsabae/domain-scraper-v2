@@ -29,7 +29,8 @@ address is needed.
 | `intel_framework/signals.py` | Signal definitions (`contains`, `contains_any`, `pattern`; `html` or `text`; `fails_run`) |
 | `intel_framework/crawler.py`, `urls.py`, `parsing.py` | Frontier, URL filtering, page parsing and classification |
 | `intel_framework/fetching.py`, `browser.py` | httpx and Playwright fetches; every Playwright fetch runs in its own killable process |
-| `intel_framework/network.py`, `guard_proxy.py`, `guarded_http.py` | Network policy: every connection is made to an address checked as public (no private, loopback, link-local, reserved or multicast) |
+| `intel_framework/network.py` | Network policy: resolve, refuse non-public addresses (incl. IPv6 forms embedding IPv4), connect to a checked address |
+| `intel_framework/guard_proxy.py`, `proxy_wire.py` | The guarding proxy every httpx and Chromium request goes through, and its wire format |
 | `intel_framework/isolation.py` | `run_isolated`: a spawned process in its own session, killed with its process group at a deadline |
 | `intel_framework/page_store.py` | Gzipped JSONL of every crawled page and the reader used by backfills |
 | `intel_framework/screenshots.py` | 1280x800 JPEG viewport screenshots of the first page of each configured page type |
@@ -56,10 +57,29 @@ assigns is simply never matched.
 
 ## Network policy
 
-`NetworkPolicy()` (the default) blocks every non-public address after DNS. httpx connects through a backend that
-resolves, checks and connects to the checked address (TLS keeps the host name for SNI); each redirect hop is checked
-too. Chromium is sent through a guarding proxy in the fetch process (loopback included), which resolves each
-destination once, refuses non-public ones and connects to the checked address. Only a refused main-frame navigation
-fails a page; refused images, scripts, frames or trackers are simply not loaded. With a profile `proxy_url` the
-guarding proxy chains to it: the destination name is still resolved and checked locally, but the upstream proxy does
-its own resolution. `NetworkPolicy(allow_private=True)` exists for tests and cannot be set from a profile.
+`NetworkPolicy()` (the default) blocks every non-public address after DNS: private, loopback, link-local, shared,
+reserved, multicast, site-local `fec0::/10`, IPv4-compatible `::/96`, Teredo and local-use NAT64 `64:ff9b:1::/48`;
+IPv4-mapped, 6to4 and NAT64 `64:ff9b::/96` addresses are judged by the IPv4 address they embed.
+
+Every fetch (httpx and Chromium) and every screenshot runs a guarding proxy in its own process. Chromium is launched
+with that proxy for all traffic, loopback included (`<-loopback>`), and with WebRTC limited to proxied traffic
+(`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`); httpx uses it with `trust_env=False`. For every
+connection the proxy resolves the destination once, refuses it unless every answer is public, and connects to the
+checked addresses in order, so a DNS answer that changes between check and connect cannot get through. Redirect hops,
+WebSockets, prefetches and beacons are separate connections and are checked the same way.
+
+Only a refused main-frame navigation (including redirect hops) fails a page; refused images, scripts, frames or
+trackers are simply not loaded. httpx reads a response for at most `request_timeout` seconds in total and at most
+`MAX_BODY_BYTES` (10 MiB); either limit fails the page.
+
+A profile secret `proxy_url` (an `http://` URL, optionally with credentials) makes the guarding proxy chain to that
+upstream proxy. The upstream proxy must itself be on a public address (the guard refuses it otherwise and reports
+`blocked_upstream_proxy`). The destination name is still resolved and checked locally first, but the upstream proxy
+does its own DNS resolution, so the connect-time pinning applies only to the hop to the upstream proxy.
+
+`NetworkPolicy(allow_private=True)` exists for tests and cannot be set from a profile.
+
+## Config notes
+
+Only Chromium is supported (`playwright_browser: chromium`). When the merged profile layers leave
+`preferred_budget >= max_pages`, the budget is clamped to `max_pages - 1` and a warning is logged.

@@ -5,6 +5,27 @@ immutable
 set search_path = ''
 as $$ select 'crawls' $$;
 
+create function private.crawl_file_size_limit()
+returns bigint
+language sql
+immutable
+set search_path = ''
+as $$ select 50 * 1024 * 1024 $$;
+
+create function private.crawl_raw_file()
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'pages.jsonl.gz' $$;
+
+create function private.crawl_screenshot_file(p_kind text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select case when p_kind ~ '^[A-Za-z0-9_-]+$' then p_kind || '.jpg' end $$;
+
 create function private.storage_path_uuid(p_name text, p_position integer)
 returns uuid
 language sql
@@ -47,7 +68,7 @@ returns boolean
 language sql
 immutable
 set search_path = ''
-as $$ select p_file = 'pages.jsonl.gz' or p_file ~ '^[A-Za-z0-9_-]+\.jpg$' $$;
+as $$ select p_file = private.crawl_raw_file() or p_file = private.crawl_screenshot_file(regexp_replace(p_file, '\.jpg$', '')) $$;
 
 create function private.crawl_object_name(p_workspace_id uuid, p_job_id uuid, p_file text)
 returns text
@@ -80,7 +101,7 @@ grant execute on function
 to authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (private.crawl_bucket(), private.crawl_bucket(), false, 50 * 1024 * 1024, array['application/gzip', 'image/jpeg']);
+values (private.crawl_bucket(), private.crawl_bucket(), false, private.crawl_file_size_limit(), array['application/gzip', 'image/jpeg']);
 
 create policy crawl_objects_read on storage.objects
   for select to authenticated

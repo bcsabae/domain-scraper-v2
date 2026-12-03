@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Collection, Mapping
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
+from .proxy_wire import ProxyProtocolError, Upstream
+from .storage import validate_screenshot_kind
 from .strict import StrictModel
 
+logger = logging.getLogger(__name__)
+
 REDACTED = "[redacted]"
-SCREENSHOT_KIND_PATTERN = r"^[A-Za-z0-9_-]+$"
 SECRET_PATHS: dict[str, tuple[str, str]] = {"proxy_url": ("crawl", "proxy_url")}
 
 
@@ -35,7 +39,7 @@ class CrawlConfig(StrictModel):
     follow_subdomains: bool = False
     strip_query_strings: bool = False
     fetch_strategy: Literal["auto", "httpx", "playwright"] = "auto"
-    playwright_browser: Literal["chromium", "firefox", "webkit"] = "chromium"
+    playwright_browser: Literal["chromium"] = "chromium"
     stealth_mode: bool = True
     page_load_wait: Literal["load", "domcontentloaded", "networkidle", "commit"] = "networkidle"
     request_delay_ms: list[int] = Field(default_factory=lambda: [500, 1500], min_length=2, max_length=2)
@@ -70,16 +74,16 @@ class CrawlConfig(StrictModel):
     @field_validator("screenshots")
     @classmethod
     def _screenshot_kinds_are_safe(cls, kinds: list[str]) -> list[str]:
-        for kind in kinds:
-            if not re.fullmatch(SCREENSHOT_KIND_PATTERN, kind):
-                raise ValueError(f"screenshot kind {kind!r} must match {SCREENSHOT_KIND_PATTERN}")
-        return kinds
+        return [validate_screenshot_kind(kind) for kind in kinds]
 
     @field_validator("proxy_url")
     @classmethod
     def _proxy_is_http(cls, proxy_url: str | None) -> str | None:
-        if proxy_url is not None and not proxy_url.startswith("http://"):
-            raise ValueError("must be an http:// proxy URL")
+        if proxy_url is not None:
+            try:
+                Upstream.parse(proxy_url)
+            except ProxyProtocolError as exc:
+                raise ValueError(str(exc)) from exc
         return proxy_url
 
     @field_validator("request_delay_ms")
@@ -188,6 +192,17 @@ def _format_validation_error(exc: ValidationError) -> str:
     )
 
 
+def _clamp_preferred_budget(merged: dict[str, Any]) -> dict[str, Any]:
+    crawl = merged.get("crawl")
+    if not isinstance(crawl, Mapping):
+        return merged
+    budget, max_pages = crawl.get("preferred_budget"), crawl.get("max_pages")
+    if type(budget) is int and type(max_pages) is int and max_pages >= 1 and budget >= max_pages:
+        logger.warning("preferred_budget %d clamped to max_pages - 1 (%d)", budget, max_pages - 1)
+        return deep_merge(merged, {"crawl": {"preferred_budget": max_pages - 1}})
+    return merged
+
+
 def resolve_config(
     default: Mapping[str, Any],
     profile: Mapping[str, Any],
@@ -198,7 +213,7 @@ def resolve_config(
     merged = deep_merge(DEFAULTS, {"checks": dict.fromkeys(default_checks, True)})
     for name, layer in (("default", default), ("profile", profile)):
         merged = deep_merge(merged, _require_mapping(name, layer))
-    merged = deep_merge(merged, _secrets_layer(secrets))
+    merged = _clamp_preferred_budget(deep_merge(merged, _secrets_layer(secrets)))
     try:
         config = EngineConfig.model_validate(merged)
     except ValidationError as exc:

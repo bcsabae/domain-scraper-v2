@@ -16,7 +16,7 @@ from .facts import map_facts
 from .fetching import browser_deadline_seconds
 from .isolation import IsolationFailure, IsolationTimeout, run_isolated
 from .network import NetworkPolicy
-from .outcome import CrawlOutcome, CrawlStats, FailedPageStat
+from .outcome import CrawlOutcome, CrawlStats
 from .page_store import write_pages
 from .screenshots import ScreenshotReport, take_screenshots
 from .signals import Signal, blocking_signals, evaluate_signals
@@ -56,7 +56,7 @@ def _stats(report: CrawlReport, check_errors: dict[str, str], shots: ScreenshotR
     return CrawlStats(
         pages=len(pages),
         page_types=dict(Counter(page.page_type for page in pages)),
-        failed_pages=[FailedPageStat(url=f.url, depth=f.depth, reason=f.reason) for f in report.failed_pages],
+        failed_pages=report.failed_pages,
         skipped_candidates=report.skipped_candidates,
         check_errors=check_errors,
         screenshot_errors=shots.errors,

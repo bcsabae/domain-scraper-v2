@@ -565,12 +565,11 @@ as $$
   select coalesce(
     jsonb_typeof(p_item) = 'object'
       and jsonb_typeof(p_item -> 'url') = 'string'
-      and private.is_crawl_file((p_item ->> 'kind') || '.jpg')
-      and p_item ->> 'path' = private.crawl_object_name(p_job.workspace_id, p_job.id, (p_item ->> 'kind') || '.jpg')
-      and pg_catalog.pg_input_is_valid(p_item ->> 'w', 'integer')
-      and pg_catalog.pg_input_is_valid(p_item ->> 'h', 'integer')
+      and p_item ->> 'path' = private.crawl_object_name(p_job.workspace_id, p_job.id, private.crawl_screenshot_file(p_item ->> 'kind'))
       and jsonb_typeof(p_item -> 'w') = 'number'
-      and jsonb_typeof(p_item -> 'h') = 'number',
+      and jsonb_typeof(p_item -> 'h') = 'number'
+      and pg_catalog.pg_input_is_valid(p_item ->> 'w', 'integer')
+      and pg_catalog.pg_input_is_valid(p_item ->> 'h', 'integer'),
     false)
 $$;
 
@@ -588,7 +587,8 @@ begin
   if p_values ->> 'status' = 'failed' and coalesce(btrim(p_values ->> 'error'), '') = '' then
     perform private.invalid('crawl_error_required');
   end if;
-  if p_values ? 'raw_path' and p_values ->> 'raw_path' is distinct from private.crawl_object_name(p_job.workspace_id, p_job.id, 'pages.jsonl.gz') then
+  if p_values ->> 'raw_path' is not null
+     and p_values ->> 'raw_path' is distinct from private.crawl_object_name(p_job.workspace_id, p_job.id, private.crawl_raw_file()) then
     perform private.invalid('invalid_raw_path', p_values ->> 'raw_path');
   end if;
   if p_values ? 'screenshots' and (

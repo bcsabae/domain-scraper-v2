@@ -92,7 +92,6 @@ def test_unknown_secret_is_rejected():
         ({"crawl": {"request_delay_ms": [800, 300]}}, "crawl.request_delay_ms"),
         ({"crawl": {"request_delay_ms": [300]}}, "crawl.request_delay_ms"),
         ({"crawl": {"request_delay_ms": [-1, 300]}}, "crawl.request_delay_ms"),
-        ({"crawl": {"max_pages": 10, "preferred_budget": 10}}, "preferred_budget must be < max_pages"),
         ({"crawl": {"preferred_budget": -1}}, "crawl.preferred_budget"),
         ({"crawl": {"max_visits_per_path": 0}}, "crawl.max_visits_per_path"),
         ({"crawl": {"request_timeout": 0}}, "crawl.request_timeout"),
@@ -108,7 +107,8 @@ def test_unknown_secret_is_rejected():
         ({"facts": {"tax_no": ""}}, "facts.tax_no"),
         ({"crawl": {"screenshots": ["home", "../x"]}}, "screenshot kind"),
         ({"crawl": {"screenshots": ["home page"]}}, "screenshot kind"),
-        ({"crawl": {"proxy_url": "socks5://proxy.example:1080"}}, "http:// proxy URL"),
+        ({"crawl": {"proxy_url": "socks5://proxy.example:1080"}}, "upstream proxy must be an http:// URL"),
+        ({"crawl": {"playwright_browser": "firefox"}}, "crawl.playwright_browser"),
     ],
 )
 def test_invalid_config_raises_config_error(profile, message):
@@ -135,3 +135,12 @@ def test_without_default_checks_nothing_is_enabled():
 def test_layers_must_be_objects(layer):
     with pytest.raises(ConfigError, match="profile must be an object"):
         resolve_config({}, layer, {}, CHECKS, DEFAULT_CHECKS)
+
+
+def test_merged_budget_not_below_max_pages_is_clamped():
+    config = resolve({"crawl": {"max_pages": 30, "preferred_budget": 10}}, {"crawl": {"max_pages": 10}})
+    assert (config.crawl.max_pages, config.crawl.preferred_budget) == (10, 9)
+
+
+def test_budget_below_max_pages_is_kept():
+    assert resolve({"crawl": {"max_pages": 30, "preferred_budget": 10}}).crawl.preferred_budget == 10

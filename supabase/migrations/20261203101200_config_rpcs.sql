@@ -52,6 +52,17 @@ begin
 end;
 $$;
 
+create function private.require_field_key(p_workspace_id uuid, p_entity text, p_key text)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  perform private.field_spec(p_workspace_id, p_entity, null, p_key);
+end;
+$$;
+
 create function private.require_profile_config(p_workspace_id uuid, p_config jsonb)
 returns void
 language plpgsql
@@ -65,7 +76,10 @@ begin
   if (p_config #>> '{crawl,request_delay_ms,0}')::integer > (p_config #>> '{crawl,request_delay_ms,1}')::integer then
     perform private.invalid('invalid_profile_config', 'request_delay_ms');
   end if;
-  perform private.field_spec(p_workspace_id, 'company', null, key) from jsonb_object_keys(coalesce(p_config -> 'facts', '{}')) key;
+  if (p_config #>> '{crawl,preferred_budget}')::integer >= (p_config #>> '{crawl,max_pages}')::integer then
+    perform private.invalid('invalid_profile_config', 'preferred_budget');
+  end if;
+  perform private.require_field_key(p_workspace_id, 'company', key) from jsonb_object_keys(coalesce(p_config -> 'facts', '{}')) key;
 end;
 $$;
 

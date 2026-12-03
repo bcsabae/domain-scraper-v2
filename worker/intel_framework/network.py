@@ -18,10 +18,29 @@ class NetworkPolicy(StrictModel):
     allow_private: bool = False
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_REFUSED_IPV6 = tuple(
+    ipaddress.ip_network(network) for network in ("::/96", "64:ff9b:1::/48", "2001::/32", "fec0::/10")
+)
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def is_public_address(address: str) -> bool:
     ip = ipaddress.ip_address(address)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is None and any(ip in network for network in _REFUSED_IPV6):
+            return False
+        ip = embedded or ip
     return ip.is_global and not ip.is_multicast
 
 
@@ -36,15 +55,21 @@ def resolve(host: str, port: int) -> list[str]:
     return addresses
 
 
-def checked_address(host: str, port: int, policy: NetworkPolicy) -> str:
+def checked_addresses(host: str, port: int, policy: NetworkPolicy) -> list[str]:
     addresses = resolve(host, port)
     if not policy.allow_private and not all(is_public_address(address) for address in addresses):
         raise BlockedAddressError(f"blocked_address: {host}")
-    return addresses[0]
+    return addresses
 
 
 def open_checked_connection(host: str, port: int, policy: NetworkPolicy, timeout: float | None) -> socket.socket:
-    return socket.create_connection((checked_address(host, port, policy), port), timeout)
+    failure: OSError | None = None
+    for address in checked_addresses(host, port, policy):
+        try:
+            return socket.create_connection((address, port), timeout)
+        except OSError as exc:
+            failure = exc
+    raise failure
 
 
 def url_host_port(url: str) -> tuple[str, int]:
@@ -54,30 +79,3 @@ def url_host_port(url: str) -> tuple[str, int]:
     if not parts.hostname:
         raise BlockedAddressError(f"blocked_address: {url}")
     return parts.hostname, parts.port or DEFAULT_PORTS[parts.scheme]
-
-
-class UrlGuard:
-    def __init__(self, policy: NetworkPolicy) -> None:
-        self._policy = policy
-        self._verdicts: dict[tuple[str, int], str | None] = {}
-
-    def verdict(self, url: str) -> str | None:
-        try:
-            host, port = url_host_port(url)
-        except BlockedAddressError as exc:
-            return str(exc)
-        if (host, port) not in self._verdicts:
-            self._verdicts[(host, port)] = self._host_verdict(host, port)
-        return self._verdicts[(host, port)]
-
-    def check(self, url: str) -> None:
-        verdict = self.verdict(url)
-        if verdict is not None:
-            raise BlockedAddressError(verdict)
-
-    def _host_verdict(self, host: str, port: int) -> str | None:
-        try:
-            checked_address(host, port, self._policy)
-        except BlockedAddressError as exc:
-            return str(exc)
-        return None

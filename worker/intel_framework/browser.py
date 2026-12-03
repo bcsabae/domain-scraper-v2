@@ -9,10 +9,12 @@ from playwright.sync_api import Request, sync_playwright
 from playwright_stealth import Stealth
 
 from .config import CrawlConfig
-from .guard_proxy import GUARD_HEADER, UNREACHABLE, GuardProxy
-from .network import BlockedAddressError, NetworkPolicy
+from .guard_proxy import DestinationRefused, GuardProxy
+from .network import NetworkPolicy
+from .proxy_wire import GUARD_HEADER
 
 PROXY_BYPASS_NOTHING = "<-loopback>"
+CHROMIUM_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
 
 
 class NavigationGuard:
@@ -26,11 +28,14 @@ class NavigationGuard:
         if request.is_navigation_request() and request.frame == self._page.main_frame:
             self._navigations.append(request.url)
 
-    def raise_if_blocked(self) -> None:
-        for url in self._navigations:
-            verdict = self._proxy.verdict_for(url)
-            if verdict is not None:
-                raise BlockedAddressError(verdict)
+    def raise_if_refused(self, url: str | None = None, guard_reason: str | None = None) -> None:
+        for navigation in self._navigations:
+            verdict = self._proxy.verdict_for(navigation)
+            if verdict:
+                raise DestinationRefused(verdict)
+        refusal = self._proxy.refusal(url, guard_reason) if url else None
+        if refusal:
+            raise DestinationRefused(refusal)
 
 
 @contextmanager
@@ -41,8 +46,8 @@ def open_page(
     if crawl.stealth_mode:
         manager = Stealth().use_sync(manager)
     with GuardProxy(policy, crawl.proxy_url, crawl.request_timeout) as proxy, manager as playwright:
-        browser = getattr(playwright, crawl.playwright_browser).launch(
-            proxy={"server": proxy.url, "bypass": PROXY_BYPASS_NOTHING}
+        browser = playwright.chromium.launch(
+            proxy={"server": proxy.url, "bypass": PROXY_BYPASS_NOTHING}, args=CHROMIUM_ARGS
         )
         try:
             context = browser.new_context(user_agent=crawl.user_agent, service_workers="block", viewport=viewport)
@@ -52,16 +57,13 @@ def open_page(
             browser.close()
 
 
-class DestinationUnreachable(Exception):
-    pass
-
-
 def navigate(page: BrowserPage, guard: NavigationGuard, url: str, crawl: CrawlConfig) -> None:
     try:
         response = page.goto(url, wait_until=crawl.page_load_wait, timeout=crawl.request_timeout * 1000)
     except PlaywrightError:
-        guard.raise_if_blocked()
+        guard.raise_if_refused()
         raise
-    guard.raise_if_blocked()
-    if response is not None and response.headers.get(GUARD_HEADER) == UNREACHABLE:
-        raise DestinationUnreachable(f"unreachable: {response.url}")
+    if response is None:
+        guard.raise_if_refused()
+    else:
+        guard.raise_if_refused(response.url, response.headers.get(GUARD_HEADER))

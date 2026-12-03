@@ -1,19 +1,19 @@
+import socket
 import time
 
 import pytest
 
 from crawl_job import run_crawl_job
 from intel_framework import (
-    BlockedAddressError,
     NetworkPolicy,
     evaluate_signals,
     load_pages,
     parse_signals,
     run_crawl_isolated,
 )
-from intel_framework.browser import DestinationUnreachable
+from intel_framework.browser import navigate, open_page
 from intel_framework.fetching import FetchError, fetch_playwright, fetch_playwright_isolated
-from intel_framework.guard_proxy import GuardProxy
+from intel_framework.guard_proxy import DestinationRefused, GuardProxy
 from tests import isolation_targets
 from tests.pack import pack_profile, pack_signals
 from tests.support import (
@@ -189,26 +189,26 @@ def test_default_policy_blocks_local_site_in_browser(shop_site):
         fetch_playwright_isolated(shop_site + "/", CRAWL, NetworkPolicy())
 
 
-def test_browser_redirect_to_blocked_address_is_refused(serve_site, fake_dns, public_ip_connections):
+def test_browser_redirect_to_blocked_address_is_refused(serve_site, fake_dns, outbound_connections):
     internal = serve_site({"/": Route(body="<p>internal</p>")})
     entry = serve_site({"/": Route(body="", status=302, location=f"http://localhost:{port_of(internal)}/")})
     fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
-    with pytest.raises(BlockedAddressError, match="blocked_address: localhost"):
+    with pytest.raises(DestinationRefused, match="blocked_address: localhost"):
         fetch_playwright(f"http://shop.example:{port_of(entry)}/", CRAWL, NetworkPolicy())
-    assert (PUBLIC_IP, port_of(entry)) in public_ip_connections
-    assert all(address == PUBLIC_IP for address, _ in public_ip_connections)
+    assert (PUBLIC_IP, port_of(entry)) in outbound_connections
+    assert all(address == PUBLIC_IP for address, _ in outbound_connections)
 
 
-def test_browser_dns_rebinding_cannot_reach_loopback(serve_site, fake_dns, public_ip_connections):
+def test_browser_dns_rebinding_cannot_reach_loopback(serve_site, fake_dns, outbound_connections):
     site = serve_site({"/": Route(body="<p>public answer</p>")})
     fake_dns({"rebind.example": rebinding(PUBLIC_IP, "127.0.0.1")})
     fetched = fetch_playwright(f"http://rebind.example:{port_of(site)}/", CRAWL, NetworkPolicy())
     assert "public answer" in fetched.html
-    assert public_ip_connections
-    assert all(address == PUBLIC_IP for address, _ in public_ip_connections)
+    assert outbound_connections
+    assert all(address == PUBLIC_IP for address, _ in outbound_connections)
 
 
-def test_blocked_subresources_do_not_fail_the_page(serve_site, fake_dns, public_ip_connections):
+def test_blocked_subresources_do_not_fail_the_page(serve_site, fake_dns, outbound_connections):
     body = (
         '<p>shop</p><script src="http://dead-tracker.invalid/x.js"></script>'
         '<img src="http://localhost:9/x.png"><iframe src="http://localhost:9/frame"></iframe>'
@@ -217,8 +217,8 @@ def test_blocked_subresources_do_not_fail_the_page(serve_site, fake_dns, public_
     fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
     fetched = fetch_playwright(f"http://shop.example:{port_of(site)}/", CRAWL, NetworkPolicy())
     assert "<p>shop</p>" in fetched.html
-    assert public_ip_connections == [(PUBLIC_IP, port_of(site))] * len(public_ip_connections)
-    assert all(port != 9 for _, port in public_ip_connections)
+    assert outbound_connections == [(PUBLIC_IP, port_of(site))] * len(outbound_connections)
+    assert all(port != 9 for _, port in outbound_connections)
 
 
 def test_browser_chains_through_an_upstream_proxy(serve_site):
@@ -233,5 +233,46 @@ def test_unreachable_upstream_proxy_fails_the_fetch(serve_site):
     with GuardProxy(ALLOW_LOCAL, None, 5) as closed:
         dead_proxy = closed.url
     crawl = pack_config({"crawl": {"proxy_url": dead_proxy}}).crawl
-    with pytest.raises(DestinationUnreachable, match="unreachable"):
+    with pytest.raises(DestinationRefused, match="unreachable"):
         fetch_playwright(site + "/", crawl, ALLOW_LOCAL)
+
+
+def test_webrtc_sends_no_udp_to_internal_addresses(serve_site, fake_dns):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.settimeout(3)
+    stun = f"stun:127.0.0.1:{listener.getsockname()[1]}"
+    script = (
+        f"<script>const pc = new RTCPeerConnection({{iceServers: [{{urls: '{stun}'}}]}});"
+        "pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o));</script>"
+    )
+    site = serve_site({"/": Route(body="<p>rtc</p>" + script)})
+    fake_dns({"shop.example": fixed(PUBLIC_IP)})
+    with listener, open_page(CRAWL, NetworkPolicy()) as (page, guard):
+        navigate(page, guard, f"http://shop.example:{port_of(site)}/", CRAWL)
+        assert page.evaluate("typeof RTCPeerConnection") == "function"
+        with pytest.raises(TimeoutError):
+            listener.recvfrom(2048)
+
+
+def test_browser_side_channels_reach_nothing_internal(serve_site, fake_dns):
+    hits = []
+    internal = serve_site({"/": Route(body="internal")}, hits)
+    port = port_of(internal)
+    targets = [f"http://{host}:{port}" for host in ("127.0.0.1", "2130706433", "0x7f000001", "[::1]", "localhost")]
+    script = (
+        "<script>"
+        f"for (const base of {targets!r}) {{"
+        "  fetch(base + '/fetch', {mode: 'no-cors'}).catch(() => null);"
+        "  navigator.sendBeacon(base + '/beacon', 'x');"
+        "  try { new WebSocket(base.replace('http', 'ws') + '/socket'); } catch (e) {}"
+        "}"
+        "</script>"
+    )
+    prefetch = "".join(f'<link rel="prefetch" href="{base}/prefetch">' for base in targets)
+    site = serve_site({"/": Route(body=f"<html><head>{prefetch}</head><body><p>page</p>{script}</body></html>")})
+    fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
+    with open_page(CRAWL, NetworkPolicy()) as (page, guard):
+        navigate(page, guard, f"http://shop.example:{port_of(site)}/", CRAWL)
+        page.wait_for_timeout(2000)
+    assert hits == []

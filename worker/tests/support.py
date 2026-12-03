@@ -21,6 +21,7 @@ SITE_DIR = Path(__file__).parent / "fixtures" / "site"
 NOT_FOUND_HTML = "<html><head><title>404</title></head><body>Nem található</body></html>"
 ALLOW_LOCAL = NetworkPolicy(allow_private=True)
 PUBLIC_IP = "93.184.215.14"
+DEAD_PUBLIC_IP = "93.184.215.99"
 OBJECT_PREFIX = "workspace-1/job-1"
 
 SHOP_ROUTES = {
@@ -47,6 +48,7 @@ class Route:
     status: int = 200
     delay_seconds: float = 0
     location: str | None = None
+    trickle_seconds: float = 0
 
 
 def site_html(file_name: str) -> str:
@@ -61,9 +63,13 @@ def shop_routes() -> dict[str, Route]:
     return {path: site_route(name) for path, name in SHOP_ROUTES.items()}
 
 
-def _handler(routes: dict[str, Route]) -> type[BaseHTTPRequestHandler]:
+def _handler(routes: dict[str, Route], hits: list[str]) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.do_GET()
+
         def do_GET(self) -> None:
+            hits.append(self.path)
             route = routes.get(self.path.split("?")[0], Route(body=NOT_FOUND_HTML, status=404))
             if route.delay_seconds:
                 time.sleep(route.delay_seconds)
@@ -74,7 +80,16 @@ def _handler(routes: dict[str, Route]) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if not route.trickle_seconds:
+                self.wfile.write(body)
+                return
+            for index in range(len(body)):
+                try:
+                    self.wfile.write(body[index : index + 1])
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(route.trickle_seconds)
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -83,8 +98,8 @@ def _handler(routes: dict[str, Route]) -> type[BaseHTTPRequestHandler]:
 
 
 @contextmanager
-def running_site(routes: dict[str, Route]) -> Iterator[str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(routes))
+def running_site(routes: dict[str, Route], hits: list[str] | None = None) -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(routes, [] if hits is None else hits))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -111,6 +126,13 @@ def fixture_crawl(config: EngineConfig) -> CrawlResult:
     return CrawlResult(
         pages=[parse_page(url, depth, site_html(name), fetched_at, config) for url, name, depth in FIXTURE_PAGES]
     )
+
+
+def is_local_address(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
 
 
 Answers = Callable[[], list[str]]

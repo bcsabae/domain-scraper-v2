@@ -58,7 +58,7 @@ as $$
           "follow_subdomains": {"type": "boolean"},
           "strip_query_strings": {"type": "boolean"},
           "fetch_strategy": {"enum": ["auto", "httpx", "playwright"]},
-          "playwright_browser": {"enum": ["chromium", "firefox", "webkit"]},
+          "playwright_browser": {"enum": ["chromium"]},
           "stealth_mode": {"type": "boolean"},
           "page_load_wait": {"enum": ["commit", "domcontentloaded", "load", "networkidle"]},
           "request_delay_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
@@ -68,7 +68,7 @@ as $$
           "exclude_patterns": {"type": "array", "items": {"type": "string"}},
           "preferred_paths": {"type": "array", "items": {"type": "string"}},
           "skip_extensions": {"type": "array", "items": {"type": "string"}},
-          "screenshots": {"type": "array", "items": {"type": "string"}}
+          "screenshots": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}}
         },
         "additionalProperties": false
       },

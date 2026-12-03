@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(19);
+select plan(18);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -12,11 +12,7 @@ select tests.create_user('bobworker@example.test') as bob_worker \gset
 select tests.add_member(:'ws_b', :'bob_worker', 'worker');
 
 select tests.as_user(:'alice');
-select api_v1.save_scrape_profile('{"name": "default", "config": {"facts": {"tax_no": "company_info.tax_number"}}}') as prof \gset
-select throws_ok(
-  $$select api_v1.save_scrape_profile('{"name": "bad", "is_default": false, "config": {"facts": {"tax_no": 1}}}')$$,
-  '22023', 'invalid_profile_config', 'a fact mapping must name an extract path'
-);
+
 select api_v1.upsert_company('{"name": "A"}', '[{"kind": "domain", "url": "a.test"}]') as co \gset
 select api_v1.queue_crawl(array[:'co']::uuid[]);
 select api_v1.upsert_company('{"name": "B"}', '[{"kind": "domain", "url": "b.test"}]') as co_queued \gset

@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(14);
+select plan(20);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -30,6 +30,22 @@ select throws_ok(
   $$select api_v1.save_scrape_profile('{"name": "odd", "is_default": false, "config": {"crawl": {"page_load_wait": "forever"}}}')$$,
   '22023', 'invalid_profile_config', 'only known page load waits'
 );
+select throws_ok(
+  $$select api_v1.save_scrape_profile('{"name": "bad", "is_default": false, "config": {"facts": {"tax_no": 1}}}')$$,
+  '22023', 'invalid_profile_config', 'a fact mapping names an extract path'
+);
+select throws_ok(
+  $$select api_v1.save_scrape_profile('{"name": "odd", "is_default": false, "config": {"crawl": {"playwright_browser": "firefox"}}}')$$,
+  '22023', 'invalid_profile_config', 'only chromium (the network guard is built for it)'
+);
+select throws_ok(
+  $$select api_v1.save_scrape_profile('{"name": "odd", "is_default": false, "config": {"crawl": {"screenshots": ["home page"]}}}')$$,
+  '22023', 'invalid_profile_config', 'screenshot kinds are file-name safe'
+);
+select throws_ok(
+  $$select api_v1.save_scrape_profile('{"name": "odd", "is_default": false, "config": {"crawl": {"max_pages": 5, "preferred_budget": 5}}}')$$,
+  '22023', 'invalid_profile_config', 'the preferred budget leaves room for other pages'
+);
 
 select api_v1.upsert_company('{"name": "A"}', '[{"kind": "domain", "url": "a.test"}]') as co \gset
 select api_v1.queue_crawl(array[:'co']::uuid[]);
@@ -58,6 +74,10 @@ select throws_ok(
     jsonb_build_array(jsonb_build_object('url', 'https://a.test/', 'kind', 'home', 'path', :'ws' || '/' || :'job' || '/home.jpg', 'w', '1280', 'h', 800)))),
   '22023', 'invalid_screenshots', 'with integer sizes'
 );
+select lives_ok(
+  format($$select api_v1.save_crawl_run(%L, 'w1', '{"status": "failed", "error": "run_deadline_exceeded", "raw_path": null, "raw_bytes": null, "screenshots": []}')$$, :'job_b'),
+  'a failed run without files is accepted'
+);
 select throws_ok(
   format($$select api_v1.save_crawl_run(%L, 'w1', '{"status": "failed"}')$$, :'job'),
   '22023', 'crawl_error_required', 'a failed run says why'
@@ -75,6 +95,9 @@ select api_v1.save_crawl_run(:'job', 'w1', jsonb_build_object(
 )) as run \gset
 
 select tests.as_admin();
+select is(
+  (select file_size_limit from storage.buckets where id = 'crawls'), 50 * 1024 * 1024::bigint, 'crawl files are capped at 50 MiB'
+);
 select results_eq(
   format($$select status, signals, extracts -> 'contacts' -> 0 ->> 'email', screenshots -> 0 ->> 'kind' from core.crawl_runs where id = %L$$, :'run'),
   $$values ('failed'::text, '{"Blocked": true}'::jsonb, 'a@a.test'::text, 'home'::text)$$,
