@@ -9,6 +9,7 @@ begin
   for v_webhook in
     select * from core.webhooks w
     where w.workspace_id = new.workspace_id and w.event = new.type
+      and not (new.type = 'job.dead' and new.payload ->> 'kind' = 'webhook')
   loop
     if private.matches_condition(v_webhook.filter, new.payload) then
       perform private.enqueue_job(

@@ -207,7 +207,7 @@ create table core.messages (
   template_id uuid,
   direction text not null check (direction in ('out', 'in')),
   delivery text check (delivery in ('gmail_draft', 'app_send')),
-  status text not null check (status in ('draft', 'approved', 'scheduled', 'sent', 'received', 'failed')),
+  status text not null check (status in ('draft', 'approved', 'scheduled', 'sent', 'received', 'failed', 'cancelled')),
   to_email extensions.citext,
   subject text,
   body text,

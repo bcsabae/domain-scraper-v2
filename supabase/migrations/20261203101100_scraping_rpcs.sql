@@ -5,6 +5,20 @@ stable
 set search_path = ''
 as $$ select id from core.scrape_profiles where workspace_id = p_workspace_id and is_default $$;
 
+create function private.enqueue_crawl(p_workspace_id uuid, p_presence core.presences, p_profile_id uuid)
+returns uuid
+language sql
+set search_path = ''
+as $$
+  select private.enqueue_job(
+    p_workspace_id, 'crawl', private.job_key('crawl', p_presence.id::text),
+    p_payload => jsonb_build_object('identifier', p_presence.identifier_norm, 'url', p_presence.url),
+    p_company_id => p_presence.company_id,
+    p_presence_id => p_presence.id,
+    p_scrape_profile_id => p_profile_id
+  )
+$$;
+
 create function private.queue_crawl(p_workspace_id uuid, p_company_ids uuid[], p_profile_id uuid)
 returns integer
 language plpgsql
@@ -24,13 +38,7 @@ begin
     for v_presence in
       select * from core.presences where workspace_id = p_workspace_id and company_id = v_company_id and kind = 'domain'
     loop
-      if private.enqueue_job(
-        p_workspace_id, 'crawl', private.job_key('crawl', v_presence.id::text),
-        p_payload => jsonb_build_object('identifier', v_presence.identifier_norm, 'url', v_presence.url),
-        p_company_id => v_company_id,
-        p_presence_id => v_presence.id,
-        p_scrape_profile_id => v_profile_id
-      ) is not null then
+      if private.enqueue_crawl(p_workspace_id, v_presence, v_profile_id) is not null then
         v_count := v_count + 1;
       end if;
     end loop;

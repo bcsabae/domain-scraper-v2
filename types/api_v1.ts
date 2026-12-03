@@ -365,7 +365,7 @@ export type Database = {
 { Args: { "p_deal_id": string,"p_reason"?: string,"p_won": boolean }; Returns: undefined
                            },
 "complete_job":
-{ Args: { "p_job_id": string,"p_result"?: Json }; Returns: undefined
+{ Args: { "p_job_id": string,"p_result"?: Json,"p_worker": string }; Returns: undefined
                            },
 "complete_task":
 { Args: { "p_id": string }; Returns: undefined
@@ -395,7 +395,10 @@ export type Database = {
 { Args: { "p_campaign_id": string,"p_company_ids"?: (string)[],"p_contact_ids"?: (string)[],"p_source"?: string }; Returns: string[]
                            },
 "fail_job":
-{ Args: { "p_error": string,"p_job_id": string,"p_retry"?: boolean }; Returns: string
+{ Args: { "p_error": string,"p_job_id": string,"p_retry"?: boolean,"p_worker": string }; Returns: string
+                           },
+"ingest_lead":
+{ Args: { "p_key": string,"p_payload": Json }; Returns: Json
                            },
 "maps_search":
 { Args: { "p_campaign_id"?: string,"p_location"?: string,"p_query": string }; Returns: string
@@ -421,6 +424,9 @@ export type Database = {
 "queue_crawl":
 { Args: { "p_company_ids": (string)[],"p_profile_id"?: string }; Returns: number
                            },
+"read_secret":
+{ Args: { "p_ref": string }; Returns: string
+                           },
 "remove_from_segment":
 { Args: { "p_company_ids": (string)[],"p_segment_id": string }; Returns: undefined
                            },
@@ -428,7 +434,7 @@ export type Database = {
 { Args: { "p_id": string }; Returns: undefined
                            },
 "renew_job":
-{ Args: { "p_job_id": string,"p_lease_seconds"?: number }; Returns: string
+{ Args: { "p_job_id": string,"p_lease_seconds"?: number,"p_worker": string }; Returns: string
                            },
 "restore":
 { Args: { "p_entity": string,"p_id": string }; Returns: undefined
@@ -436,11 +442,14 @@ export type Database = {
 "retract_fact":
 { Args: { "p_fact_id": string }; Returns: undefined
                            },
+"rotate_ingest_key":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
 "run_enricher":
 { Args: { "p_company_ids": (string)[],"p_enricher_id": string }; Returns: number
                            },
 "save_crawl_run":
-{ Args: { "p_job_id": string,"p_values": Json }; Returns: string
+{ Args: { "p_job_id": string,"p_values": Json,"p_worker": string }; Returns: string
                            },
 "save_enricher":
 { Args: { "p_values": Json }; Returns: string
@@ -458,7 +467,7 @@ export type Database = {
 { Args: { "p_campaign_id": string,"p_rules": Json }; Returns: undefined
                            },
 "save_registry_result":
-{ Args: { "p_data": Json,"p_job_id": string }; Returns: undefined
+{ Args: { "p_data": Json,"p_job_id": string,"p_worker": string }; Returns: undefined
                            },
 "save_scrape_profile":
 { Args: { "p_values": Json }; Returns: string
@@ -520,6 +529,12 @@ export type Database = {
                            },
 "set_primary_contact":
 { Args: { "p_company_id": string,"p_contact_id": string }; Returns: undefined
+                           },
+"start_mailbox_connect":
+{ Args: { "p_mail_account_id": string }; Returns: string
+                           },
+"store_mailbox_token":
+{ Args: { "p_state": string,"p_token": Json }; Returns: string
                            },
 "trigger_webhook":
 { Args: { "p_subject": Json,"p_webhook_id": string }; Returns: string

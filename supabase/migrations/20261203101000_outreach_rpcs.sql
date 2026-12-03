@@ -323,7 +323,10 @@ begin
   if v_stage.id = p_enrollment.stage_id and p_reason is not distinct from p_enrollment.outcome_reason then
     return;
   end if;
-  update core.enrollments set stage_id = v_stage.id, outcome_reason = p_reason
+  update core.enrollments
+  set stage_id = v_stage.id,
+      outcome_reason = p_reason,
+      next_action_at = case when v_stage.kind = 'open' then next_action_at end
   where workspace_id = p_workspace_id and id = p_enrollment.id;
   perform private.record_activity(
     p_workspace_id, 'enrollment.stage_changed',
@@ -582,7 +585,7 @@ set search_path = ''
 as $$
 declare
   v_message core.messages := private.load_outgoing(p_workspace_id, p_message_id, array['draft', 'approved', 'scheduled']);
-  v_action text := case p_delivery when 'gmail_draft' then 'create_draft' else 'send' end;
+  v_action text := (private.send_actions())[case p_delivery when 'gmail_draft' then 1 else 2 end];
 begin
   perform private.require_deliverable(p_workspace_id, v_message);
   perform private.cancel_send_jobs(p_workspace_id, p_message_id);
@@ -677,6 +680,26 @@ begin
 end;
 $$;
 
+create function private.sequence_active(p_workspace_id uuid, p_enrollment core.enrollments)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (select 1 from core.stages s where s.id = p_enrollment.stage_id and s.kind = 'open')
+    and not exists (
+      select 1 from core.messages m
+      where m.workspace_id = p_workspace_id and m.enrollment_id = p_enrollment.id and m.direction = 'in'
+    )
+$$;
+
+create function private.send_actions()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['create_draft', 'send'] $$;
+
 create function private.record_sent(p_workspace_id uuid, p_message_id uuid, p_sent_at timestamptz)
 returns void
 language plpgsql
@@ -706,7 +729,10 @@ begin
   end if;
   v_next := private.next_step(p_workspace_id, v_enrollment);
   update core.enrollments
-  set next_action_at = case when v_next.id is null then null else v_message.sent_at + make_interval(days => v_next.delay_days) end
+  set next_action_at = case
+    when v_next.id is null or not private.sequence_active(p_workspace_id, v_enrollment) then null
+    else v_message.sent_at + make_interval(days => v_next.delay_days)
+  end
   where workspace_id = p_workspace_id and id = v_enrollment.id;
   perform private.apply_campaign_stage(p_workspace_id, v_enrollment.id, 'stage_on_sent');
 end;

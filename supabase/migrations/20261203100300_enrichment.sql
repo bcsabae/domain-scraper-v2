@@ -237,6 +237,7 @@ create table core.crawl_runs (
   check (status <> 'failed' or error is not null)
 );
 
+create unique index crawl_runs_one_per_job on core.crawl_runs (workspace_id, job_id) where job_id is not null;
 create index crawl_runs_presence_idx on core.crawl_runs (workspace_id, presence_id, created_at desc);
 
 create table core.registry_cache (
