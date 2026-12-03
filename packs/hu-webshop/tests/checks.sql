@@ -15,7 +15,7 @@ select is(
 );
 select is(
   (select config -> 'facts' from core.scrape_profiles where workspace_id = :'workspace_id' and is_default),
-  '{"tax_no": "company_info.tax_number", "reg_no": "company_info.registration_number", "legal_name": "company_info.company_name", "webshop_engine": "webshop_engine"}'::jsonb,
+  '{"tax_no": "hu.company_info.tax_number", "reg_no": "hu.company_info.registration_number", "legal_name": "hu.company_info.company_name", "webshop_engine": "webshop.engine"}'::jsonb,
   'the crawl fills the tax and registration numbers, the legal name and the webshop engine'
 );
 select ok(

@@ -243,13 +243,14 @@ create index crawl_runs_presence_idx on core.crawl_runs (workspace_id, presence_
 
 create table core.registry_cache (
   country core.country_code not null,
+  provider text not null check (btrim(provider) <> ''),
   id_kind text not null check (id_kind in ('tax', 'reg')),
   id_value text not null check (btrim(id_value) <> ''),
   data jsonb not null,
   fetched_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  primary key (country, id_kind, id_value)
+  primary key (country, provider, id_kind, id_value)
 );
 
 alter table core.registry_cache enable row level security;

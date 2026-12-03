@@ -91,18 +91,18 @@ select api_v1.save_scrape_profile($json${
       "home_paths": ["/", ""]
     },
     "checks": {
-      "company_info": true,
+      "hu.company_info": true,
       "contacts": true,
       "page_content": true,
-      "phones": true,
+      "hu.phones": true,
       "social_links": true,
-      "webshop_engine": true
+      "webshop.engine": true
     },
     "facts": {
-      "tax_no": "company_info.tax_number",
-      "reg_no": "company_info.registration_number",
-      "legal_name": "company_info.company_name",
-      "webshop_engine": "webshop_engine"
+      "tax_no": "hu.company_info.tax_number",
+      "reg_no": "hu.company_info.registration_number",
+      "legal_name": "hu.company_info.company_name",
+      "webshop_engine": "webshop.engine"
     }
   }
 }$json$::jsonb);

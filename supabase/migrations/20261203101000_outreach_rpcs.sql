@@ -567,7 +567,7 @@ begin
     select 1 from core.jobs
     where workspace_id = p_workspace_id and kind = 'send' and status = 'running' and payload ->> 'message_id' = p_message_id::text
   ) then
-    perform private.invalid('send_in_progress');
+    perform private.conflict('send_in_progress');
   end if;
   update core.jobs set status = 'cancelled'
   where workspace_id = p_workspace_id and kind = 'send' and status = 'queued' and payload ->> 'message_id' = p_message_id::text;

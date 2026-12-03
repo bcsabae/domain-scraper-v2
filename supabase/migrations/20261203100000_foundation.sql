@@ -44,6 +44,14 @@ begin atomic
   select private.raise_error(p_code, '42501');
 end;
 
+create function private.conflict(p_code text)
+returns void
+language sql
+set search_path = ''
+begin atomic
+  select private.raise_error(p_code, '55000');
+end;
+
 create function private.invalid(p_code text, p_detail text default null)
 returns void
 language sql

@@ -153,7 +153,7 @@ as $$
   from core.mail_accounts a where a.workspace_id = p_workspace_id and a.id = p_mail_account_id
 $$;
 
-create function private.cached_registry(p_workspace_id uuid, p_company_id uuid, p_max_age interval)
+create function private.cached_registry(p_workspace_id uuid, p_company_id uuid, p_provider text, p_max_age interval)
 returns jsonb
 language sql
 stable
@@ -161,7 +161,7 @@ set search_path = ''
 as $$
   select r.data from core.registry_cache r
   join core.companies c on c.workspace_id = p_workspace_id and c.id = p_company_id
-  where r.country = c.country
+  where r.country = c.country and r.provider = p_provider
     and ((r.id_kind = 'reg' and r.id_value = c.reg_no) or (r.id_kind = 'tax' and r.id_value = c.tax_no))
     and r.fetched_at > now() - coalesce(p_max_age, private.registry_max_age())
   order by r.id_kind = 'reg' desc, r.fetched_at desc
@@ -220,7 +220,7 @@ as $$
     'enricher', jsonb_build_object('id', e.id, 'kind', e.kind, 'config', e.config, 'writes', e.writes),
     'company', private.company_data(p_job.workspace_id, p_job.company_id),
     'crawl_run', case when p_job.kind = 'enrich' then private.latest_crawl_run(p_job.workspace_id, p_job.company_id) end,
-    'registry_cache', case when p_job.kind = 'registry' then private.cached_registry(p_job.workspace_id, p_job.company_id, e.refresh_after) end
+    'registry_cache', case when p_job.kind = 'registry' then private.cached_registry(p_job.workspace_id, p_job.company_id, e.config ->> 'provider', e.refresh_after) end
   )
   from core.enrichers e where e.workspace_id = p_job.workspace_id and e.id = p_job.enricher_id
 $$;
@@ -352,6 +352,28 @@ as $$
   )
 $$;
 
+create function private.lease_bounds(out min_seconds integer, out max_seconds integer)
+language sql
+immutable
+set search_path = ''
+as $$ select 30, 3600 $$;
+
+create function private.require_lease(p_seconds integer)
+returns integer
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_seconds integer := coalesce(p_seconds, private.default_lease_seconds());
+begin
+  if v_seconds not between (private.lease_bounds()).min_seconds and (private.lease_bounds()).max_seconds then
+    perform private.invalid('invalid_lease', v_seconds::text);
+  end if;
+  return v_seconds;
+end;
+$$;
+
 create function api_v1.claim_jobs(p_kinds text[], p_n integer, p_worker text, p_lease_seconds integer default null)
 returns table (id uuid, kind text, payload jsonb, attempts integer, max_attempts integer, company_id uuid, locked_until timestamptz, context jsonb)
 language plpgsql
@@ -360,13 +382,13 @@ set search_path = ''
 as $$
 declare
   v_workspace_id uuid := private.worker_workspace();
-  v_lease integer := coalesce(p_lease_seconds, private.default_lease_seconds());
+  v_lease integer := private.require_lease(p_lease_seconds);
   v_job core.jobs;
 begin
   if coalesce(btrim(p_worker), '') = '' then
     perform private.invalid('worker_name_required');
   end if;
-  if p_n is null or p_n < 1 or v_lease < 1 then
+  if p_n is null or p_n < 1 then
     perform private.invalid('invalid_claim');
   end if;
   for v_job in
@@ -434,7 +456,7 @@ declare
   v_until timestamptz;
 begin
   perform private.held_job(v_workspace_id, p_job_id, p_worker);
-  update core.jobs set locked_until = now() + make_interval(secs => coalesce(p_lease_seconds, private.default_lease_seconds()))
+  update core.jobs set locked_until = now() + make_interval(secs => private.require_lease(p_lease_seconds))
   where id = p_job_id
   returning locked_until into v_until;
   return v_until;
@@ -723,6 +745,31 @@ begin
 end;
 $$;
 
+create function private.cache_registry_record(p_job core.jobs, p_enricher core.enrichers, p_country text, p_record jsonb, p_keys jsonb)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_company core.companies;
+  v_key record;
+begin
+  select * into v_company from core.companies where workspace_id = p_job.workspace_id and id = p_job.company_id;
+  for v_key in
+    select k.kind, k.value, case k.kind when 'tax' then v_company.tax_no when 'reg' then v_company.reg_no end as own
+    from (values ('tax', p_keys ->> 'tax'), ('reg', p_keys ->> 'reg')) k(kind, value)
+    where coalesce(btrim(k.value), '') <> ''
+  loop
+    if v_key.value is distinct from v_key.own or p_country is distinct from v_company.country then
+      perform private.invalid('invalid_cache_key', v_key.kind);
+    end if;
+    insert into core.registry_cache (country, provider, id_kind, id_value, data, fetched_at)
+    values (p_country, p_enricher.config ->> 'provider', v_key.kind, v_key.value, p_record, now())
+    on conflict (country, provider, id_kind, id_value) do update set data = excluded.data, fetched_at = excluded.fetched_at;
+  end loop;
+end;
+$$;
+
 create function api_v1.save_registry_result(p_job_id uuid, p_worker text, p_data jsonb)
 returns void
 language plpgsql
@@ -741,11 +788,7 @@ begin
   end if;
   select * into v_enricher from core.enrichers where workspace_id = v_workspace_id and id = v_job.enricher_id;
   if v_data ? 'record' then
-    insert into core.registry_cache (country, id_kind, id_value, data, fetched_at)
-    select v_country, k.kind, k.value, private.require_object(v_data -> 'record'), now()
-    from (values ('tax', v_data #>> '{cache_keys,tax}'), ('reg', v_data #>> '{cache_keys,reg}')) k(kind, value)
-    where coalesce(btrim(k.value), '') <> ''
-    on conflict (country, id_kind, id_value) do update set data = excluded.data, fetched_at = excluded.fetched_at;
+    perform private.cache_registry_record(v_job, v_enricher, v_country, private.require_object(v_data -> 'record'), v_data -> 'cache_keys');
   end if;
   perform private.write_fields(
     v_workspace_id, 'company', v_job.company_id, private.require_writable(v_enricher, v_data -> 'values'),
@@ -892,6 +935,44 @@ begin
 end;
 $$;
 
+create function private.sync_item_relevant(p_workspace_id uuid, p_mail_account_id uuid, p_item jsonb)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from core.sender_identities s
+    where s.workspace_id = p_workspace_id and s.mail_account_id = p_mail_account_id
+      and (
+        private.is_our_thread(p_workspace_id, s.id, p_item ->> 'thread_id')
+        or (private.contact_by_email(p_workspace_id, p_item ->> 'from_email')).id is not null
+        or exists (
+          select 1 from jsonb_array_elements_text(coalesce(p_item -> 'to_emails', '[]')) t(email)
+          where (private.contact_by_email(p_workspace_id, t.email)).id is not null
+        )
+      )
+  )
+$$;
+
+create function api_v1.sync_relevance(p_job_id uuid, p_worker text, p_items jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_workspace_id uuid := private.worker_workspace();
+  v_job core.jobs := private.held_job(v_workspace_id, p_job_id, p_worker, array['sync']);
+begin
+  return jsonb_build_object('relevant', coalesce((
+    select jsonb_agg(i -> 'key')
+    from jsonb_array_elements(private.require_array(p_items)) i
+    where private.sync_item_relevant(v_workspace_id, (v_job.payload ->> 'mail_account_id')::uuid, i)
+  ), '[]'));
+end;
+$$;
+
 create function api_v1.save_messages(p_job_id uuid, p_worker text, p_sender_identity_id uuid, p_messages jsonb, p_cursor text)
 returns integer
 language plpgsql
@@ -920,10 +1001,6 @@ begin
       v_count := v_count + private.record_reply(v_workspace_id, p_sender_identity_id, v_item)::integer;
     end if;
   end loop;
-  update core.mail_accounts a set sync_cursor = coalesce(p_cursor, a.sync_cursor)
-  from core.sender_identities s
-  where s.workspace_id = v_workspace_id and s.id = p_sender_identity_id
-    and a.workspace_id = s.workspace_id and a.id = s.mail_account_id;
   return v_count;
 end;
 $$;

@@ -177,7 +177,7 @@ select is(
   array['enrollment_id', 'message_id', 'sender_identity_id', 'thread_id'],
   'message.received payload'
 );
-select is((select sync_cursor from core.mail_accounts where id = :'account'), 'h-4', 'the sync cursor is kept');
+select is((select sync_cursor from core.mail_accounts where id = :'account'), null, 'save_messages never moves the cursor (only the completed sync does)');
 
 select tests.as_user(:'alice');
 select api_v1.upsert_company('{"name": "Lost"}') as co_lost \gset
