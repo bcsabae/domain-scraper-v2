@@ -3,17 +3,17 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict
 
-from ...environment import SettingsError, environment_values, validated
+from ...environment import SettingsError, environment_values, secret_values, validated
 from ..kind_setup import KindSetup
 
 
 class ProviderSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    def secret_values(self) -> list[str]:
-        return [value.get_secret_value() for value in vars(self).values() if isinstance(value, SecretStr)]
+    def masked_values(self) -> list[str]:
+        return secret_values(self)
 
 
 def missing_settings(name: str, variables: Iterable[str]) -> SettingsError:
@@ -41,7 +41,7 @@ class ProviderPlugin[Config: ProviderSettings, Provider]:
         settings = self.settings_from(setup.environ)
         if settings is None:
             return None
-        setup.redactor.add(*settings.secret_values())
+        setup.redactor.pin(*settings.masked_values())
         return self.build(settings)
 
     def required(self, setup: KindSetup) -> Provider:

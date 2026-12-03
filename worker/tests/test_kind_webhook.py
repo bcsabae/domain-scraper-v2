@@ -12,15 +12,14 @@ from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.webhook import WebhookHandler, signature
 from tests.kind_fakes import (
     HOOK_HOST,
-    HandlerApi,
     HookResponse,
     ReceivedHook,
     handler_control,
     running_hook_server,
     self_signed_certificate,
 )
-from tests.support import ALLOW_LOCAL, PUBLIC_IP, fixed
-from tests.worker_fakes import make_job
+from tests.support import ALLOW_LOCAL, PUBLIC_ANY_PORT, PUBLIC_IP, fixed
+from tests.worker_fakes import FakeApi, make_job
 
 SECRET_REF = "ws:webhook:n8n"
 RAW_SECRET = "plain-signing-secret"
@@ -54,12 +53,12 @@ def hook_port(certificate, responses, received, fake_dns):
 
 @pytest.fixture
 def handler(certificate) -> WebhookHandler:
-    return WebhookHandler(tls=certificate.client_context(), timeout_seconds=1, clock=lambda: NOW)
+    return WebhookHandler(PUBLIC_ANY_PORT, certificate.client_context(), 1, lambda: NOW)
 
 
 @pytest.fixture
-def api() -> HandlerApi:
-    return HandlerApi(secrets={SECRET_REF: RAW_SECRET})
+def api() -> FakeApi:
+    return FakeApi(secrets={SECRET_REF: RAW_SECRET})
 
 
 def webhook_job(url: str, secret_ref: str | None = SECRET_REF, payload: dict = PAYLOAD):
@@ -90,11 +89,11 @@ def test_a_delivery_posts_the_payload_as_signed_json(handler, api, hook_port, re
     assert hook.headers["webhook-id"] == str(job.id)
     assert hook.headers["webhook-timestamp"] == str(NOW)
     assert hook.headers["webhook-signature"] == expected_signature(RAW_SECRET.encode(), hook)
-    assert api.named("read_secret") == [("read_secret", SECRET_REF)]
+    assert api.args_of("read_secret") == [(SECRET_REF,)]
 
 
 def test_a_standard_webhooks_secret_signs_with_its_decoded_key(handler, hook_port, received, tmp_path):
-    api = HandlerApi(secrets={SECRET_REF: STANDARD_SECRET})
+    api = FakeApi(secrets={SECRET_REF: STANDARD_SECRET})
     deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
     [hook] = received
     assert hook.headers["webhook-signature"] == expected_signature(STANDARD_KEY, hook)
@@ -172,7 +171,7 @@ def test_an_unreachable_endpoint_retries(handler, api, fake_dns, tmp_path):
 
 def test_a_tls_failure_retries(api, hook_port, received, tmp_path):
     with pytest.raises(JobFailure) as failure:
-        deliver(WebhookHandler(timeout_seconds=1), api, webhook_job(hook_url(hook_port)), tmp_path)
+        deliver(WebhookHandler(PUBLIC_ANY_PORT, timeout_seconds=1), api, webhook_job(hook_url(hook_port)), tmp_path)
     assert (failure.value.reason, failure.value.retry) == ("webhook_unreachable: ConnectError", True)
     assert received == []
 
@@ -221,13 +220,13 @@ def test_a_missing_webhook_fails_without_retry(handler, api, tmp_path):
 
 def test_an_unavailable_secret_fails_without_retry_or_request(handler, hook_port, received, tmp_path):
     with pytest.raises(JobFailure) as failure:
-        deliver(handler, HandlerApi(), webhook_job(hook_url(hook_port)), tmp_path)
+        deliver(handler, FakeApi(), webhook_job(hook_url(hook_port)), tmp_path)
     assert (failure.value.reason, failure.value.retry) == ("secret_unavailable: webhook", False)
     assert received == []
 
 
 def test_an_invalid_standard_secret_fails_without_retry(handler, hook_port, received, tmp_path):
-    api = HandlerApi(secrets={SECRET_REF: "whsec_not base64!"})
+    api = FakeApi(secrets={SECRET_REF: "whsec_not base64!"})
     with pytest.raises(JobFailure) as failure:
         deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
     assert (failure.value.reason, failure.value.retry) == ("webhook_secret_invalid", False)
@@ -239,3 +238,11 @@ def test_signature_matches_the_standard_webhooks_test_vector():
     secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
     expected = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
     assert signature(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, body) == expected
+
+
+def test_the_default_policy_only_reaches_https_ports(api, hook_port, received, certificate, tmp_path):
+    handler = WebhookHandler(tls=certificate.client_context(), timeout_seconds=1, clock=lambda: NOW)
+    with pytest.raises(JobFailure) as failure:
+        deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
+    assert (failure.value.reason, failure.value.retry) == (f"webhook_blocked_port: {hook_port}", False)
+    assert received == []

@@ -7,7 +7,7 @@ import httpx
 from jsonschema import SchemaError, validators
 from pydantic import Field, SecretStr
 
-from ...environment import HttpUrl
+from ...environment import ServiceUrl
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, provider_config, writable_values
@@ -25,7 +25,7 @@ RESPONSE_FORMAT_NAME = "response"
 
 
 class LlmSettings(ProviderSettings):
-    base_url: HttpUrl
+    base_url: ServiceUrl
     api_key: SecretStr
 
 

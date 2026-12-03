@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from intel_framework import ConfigError, CrawlResult, Page, evaluate_signals, parse_signals
-from intel_framework.signals import blocking_signals
+from crawl_engine import ConfigError, CrawlResult, Page, evaluate_signals, parse_signals
+from crawl_engine.signals import blocking_signals
 from tests.pack import pack_signals
 
 
@@ -57,6 +57,17 @@ def test_target_text_uses_visible_text_and_html_uses_markup():
 def test_signals_span_all_pages():
     crawl = CrawlResult(pages=[page("<p>a</p>", "a"), page("<p>needle</p>", "needle")])
     assert evaluate_signals(crawl, parse_signals([signal(value="needle")])) == {"sig": True}
+
+
+def test_a_pattern_never_spans_two_pages():
+    crawl = CrawlResult(pages=[page("<p>kos</p>", "kos"), page("<p>ar</p>", "ar")])
+    signals = parse_signals([signal(kind="pattern", value=r"kos</p>\s*<p>ar"), signal(name="one", value="<p>ar")])
+    assert evaluate_signals(crawl, signals) == {"sig": False, "one": True}
+
+
+def test_text_signals_match_on_any_page():
+    crawl = CrawlResult(pages=[page("<p>x</p>", "first"), page("<p>y</p>", "second page")])
+    assert evaluate_signals(crawl, parse_signals([signal(value="second", target="text")])) == {"sig": True}
 
 
 def test_empty_crawl_matches_nothing():

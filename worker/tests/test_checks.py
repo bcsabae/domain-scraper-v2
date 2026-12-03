@@ -4,17 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from intel_framework import Check, CrawlResult, merge_registries, single_extract
-from intel_framework.checks import run_checks
-from intel_framework.parsing import parse_page
-from intel_framework.urls import is_followable, normalise_url
-from scrapers.core import CORE_CHECKS
-from scrapers.hu import HU_CHECKS
-from scrapers.hu.company_info import find_reg_number, find_tax_number
-from scrapers.hu.phones import canonical_phone, page_phones
-from scrapers.registry import CHECKS, DEFAULT_CHECKS
-from scrapers.webshop import WEBSHOP_CHECKS
-from scrapers.webshop.engine import webshop_engine
+from crawl_checks.core import CORE_CHECKS
+from crawl_checks.hu import HU_CHECKS
+from crawl_checks.hu.company_info import find_reg_number, find_tax_number
+from crawl_checks.hu.phones import canonical_phone, page_phones
+from crawl_checks.registry import CHECKS, DEFAULT_CHECKS
+from crawl_checks.webshop import WEBSHOP_CHECKS
+from crawl_checks.webshop.engine import webshop_engine
+from crawl_engine import Check, CrawlResult, merge_registries, single_extract
+from crawl_engine.checks import run_checks
+from crawl_engine.parsing import parse_page
+from crawl_engine.urls import is_followable, normalise_url
 from tests.support import FIXTURE_SEED_HOST, fixture_crawl, pack_config
 
 LEGACY = json.loads((Path(__file__).parent / "fixtures" / "legacy_expected.json").read_text(encoding="utf-8"))
@@ -53,9 +53,18 @@ def test_pages_parse_like_legacy_with_the_pack_config():
         assert page_phones(page.raw_html) == legacy["phones"]
 
 
-@pytest.mark.parametrize("name", ["webshop_engine", "company_info", "page_content", "phones", "social_links"])
-def test_check_output_matches_legacy(extracts, name):
-    assert extracts[name] == LEGACY["extracts"][name]
+@pytest.mark.parametrize(
+    ("name", "legacy_name"),
+    [
+        ("webshop.engine", "webshop_engine"),
+        ("hu.company_info", "company_info"),
+        ("page_content", "page_content"),
+        ("hu.phones", "phones"),
+        ("social_links", "social_links"),
+    ],
+)
+def test_check_output_matches_legacy(extracts, name, legacy_name):
+    assert extracts[name] == LEGACY["extracts"][legacy_name]
 
 
 @pytest.mark.parametrize("name", ["contacts", "generic_contacts"])
@@ -75,9 +84,9 @@ def test_tax_number_on_a_product_page_is_still_found():
     )
     assert product.page_type == "product"
     values, _ = run_checks(
-        HU_CHECKS, CrawlResult(pages=[crawl.pages[0], product]), pack_config({"checks": only("company_info")})
+        HU_CHECKS, CrawlResult(pages=[crawl.pages[0], product]), pack_config({"checks": only("hu.company_info")})
     )
-    assert values["company_info"] == {"tax_number": "12345676-2-42", "company_name": "Asztal Bt."}
+    assert values["hu.company_info"] == {"tax_number": "12345676-2-42", "company_name": "Asztal Bt."}
 
 
 def test_product_and_other_pages_keep_crawl_order():
@@ -86,8 +95,10 @@ def test_product_and_other_pages_keep_crawl_order():
     first = parse_page("https://x.hu/termek/a", 1, "<p>Adószám: 12345676-2-42</p>", when, config)
     second = parse_page("https://x.hu/valami", 1, "<p>Adószám: 87654325-1-13</p>", when, config)
     assert (first.page_type, second.page_type) == ("product", "other")
-    values, _ = run_checks(HU_CHECKS, CrawlResult(pages=[first, second]), pack_config({"checks": only("company_info")}))
-    assert values["company_info"]["tax_number"] == "12345676-2-42"
+    values, _ = run_checks(
+        HU_CHECKS, CrawlResult(pages=[first, second]), pack_config({"checks": only("hu.company_info")})
+    )
+    assert values["hu.company_info"]["tax_number"] == "12345676-2-42"
 
 
 def test_contacts_check_declares_named_and_generic_keys():
@@ -98,15 +109,15 @@ def test_contacts_check_declares_named_and_generic_keys():
 
 
 def test_only_enabled_checks_run():
-    config = pack_config({"checks": only("phones")})
+    config = pack_config({"checks": only("hu.phones")})
     values, _ = run_checks(CHECKS, fixture_crawl(config), config)
-    assert set(values) == {"phones"}
+    assert set(values) == {"hu.phones"}
 
 
 def test_registries_are_split_by_pack_and_core_is_the_default():
     assert set(CORE_CHECKS) == {"contacts", "page_content", "social_links"} == set(DEFAULT_CHECKS)
-    assert set(HU_CHECKS) == {"company_info", "phones"}
-    assert set(WEBSHOP_CHECKS) == {"webshop_engine"}
+    assert set(HU_CHECKS) == {"hu.company_info", "hu.phones"}
+    assert set(WEBSHOP_CHECKS) == {"webshop.engine"}
     assert set(CHECKS) == set(CORE_CHECKS) | set(HU_CHECKS) | set(WEBSHOP_CHECKS)
 
 
@@ -129,13 +140,13 @@ def undeclared(crawl, config):
 def test_failing_check_is_recorded_per_declared_key_without_stopping_others():
     registry = {
         "contacts": Check(extract_keys=("contacts", "generic_contacts"), extract=explode),
-        "phones": Check(extract_keys=("declared", "empty"), extract=undeclared),
-        "webshop_engine": WEBSHOP_CHECKS["webshop_engine"],
+        "hu.phones": Check(extract_keys=("declared", "empty"), extract=undeclared),
+        "webshop.engine": WEBSHOP_CHECKS["webshop.engine"],
     }
     config = pack_config()
     values, errors = run_checks(registry, fixture_crawl(config), config)
     assert errors == {"contacts": "boom", "generic_contacts": "boom"}
-    assert values == {"declared": "kept", "webshop_engine": "shoprenter"}
+    assert values == {"declared": "kept", "webshop.engine": "shoprenter"}
 
 
 @pytest.mark.parametrize(

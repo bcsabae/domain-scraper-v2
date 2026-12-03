@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import Field
 
-from intel_framework import NetworkPolicy
-from intel_framework.guard_proxy import GuardProxy
+from net_guard import WEBHOOK_POLICY, NetworkPolicy
+from net_guard.guard_proxy import GuardProxy
 
 from ..handlers import JobControl, JobFailure
 from ..models import ContractModel, Job
@@ -96,7 +96,7 @@ class WebhookHandler:
         timeout_seconds: float = TIMEOUT_SECONDS,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self._policy = policy or NetworkPolicy()
+        self._policy = policy or WEBHOOK_POLICY
         self._tls = tls
         self._timeout = timeout_seconds
         self._clock = clock

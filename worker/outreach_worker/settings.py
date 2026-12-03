@@ -13,9 +13,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from .environment import HttpUrl, loaded
+from .environment import ServiceUrl, loaded
 
-JOB_KINDS = ("crawl", "backfill", "enrich", "registry", "send", "sync", "webhook", "purge")
 DEFAULT_CONCURRENCY = {"crawl": 2}
 FALLBACK_CONCURRENCY = 4
 SERVICE_KEY_PREFIX = "sb_secret_"
@@ -23,6 +22,7 @@ SERVICE_ROLE = "service_role"
 RENEWALS_PER_LEASE = 3
 RENEW_TIMEOUT_SHARE = 0.5
 MIN_LEASE_SECONDS = 30
+MAX_LEASE_SECONDS = 3600
 DEFAULT_HEALTH_HOST = "127.0.0.1"
 DEFAULT_HEALTH_PORT = 8080
 SHUTDOWN_RELEASE_SECONDS = 10
@@ -96,7 +96,7 @@ class HealthSettings(BaseModel):
 
 
 class Settings(HealthSettings):
-    supabase_url: HttpUrl
+    supabase_url: ServiceUrl
     publishable_key: SecretStr
     worker_email: str = Field(min_length=3)
     worker_password: SecretStr
@@ -104,7 +104,7 @@ class Settings(HealthSettings):
     worker_name: str = Field(default_factory=default_worker_name, min_length=1)
     kinds: tuple[str, ...]
     concurrency: dict[str, Annotated[int, Field(ge=1)]] = Field(default_factory=dict)
-    lease_seconds: int = Field(default=300, ge=MIN_LEASE_SECONDS)
+    lease_seconds: int = Field(default=300, ge=MIN_LEASE_SECONDS, le=MAX_LEASE_SECONDS)
     poll_seconds: float = Field(default=5, gt=0)
     shutdown_grace_seconds: float = Field(default=30, ge=0)
     work_dir: Path = Field(default_factory=default_work_dir)
@@ -130,12 +130,9 @@ class Settings(HealthSettings):
 
     @field_validator("kinds")
     @classmethod
-    def _known_kinds(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+    def _some_kinds(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if not value:
             raise ValueError("needs at least one job kind")
-        unknown = sorted(set(value) - set(JOB_KINDS))
-        if unknown:
-            raise ValueError(f"unknown job kinds {unknown}; known: {list(JOB_KINDS)}")
         return tuple(dict.fromkeys(value))
 
     @field_validator("concurrency", mode="before")
@@ -170,9 +167,6 @@ class Settings(HealthSettings):
 
     def renew_timeout(self) -> float:
         return self.renew_interval() * RENEW_TIMEOUT_SHARE
-
-    def secret_values(self) -> list[str]:
-        return [value.get_secret_value() for value in vars(self).values() if isinstance(value, SecretStr)]
 
 
 def load_settings(environ: Mapping[str, str]) -> Settings:

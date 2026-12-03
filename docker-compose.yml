@@ -14,7 +14,17 @@ services:
     stop_signal: SIGTERM
     stop_grace_period: 60s
     shm_size: 1gb
+    mem_limit: 3g
+    cpus: 2
+    pids_limit: 1024
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /var/lib/outreach-worker/jobs:size=512m,uid=1001,gid=1001,mode=0700
     cap_drop:
       - ALL
+    cap_add:
+      - SYS_CHROOT
     security_opt:
       - no-new-privileges:true
+      - seccomp=worker/seccomp/playwright-1.61.0.json

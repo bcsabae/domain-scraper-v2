@@ -3,23 +3,30 @@ from __future__ import annotations
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
-from outreach_worker.health import EXIT_HEALTHY, EXIT_UNHEALTHY, EXIT_USAGE, PROBE_FLAG, HealthServer, main, probe
+from outreach_worker.health import (
+    EXIT_HEALTHY,
+    EXIT_UNHEALTHY,
+    EXIT_USAGE,
+    PROBE_FLAG,
+    PROBE_TIMEOUT_SECONDS,
+    HealthServer,
+    main,
+    probe,
+)
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 
 
-@contextmanager
-def socket_port() -> Iterator[int]:
+def closed_port() -> int:
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
-        yield unused.getsockname()[1]
+        return unused.getsockname()[1]
 
 
 @pytest.fixture
@@ -71,8 +78,9 @@ def test_the_probe_fails_on_an_unhealthy_worker(serve):
 
 
 def test_the_probe_fails_when_nothing_listens():
-    with socket_port() as port:
-        assert probe(probe_environment(port)) == EXIT_UNHEALTHY
+    started = time.monotonic()
+    assert probe(probe_environment(closed_port())) == EXIT_UNHEALTHY
+    assert time.monotonic() - started < PROBE_TIMEOUT_SECONDS
 
 
 def test_the_probe_fails_on_invalid_health_settings():

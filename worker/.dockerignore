@@ -1,9 +1,9 @@
 *
 !requirements.txt
-!crawl_job.py
 !outreach_worker/
-!intel_framework/
-!scrapers/
+!crawl_engine/
+!crawl_checks/
+!net_guard/
 **/__pycache__
 **/*.pyc
 **/.env

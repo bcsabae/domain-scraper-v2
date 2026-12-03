@@ -6,6 +6,7 @@ import sys
 import threading
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -16,7 +17,6 @@ HEALTH_PATH = "/health"
 SERVE_POLL_SECONDS = 0.05
 PROBE_FLAG = "--probe"
 PROBE_TIMEOUT_SECONDS = 4
-HEALTHY_STATUS = 200
 EXIT_HEALTHY = 0
 EXIT_UNHEALTHY = 1
 EXIT_USAGE = 2
@@ -28,10 +28,10 @@ def _handler(report: HealthReport) -> type[BaseHTTPRequestHandler]:
     class HealthHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path.split("?")[0] != HEALTH_PATH:
-                self._send(404, {"status": "not_found"})
+                self._send(HTTPStatus.NOT_FOUND, {"status": "not_found"})
                 return
             healthy, body = report()
-            self._send(200 if healthy else 503, body)
+            self._send(HTTPStatus.OK if healthy else HTTPStatus.SERVICE_UNAVAILABLE, body)
 
         def _send(self, status: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode("utf-8")
@@ -77,7 +77,7 @@ def probe(environ: Mapping[str, str]) -> int:
     url = f"http://{settings.health_host}:{settings.health_port}{HEALTH_PATH}"
     try:
         with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as response:
-            return EXIT_HEALTHY if response.status == HEALTHY_STATUS else EXIT_UNHEALTHY
+            return EXIT_HEALTHY if response.status == HTTPStatus.OK else EXIT_UNHEALTHY
     except OSError:
         return EXIT_UNHEALTHY
 

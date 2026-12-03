@@ -8,15 +8,15 @@ import httpx
 import pytest
 import respx
 
-from intel_framework import CrawlResult, write_pages
-from intel_framework.models import Page
+from crawl_engine import CrawlResult, write_pages
+from crawl_engine.models import Page
 from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.pack import SEED_SQL
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
-from tests.worker_fakes import make_job
+from tests.worker_fakes import FakeApi, make_job
 
 COMPLETIONS_URL = f"{PROVIDER_ENVIRONMENT['LLM_BASE_URL']}/chat/completions"
 RAW_PATH = "ws/crawl-job/pages.jsonl.gz"
@@ -84,7 +84,7 @@ def ai_job(config=CONFIG, writes=WRITES, run="default", company=None):
 
 
 def run(job, tmp_path: Path, stored_pages: bytes = b"") -> dict:
-    api = HandlerApi(objects={RAW_PATH: stored_pages})
+    api = FakeApi(objects={RAW_PATH: stored_pages})
     return enrich_handler(provider_setup())(job, handler_control(api, tmp_path / "work"))
 
 
@@ -155,7 +155,7 @@ def test_inputs_needing_a_crawl_fail_without_one(tmp_path: Path, inputs: list[st
 
 
 def test_missing_raw_file_fails_without_retry(tmp_path: Path) -> None:
-    api = HandlerApi()
+    api = FakeApi()
     with pytest.raises(JobFailure) as raised:
         enrich_handler(provider_setup())(ai_job(), handler_control(api, tmp_path))
     assert (raised.value.reason, raised.value.retry) == (f"raw_file_not_found: {RAW_PATH}", False)
@@ -211,7 +211,10 @@ def test_invalid_response_schema_fails_without_retry(tmp_path: Path, stored_page
     failure = failure_of(ai_job(config=CONFIG | {"response_schema": {"type": 12}}), tmp_path, stored_pages)
     assert (failure.reason, failure.retry) == ("invalid_enricher_config: response_schema", False)
     failure = failure_of(ai_job(config={"provider": "openai_compatible_llm"}), tmp_path, stored_pages)
-    assert failure.reason == "invalid_enricher_config: model, response_schema, system_prompt, user_template"
+    assert failure.reason == (
+        "invalid_enricher_config: model: Field required; system_prompt: Field required; "
+        "user_template: Field required; response_schema: Field required"
+    )
 
 
 def test_enrich_factory_needs_some_provider_and_complete_llm_settings() -> None:
@@ -224,5 +227,5 @@ def test_enrich_factory_needs_some_provider_and_complete_llm_settings() -> None:
 def test_provider_without_settings_fails_its_jobs(tmp_path: Path) -> None:
     handler = enrich_handler(provider_setup(LLM_BASE_URL="", LLM_API_KEY=""))
     with pytest.raises(JobFailure) as raised:
-        handler(ai_job(), handler_control(HandlerApi(), tmp_path))
+        handler(ai_job(), handler_control(FakeApi(), tmp_path))
     assert (raised.value.reason, raised.value.retry) == ("provider_not_configured: openai_compatible_llm", False)

@@ -6,7 +6,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import Field, SecretStr
 
-from ...environment import HttpUrl
+from ...environment import ServiceUrl
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, company_of, provider_config
@@ -36,10 +36,17 @@ _NON_DIGITS = re.compile(r"\D")
 _SPACES = re.compile(r"[\s\u00a0]")
 
 
+def basic_credentials(user: str, password: str) -> str:
+    return f"{user}:{password}"
+
+
 class RegistrySettings(ProviderSettings):
-    url: HttpUrl
+    url: ServiceUrl
     user: str
     password: SecretStr
+
+    def masked_values(self) -> list[str]:
+        return [*super().masked_values(), basic_credentials(self.user, self.password.get_secret_value())]
 
 
 class BeszamoloConfig(ContractModel):
@@ -76,10 +83,8 @@ def identifier(company: dict[str, Any], record: dict[str, Any], kind: str) -> st
     return number_text(company.get(COMPANY_NUMBER_KEYS[kind])) or number_text(record.get(RECORD_NUMBER_KEYS[kind]))
 
 
-def cache_keys(company: dict[str, Any], record: dict[str, Any], found_by: str) -> dict[str, str]:
-    looked_up = {found_by: number_text(company.get(COMPANY_NUMBER_KEYS[found_by]))}
-    stated = {kind: number_text(record.get(key)) for kind, key in RECORD_NUMBER_KEYS.items()}
-    return present(looked_up | present(stated))
+def cache_keys(company: dict[str, Any], found_by: str) -> dict[str, str]:
+    return present({found_by: number_text(company.get(COMPANY_NUMBER_KEYS[found_by]))})
 
 
 def registry_result(
@@ -92,7 +97,7 @@ def registry_result(
         identifiers=present(identifiers),
         values=mapped_values(record, field_map),
         record=None if found_by is None else record,
-        cache_keys={} if found_by is None else cache_keys(company, record, found_by),
+        cache_keys={} if found_by is None else cache_keys(company, found_by),
     )
 
 

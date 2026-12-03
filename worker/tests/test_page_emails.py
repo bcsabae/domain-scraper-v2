@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from intel_framework.parsing import FILE_EXTENSIONS, page_emails
+from crawl_engine.parsing import FILE_EXTENSIONS, page_emails
 
 
 def test_retina_image_names_are_not_emails() -> None:
@@ -29,3 +31,22 @@ def test_font_media_and_archive_files_are_refused(extension: str) -> None:
 
 def test_an_email_run_into_following_digits_is_kept() -> None:
     assert page_emails("e-mail: info@shop.hu06301234567") == ["info@shop.hu"]
+
+
+REDOS_SECONDS = 1
+MEGABYTE = 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "html",
+    ["a" * MEGABYTE, "a@" * (MEGABYTE // 2), "a." * (MEGABYTE // 2), "x@" + "a" * MEGABYTE, "@" + "a." * MEGABYTE],
+)
+def test_hostile_input_is_scanned_in_linear_time(html: str) -> None:
+    started = time.perf_counter()
+    page_emails(html)
+    assert time.perf_counter() - started < REDOS_SECONDS
+
+
+def test_email_parts_are_bounded_by_their_rfc_lengths() -> None:
+    assert page_emails("a" * 64 + "@shop.hu") == ["a" * 64 + "@shop.hu"]
+    assert page_emails("x" + "a" * 64 + "@shop.hu") == ["a" * 64 + "@shop.hu"]

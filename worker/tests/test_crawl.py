@@ -1,15 +1,32 @@
+import threading
+import time
+from functools import partial
+
 import pytest
 
-from intel_framework import CrawlTarget, NetworkPolicy, load_pages, parse_signals, run_crawl, run_deadline_seconds
-from intel_framework.fetching import KILL_BUFFER_SECONDS, run_browser_isolated
-from intel_framework.isolation import IsolationTimeout
-from scrapers.registry import CHECKS
+from crawl_checks.registry import CHECKS
+from crawl_engine import (
+    BROWSER_START_SECONDS,
+    JOB_CANCELLED,
+    CrawlTarget,
+    crawler,
+    load_pages,
+    parse_signals,
+    run_crawl,
+    run_deadline_seconds,
+    runner,
+)
+from crawl_engine.crawler import CRAWL_RAW_BYTES_EXCEEDED, crawl
+from crawl_engine.fetching import KILL_BUFFER_SECONDS, run_browser_isolated
+from crawl_engine.isolation import IsolationTimeout
+from crawl_engine.job import run_crawl_job
 from tests.isolation_targets import sleep_then_return
-from tests.pack import pack_signals
+from tests.pack import pack_profile, pack_signals
 from tests.support import (
     ALLOW_LOCAL,
     NOT_FOUND_HTML,
     OBJECT_PREFIX,
+    PUBLIC_ANY_PORT,
     Route,
     pack_config,
     site_route,
@@ -141,7 +158,7 @@ def test_dead_site_is_empty(serve_site, tmp_path):
 
 
 def test_default_policy_refuses_local_site(shop_site, tmp_path):
-    outcome = crawl_site(shop_site, tmp_path, policy=NetworkPolicy())
+    outcome = crawl_site(shop_site, tmp_path, policy=PUBLIC_ANY_PORT)
     assert outcome.status == "empty"
     assert outcome.stats.failed_pages[0].reason == "blocked_address: 127.0.0.1"
 
@@ -199,3 +216,40 @@ def test_without_a_start_allowance_the_same_target_is_killed():
 
 def test_explicit_run_deadline_wins():
     assert deadline(max_pages=50, run_deadline_seconds=42) == 42
+
+
+def test_pages_over_the_crawl_raw_byte_budget_are_skipped_with_a_reason(serve_site):
+    home = Route(body='<a href="/big">big</a><a href="/small">small</a>' + "x" * 100)
+    url = serve_site({"/": home, "/big": Route(body="y" * 500), "/small": Route(body="<p>z</p>")})
+    report = crawl(url + "/", pack_config(FAST_HTTPX), ALLOW_LOCAL, BROWSER_START_SECONDS, max_raw_bytes=300)
+    assert [page.url for page in report.result.pages] == [url + "/", url + "/small"]
+    assert [(page.url, page.reason) for page in report.skipped_pages] == [(url + "/big", CRAWL_RAW_BYTES_EXCEEDED)]
+    assert report.raw_bytes == len(home.body) + len("<p>z</p>")
+
+
+def test_skipped_pages_reach_the_crawl_stats(serve_site, tmp_path, monkeypatch):
+    url = serve_site({"/": Route(body="<p>home</p>")})
+    monkeypatch.setattr(runner, "crawl", partial(crawler.crawl, max_raw_bytes=1))
+    outcome = crawl_site(url, tmp_path)
+    assert outcome.status == "empty"
+    assert [page.reason for page in outcome.stats.skipped_pages] == [CRAWL_RAW_BYTES_EXCEEDED]
+
+
+def test_a_cancelled_isolated_crawl_fails_with_job_cancelled(serve_site, tmp_path):
+    url = serve_site({"/": Route(body="<p>slow</p>", delay_seconds=30)})
+    cancel = threading.Event()
+    threading.Timer(1, cancel.set).start()
+    started = time.monotonic()
+    outcome = run_crawl_job(
+        url,
+        {"default": pack_profile(), "profile": FAST_HTTPX},
+        {},
+        [],
+        tmp_path,
+        OBJECT_PREFIX,
+        ALLOW_LOCAL,
+        cancelled=cancel.is_set,
+    )
+    assert time.monotonic() - started < 10
+    assert (outcome.status, outcome.error) == ("failed", JOB_CANCELLED)
+    assert outcome.raw_path is None

@@ -13,6 +13,8 @@ from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import HandlerRegistry
 from outreach_worker.settings import (
     CONTAINER_STOP_SECONDS,
+    MAX_LEASE_SECONDS,
+    MIN_LEASE_SECONDS,
     SHUTDOWN_RELEASE_SECONDS,
     SHUTDOWN_REPORT_JOIN_SECONDS,
     is_service_key,
@@ -93,12 +95,14 @@ def test_missing_values_name_the_variables_without_echoing_secrets():
     [
         ({"SUPABASE_URL": "ftp://host"}, "SUPABASE_URL"),
         ({"WORKSPACE_ID": "not-a-uuid"}, "WORKSPACE_ID"),
-        ({"WORKER_KINDS": "crawl,teleport"}, "WORKER_KINDS"),
         ({"WORKER_KINDS": " , "}, "WORKER_KINDS"),
         ({"WORKER_CONCURRENCY": "crawl"}, "WORKER_CONCURRENCY"),
         ({"WORKER_CONCURRENCY": "crawl=0"}, "WORKER_CONCURRENCY"),
         ({"WORKER_CONCURRENCY": "sync=2"}, "WORKER_CONCURRENCY"),
         ({"LEASE_SECONDS": "29"}, "LEASE_SECONDS"),
+        ({"LEASE_SECONDS": "3601"}, "LEASE_SECONDS"),
+        ({"SUPABASE_URL": "http://db.example.com"}, "SUPABASE_URL"),
+        ({"SUPABASE_URL": "http://[2001:db8::1]:54321"}, "SUPABASE_URL"),
         ({"POLL_SECONDS": "0"}, "POLL_SECONDS"),
         ({"HEALTH_PORT": "70000"}, "HEALTH_PORT"),
     ],
@@ -177,3 +181,28 @@ def test_an_unexpected_crash_exits_with_its_own_code_and_a_masked_message(monkey
     assert main(environment(HEALTH_PORT="0"), registry) == EXIT_CRASHED
     assert "worker crashed: RuntimeError: exploded near ***" in caplog.text
     assert PASSWORD not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://project.supabase.co",
+        "http://127.0.0.1:54321",
+        "http://127.8.0.1:54321",
+        "http://[::1]:54321",
+        "http://localhost:54321",
+        "http://host.docker.internal:54321",
+        "http://kong:8000",
+    ],
+)
+def test_plain_http_is_accepted_only_for_local_hosts(url):
+    assert load_settings(environment(SUPABASE_URL=url)).supabase_url == url
+
+
+def test_job_kinds_are_not_checked_by_the_settings():
+    assert load_settings(environment(WORKER_KINDS="crawl,teleport")).kinds == ("crawl", "teleport")
+
+
+def test_the_lease_limits_match_the_database():
+    assert load_settings(environment(LEASE_SECONDS="3600")).lease_seconds == MAX_LEASE_SECONDS == 3600
+    assert load_settings(environment(LEASE_SECONDS="30")).lease_seconds == MIN_LEASE_SECONDS == 30

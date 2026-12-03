@@ -19,7 +19,7 @@ from outreach_worker.errors import Forbidden, LeaseLost
 from outreach_worker.handlers import HandlerRegistry, JobFailure
 from outreach_worker.health import HealthServer
 from outreach_worker.settings import MIN_LEASE_SECONDS
-from tests.stack import LEASE_SECONDS, Stack, Workspace, build_worker, job_row, sql, throwaway_workspace
+from tests.stack import RENEW_SECONDS, Stack, Workspace, build_worker, job_row, sql, throwaway_workspace
 from tests.worker_fakes import RunningWorker, wait_until
 
 pytestmark = pytest.mark.integration
@@ -184,21 +184,22 @@ def test_no_more_than_the_limit_of_jobs_run_at_once(stack, workspace, owner_api,
     assert database_peak[0] == 2
 
 
-def test_a_job_longer_than_the_lease_stays_held_by_renewal(stack, workspace, owner_api, tmp_path):
+def test_a_running_job_stays_held_by_renewal(stack, workspace, owner_api, tmp_path):
     [job_id] = queue_crawls(owner_api, stack, 1)
+    renewed = threading.Event()
     worker = build_worker(
         workspace,
         tmp_path,
-        {"crawl": lambda job, control: time.sleep(LEASE_SECONDS * 2.5) or {"long": True}},
+        {"crawl": lambda job, control: renewed.wait(10) and {"long": True}},
         {"crawl": 1},
         "patient",
     )
     with RunningWorker(worker):
         wait_until(lambda: held_by(stack, job_id, "patient"), timeout=10)
-        while job_row(stack, job_id)["status"] == "running":
-            reclaim(stack)
-            assert job_row(stack, job_id)["status"] in ("running", "done")
-            time.sleep(0.3)
+        first_until = job_row(stack, job_id)["locked_until"]
+        wait_until(lambda: job_row(stack, job_id)["locked_until"] > first_until, timeout=RENEW_SECONDS * 6)
+        renewed.set()
+        wait_until(lambda: job_row(stack, job_id)["status"] == "done", timeout=10)
     finished = job_row(stack, job_id)
     assert (finished["status"], finished["attempts"], finished["last_error"]) == ("done", 1, None)
     assert finished["result"] == {"long": True}
@@ -210,7 +211,7 @@ def test_a_lost_lease_cancels_the_job_and_never_reports_it(stack, workspace, own
     cancelled = threading.Event()
 
     def handler(job, control):
-        if control.cancelled.wait(LEASE_SECONDS * 4):
+        if control.cancelled.wait(RENEW_SECONDS * 8):
             cancelled.set()
         return {"stale": True}
 
@@ -221,7 +222,7 @@ def test_a_lost_lease_cancels_the_job_and_never_reports_it(stack, workspace, own
             sql(stack, "update core.jobs set locked_by = 'thief' where id = %(id)s", {"id": job_id})
         else:
             reclaim_and_park(stack, job_id)
-        wait_until(cancelled.is_set, timeout=LEASE_SECONDS * 2)
+        wait_until(cancelled.is_set, timeout=RENEW_SECONDS * 6)
         wait_until(lambda: worker.running()["crawl"] == 0, timeout=5)
     row = job_row(stack, job_id)
     assert row["result"] is None

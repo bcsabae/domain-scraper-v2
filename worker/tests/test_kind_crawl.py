@@ -1,20 +1,21 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from intel_framework import ConfigError, CrawlOutcome, NetworkPolicy, load_pages
+from crawl_engine import ConfigError, CrawlOutcome, FailedPage, load_pages
+from net_guard import NetworkPolicy
 from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobCancelled, JobFailure
-from outreach_worker.kinds import crawl as crawl_kind
 from outreach_worker.kinds.crawl import CrawlHandler
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.pack import pack_profile, pack_signals
-from tests.support import ALLOW_LOCAL
-from tests.worker_fakes import make_job
+from tests.support import ALLOW_LOCAL, PUBLIC_ANY_PORT
+from tests.worker_fakes import FakeApi, make_job
 
 WORKSPACE_ID = uuid.UUID("5b0d7c1e-0000-4000-8000-0000000000aa")
 RUN_ID = "7a0d7c1e-0000-4000-8000-0000000000bb"
@@ -35,12 +36,12 @@ def prefix(job) -> str:
 
 
 @pytest.fixture
-def api() -> HandlerApi:
-    return HandlerApi(rpc_results={"save_crawl_run": RUN_ID})
+def api() -> FakeApi:
+    return FakeApi(rpc_results={"save_crawl_run": RUN_ID})
 
 
-def saved_values(api: HandlerApi) -> dict:
-    [(_, name, args)] = api.named("rpc")
+def saved_values(api: FakeApi) -> dict:
+    [(name, args)] = api.args_of("rpc")
     assert name == "save_crawl_run"
     return args["p_values"]
 
@@ -50,11 +51,11 @@ def test_a_crawl_uploads_its_pages_saves_the_run_and_returns_stats(api, shop_sit
     result = CrawlHandler(WORKSPACE_ID, ALLOW_LOCAL)(job, handler_control(api, tmp_path / "work"))
 
     raw_path = f"{prefix(job)}/pages.jsonl.gz"
-    assert api.named("upload") == [("upload", "crawls", raw_path, "application/gzip")]
+    assert api.args_of("upload") == [("crawls", raw_path, "application/gzip")]
     (tmp_path / "copy.gz").write_bytes(api.uploaded[raw_path][0])
     assert len(load_pages(tmp_path / "copy.gz").pages) == 5
 
-    [(_, name, args)] = api.named("rpc")
+    [(name, args)] = api.args_of("rpc")
     assert (name, args["p_job_id"], args["p_worker"]) == ("save_crawl_run", str(job.id), "holder:1")
     values = args["p_values"]
     assert set(values) == {
@@ -87,10 +88,10 @@ def test_a_crawl_uploads_its_pages_saves_the_run_and_returns_stats(api, shop_sit
     }
 
 
-def test_the_default_network_policy_never_reaches_a_private_address(api, serve_site, tmp_path):
+def test_a_public_only_policy_never_reaches_a_private_address(api, serve_site, tmp_path):
     hits: list[str] = []
     url = serve_site({}, hits)
-    CrawlHandler(WORKSPACE_ID)(crawl_job(url), handler_control(api, tmp_path))
+    CrawlHandler(WORKSPACE_ID, PUBLIC_ANY_PORT)(crawl_job(url), handler_control(api, tmp_path))
     values = saved_values(api)
     assert hits == []
     assert values["status"] == "empty"
@@ -108,9 +109,17 @@ class RecordingCrawl:
         self.calls: list[dict] = []
         self._values = outcome_values
 
-    def __call__(self, url, context_config, secrets, signals, output_dir, object_prefix, policy):
+    def __call__(self, url, context_config, secrets, signals, output_dir, object_prefix, policy, cancelled):
         self.calls.append(
-            {"url": url, "config": context_config, "secrets": secrets, "signals": signals, "policy": policy}
+            {
+                "url": url,
+                "config": context_config,
+                "secrets": secrets,
+                "signals": signals,
+                "policy": policy,
+                "object_prefix": object_prefix,
+                "cancelled": cancelled,
+            }
         )
         values = {
             key: value(object_prefix, output_dir) if callable(value) else value for key, value in self._values.items()
@@ -128,38 +137,53 @@ def with_raw_file(object_prefix: str, output_dir: Path) -> str:
     return f"{object_prefix}/pages.jsonl.gz"
 
 
-def install(monkeypatch, recorder: RecordingCrawl) -> RecordingCrawl:
-    monkeypatch.setattr(crawl_kind, "run_crawl_job", recorder)
-    return recorder
-
-
-def test_profile_secrets_are_read_and_passed_to_the_crawl(api, monkeypatch, tmp_path):
-    recorder = install(monkeypatch, RecordingCrawl())
+def test_profile_secrets_are_read_and_passed_to_the_crawl(api, tmp_path):
+    recorder = RecordingCrawl()
     api.secrets["ws:profile:proxy"] = "http://user:pass@proxy.example:8080"
     job = crawl_job("https://mintabutor.hu", secret_refs={"proxy_url": "ws:profile:proxy"})
-    CrawlHandler(WORKSPACE_ID)(job, handler_control(api, tmp_path))
+    CrawlHandler(WORKSPACE_ID, crawl=recorder)(job, handler_control(api, tmp_path))
     [call] = recorder.calls
     assert call["secrets"] == {"proxy_url": "http://user:pass@proxy.example:8080"}
     assert call["url"] == "https://mintabutor.hu"
     assert set(call["config"]) == {"default", "profile"}
     assert call["policy"] == NetworkPolicy()
+    assert call["object_prefix"] == prefix(job)
 
 
-def test_screenshots_upload_as_jpeg_next_to_the_pages(api, monkeypatch, tmp_path):
-    install(monkeypatch, RecordingCrawl(raw_path=with_raw_file, screenshots=with_screenshot))
+def test_the_crawl_sees_the_jobs_cancellation(api, tmp_path):
+    recorder = RecordingCrawl()
+    control = handler_control(api, tmp_path)
+    CrawlHandler(WORKSPACE_ID, crawl=recorder)(crawl_job("https://mintabutor.hu"), control)
+    is_cancelled = recorder.calls[0]["cancelled"]
+    assert is_cancelled() is False
+    control.cancelled.set()
+    assert is_cancelled() is True
+
+
+def test_each_crawl_logs_one_summary_line(api, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    failed = [FailedPage(url="https://mintabutor.hu/x", depth=1, reason="http_500")]
+    stats = {"pages": 4, "failed_pages": failed, "check_errors": {"hu.phones": "boom"}}
     job = crawl_job("https://mintabutor.hu")
-    CrawlHandler(WORKSPACE_ID)(job, handler_control(api, tmp_path))
-    assert api.named("upload") == [
-        ("upload", "crawls", f"{prefix(job)}/pages.jsonl.gz", "application/gzip"),
-        ("upload", "crawls", f"{prefix(job)}/home.jpg", "image/jpeg"),
+    CrawlHandler(WORKSPACE_ID, crawl=RecordingCrawl(stats=stats))(job, handler_control(api, tmp_path))
+    assert f"job {job.id} crawl done: 4 pages, 1 failed pages, 1 check errors" in caplog.messages
+
+
+def test_screenshots_upload_as_jpeg_next_to_the_pages(api, tmp_path):
+    crawl = RecordingCrawl(raw_path=with_raw_file, screenshots=with_screenshot)
+    job = crawl_job("https://mintabutor.hu")
+    CrawlHandler(WORKSPACE_ID, crawl=crawl)(job, handler_control(api, tmp_path))
+    assert api.args_of("upload") == [
+        ("crawls", f"{prefix(job)}/pages.jsonl.gz", "application/gzip"),
+        ("crawls", f"{prefix(job)}/home.jpg", "image/jpeg"),
     ]
     assert api.uploaded[f"{prefix(job)}/home.jpg"] == (b"\xff\xd8jpeg", "image/jpeg")
     assert saved_values(api)["screenshots"][0]["path"] == f"{prefix(job)}/home.jpg"
 
 
-def test_a_failed_run_is_still_saved_without_a_raw_file_and_completes(api, monkeypatch, tmp_path):
-    install(monkeypatch, RecordingCrawl(status="failed", error="run_deadline_exceeded"))
-    result = CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
+def test_a_failed_run_is_still_saved_without_a_raw_file_and_completes(api, tmp_path):
+    crawl = RecordingCrawl(status="failed", error="run_deadline_exceeded")
+    result = CrawlHandler(WORKSPACE_ID, crawl=crawl)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
     values = saved_values(api)
     assert (values["status"], values["error"], values["raw_path"], values["raw_bytes"]) == (
         "failed",
@@ -191,13 +215,12 @@ def test_a_bad_profile_or_signal_fails_without_retry_and_saves_nothing(api, tmp_
     assert api.named("upload") == []
 
 
-def test_a_config_error_raised_by_the_crawl_is_not_retried(api, monkeypatch, tmp_path):
+def test_a_config_error_raised_by_the_crawl_is_not_retried(api, tmp_path):
     def refuse(*args, **kwargs):
         raise ConfigError("unknown secret: api_key")
 
-    monkeypatch.setattr(crawl_kind, "run_crawl_job", refuse)
     with pytest.raises(JobFailure, match="invalid_config: unknown secret: api_key") as failure:
-        CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
+        CrawlHandler(WORKSPACE_ID, crawl=refuse)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
     assert failure.value.retry is False
 
 
@@ -208,16 +231,16 @@ def test_a_missing_presence_fails_without_retry(api, tmp_path):
     assert failure.value.retry is False
 
 
-def test_an_unavailable_profile_secret_fails_without_retry(api, monkeypatch, tmp_path):
-    recorder = install(monkeypatch, RecordingCrawl())
+def test_an_unavailable_profile_secret_fails_without_retry(api, tmp_path):
+    recorder = RecordingCrawl()
     job = crawl_job("https://mintabutor.hu", secret_refs={"proxy_url": "ws:profile:gone"})
     with pytest.raises(JobFailure, match="secret_unavailable: proxy_url") as failure:
-        CrawlHandler(WORKSPACE_ID)(job, handler_control(api, tmp_path))
+        CrawlHandler(WORKSPACE_ID, crawl=recorder)(job, handler_control(api, tmp_path))
     assert failure.value.retry is False
     assert recorder.calls == []
 
 
-def test_a_job_cancelled_during_the_crawl_uploads_and_saves_nothing(api, monkeypatch, tmp_path):
+def test_a_job_cancelled_during_the_crawl_uploads_and_saves_nothing(api, tmp_path):
     control = handler_control(api, tmp_path)
 
     class CancellingCrawl(RecordingCrawl):
@@ -225,37 +248,37 @@ def test_a_job_cancelled_during_the_crawl_uploads_and_saves_nothing(api, monkeyp
             control.cancelled.set()
             return super().__call__(*args, **kwargs)
 
-    install(monkeypatch, CancellingCrawl(raw_path=with_raw_file))
+    crawl = CancellingCrawl(raw_path=with_raw_file)
     with pytest.raises(JobCancelled):
-        CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), control)
+        CrawlHandler(WORKSPACE_ID, crawl=crawl)(crawl_job("https://mintabutor.hu"), control)
     assert api.named("upload") == []
     assert api.named("rpc") == []
 
 
-def test_a_job_cancelled_during_the_uploads_is_never_saved(api, monkeypatch, tmp_path):
+def test_a_job_cancelled_during_the_uploads_is_never_saved(api, tmp_path):
     control = handler_control(api, tmp_path)
     api.on_upload = control.cancelled.set
-    install(monkeypatch, RecordingCrawl(raw_path=with_raw_file, screenshots=with_screenshot))
+    crawl = RecordingCrawl(raw_path=with_raw_file, screenshots=with_screenshot)
     with pytest.raises(JobCancelled):
-        CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), control)
+        CrawlHandler(WORKSPACE_ID, crawl=crawl)(crawl_job("https://mintabutor.hu"), control)
     assert len(api.named("upload")) == 1
     assert api.named("rpc") == []
 
 
-def test_a_retry_after_a_saved_run_completes_from_it_without_crawling(api, monkeypatch, tmp_path):
-    recorder = install(monkeypatch, RecordingCrawl(raw_path=with_raw_file))
+def test_a_retry_after_a_saved_run_completes_from_it_without_crawling(api, tmp_path):
+    recorder = RecordingCrawl(raw_path=with_raw_file)
     job = crawl_job("https://mintabutor.hu")
     saved = {"id": RUN_ID, "status": "done", "stats": {"pages": 7, "failed_pages": [{"url": "x", "depth": 1}]}}
     job = make_job("crawl", payload=job.payload, context=job.context | {"saved_run": saved})
-    result = CrawlHandler(WORKSPACE_ID)(job, handler_control(api, tmp_path))
+    result = CrawlHandler(WORKSPACE_ID, crawl=recorder)(job, handler_control(api, tmp_path))
     assert result == {"crawl_run_id": RUN_ID, "status": "done", "pages": 7, "failed_pages": 1, "already_saved": True}
     assert recorder.calls == []
     assert api.calls == []
 
 
-def test_a_refused_save_fails_without_retry(monkeypatch, tmp_path):
-    install(monkeypatch, RecordingCrawl())
-    api = HandlerApi(rpc_results={"save_crawl_run": Invalid("invalid_raw_path", "elsewhere/pages.jsonl.gz")})
+def test_a_refused_save_fails_without_retry(tmp_path):
+    crawl = RecordingCrawl()
+    api = FakeApi(rpc_results={"save_crawl_run": Invalid("invalid_raw_path", "elsewhere/pages.jsonl.gz")})
     with pytest.raises(JobFailure) as failure:
-        CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
+        CrawlHandler(WORKSPACE_ID, crawl=crawl)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
     assert (failure.value.reason, failure.value.retry) == ("invalid_raw_path: elsewhere/pages.jsonl.gz", False)

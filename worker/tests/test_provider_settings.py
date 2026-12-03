@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from outreach_worker.environment import SettingsError
+from outreach_worker.environment import SettingsError, secret_values
 from outreach_worker.kinds.enrich import EnrichHandler, enrich_handler
 from outreach_worker.kinds.gmail_send import SendHandler, send_handler
 from outreach_worker.kinds.gmail_sync import SyncHandler, sync_handler
@@ -30,9 +31,42 @@ def test_redactor_masks_raw_url_quoted_and_json_escaped_forms() -> None:
     assert redactor.redact(text) == f'{MASK} {MASK} {MASK} {MASK} "{MASK}"'
 
 
+def test_redactor_masks_base64_forms() -> None:
+    redactor = Redactor()
+    redactor.add(SECRET)
+    encoded = SECRET.encode()
+    text = f"{base64.b64encode(encoded).decode()} {base64.urlsafe_b64encode(encoded).decode().rstrip('=')}"
+    assert redactor.redact(text) == f"{MASK} {MASK}"
+
+
+def test_redactor_keeps_only_the_most_recent_added_values() -> None:
+    redactor = Redactor(max_values=2)
+    redactor.pin("pinned-secret")
+    redactor.add("first-secret", "second-secret", "third-secret")
+    text = "pinned-secret first-secret second-secret third-secret"
+    assert redactor.redact(text) == f"{MASK} first-secret {MASK} {MASK}"
+
+
+def test_redactor_slots_replace_their_previous_values() -> None:
+    redactor = Redactor()
+    redactor.replace("mailbox", "old-token")
+    redactor.replace("mailbox", "new-token")
+    redactor.replace("other", "other-token")
+    assert redactor.redact("old-token new-token other-token") == f"old-token {MASK} {MASK}"
+
+
+@pytest.mark.parametrize(
+    ("variable", "plugin"), [("LLM_BASE_URL", openai_llm.PLUGIN), ("BESZAMOLO_URL", hu_beszamolo.PLUGIN)]
+)
+def test_provider_urls_must_be_https_outside_local_hosts(variable: str, plugin) -> None:
+    with pytest.raises(SettingsError, match=f"{variable}: Value error, must be https"):
+        plugin.optional(provider_setup(**{variable: "http://provider.example.com"}))
+    assert plugin.optional(provider_setup(**{variable: "http://registry:5000"})) is not None
+
+
 def test_core_settings_hold_only_worker_and_supabase_values() -> None:
     settings = load_settings(BASE_ENVIRONMENT | PROVIDER_ENVIRONMENT)
-    assert sorted(settings.secret_values()) == sorted(
+    assert sorted(secret_values(settings)) == sorted(
         [BASE_ENVIRONMENT["SUPABASE_PUBLISHABLE_KEY"], BASE_ENVIRONMENT["WORKER_PASSWORD"]]
     )
     provider_variables = {name for plugin in PLUGINS for name in plugin.environment}

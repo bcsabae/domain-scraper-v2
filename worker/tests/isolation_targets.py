@@ -1,9 +1,10 @@
+import logging
 import os
 import time
 from pathlib import Path
 
-from intel_framework import single_extract
-from intel_framework.isolation import run_isolated
+from crawl_engine import single_extract
+from crawl_engine.isolation import run_isolated
 
 
 def add(a: int, b: int) -> int:
@@ -45,4 +46,20 @@ def crashing_check(crawl, config) -> None:
     os._exit(3)
 
 
-CRASHING_CHECK = single_extract("phones", crashing_check)
+CRASHING_CHECK = single_extract("hu.phones", crashing_check)
+
+
+def environment() -> dict[str, str]:
+    return dict(os.environ)
+
+
+def log_info(logger_name: str, message: str) -> None:
+    logging.getLogger(logger_name).info(message)
+
+
+def nested_log_info(logger_name: str, message: str) -> None:
+    run_isolated(log_info, (logger_name, message), 30)
+
+
+def nested_environment() -> dict[str, str]:
+    return run_isolated(environment, (), 30)

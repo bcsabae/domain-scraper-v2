@@ -5,12 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from intel_framework import write_pages
+from crawl_engine import RawFileTooLarge, write_pages
 from outreach_worker.handlers import JobCancelled, JobFailure
+from outreach_worker.kinds import stored_crawl
 from outreach_worker.kinds.backfill import backfill
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.support import fixture_crawl, pack_config
-from tests.worker_fakes import make_job
+from tests.worker_fakes import FakeApi, make_job
 
 RAW_PATH = "ws/job/pages.jsonl.gz"
 RUN_ID = "4b0d7c1e-0000-4000-8000-0000000000cc"
@@ -44,11 +45,11 @@ def stored_pages(tmp_path) -> bytes:
 
 
 @pytest.fixture
-def api(stored_pages) -> HandlerApi:
-    return HandlerApi(objects={RAW_PATH: stored_pages})
+def api(stored_pages) -> FakeApi:
+    return FakeApi(objects={RAW_PATH: stored_pages})
 
 
-def run(api: HandlerApi, job, work_dir: Path) -> dict:
+def run(api: FakeApi, job, work_dir: Path) -> dict:
     return backfill(job, handler_control(api, work_dir))
 
 
@@ -64,7 +65,7 @@ def run(api: HandlerApi, job, work_dir: Path) -> dict:
 )
 def test_the_signal_is_evaluated_over_the_stored_pages(api, tmp_path, definition, matched):
     assert run(api, backfill_job(definition, {"id": RUN_ID, "raw_path": RAW_PATH}), tmp_path) == {"matched": matched}
-    assert api.named("download") == [("download", "crawls", RAW_PATH)]
+    assert api.args_of("download") == [("crawls", RAW_PATH)]
 
 
 @pytest.mark.parametrize(
@@ -90,10 +91,21 @@ def test_missing_inputs_fail_without_retry(api, tmp_path, definition, crawl_run,
 
 @pytest.mark.parametrize("content", [b"not gzip", gzip.compress(b"{broken json\n"), gzip.compress(b'{"url": "x"}\n')])
 def test_an_unreadable_raw_file_fails_without_retry(tmp_path, content):
-    api = HandlerApi(objects={RAW_PATH: content})
+    api = FakeApi(objects={RAW_PATH: content})
     with pytest.raises(JobFailure, match=f"raw_file_unreadable: {RAW_PATH}") as failure:
         run(api, backfill_job(signal(), {"id": RUN_ID, "raw_path": RAW_PATH}), tmp_path)
     assert failure.value.retry is False
+
+
+def test_a_raw_file_over_the_limit_fails_without_retry(tmp_path, monkeypatch):
+    def too_large(path):
+        raise RawFileTooLarge(1)
+
+    monkeypatch.setattr(stored_crawl, "load_pages", too_large)
+    api = FakeApi(objects={RAW_PATH: b"x"})
+    with pytest.raises(JobFailure) as failure:
+        run(api, backfill_job(signal(), {"id": RUN_ID, "raw_path": RAW_PATH}), tmp_path)
+    assert (failure.value.reason, failure.value.retry) == ("raw_file_too_large: over 1 bytes", False)
 
 
 def test_a_cancelled_backfill_reports_nothing(api, tmp_path):

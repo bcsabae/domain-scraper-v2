@@ -4,6 +4,8 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from crawl_engine.validation import validation_summary
+
 from ..handlers import JobFailure
 from ..models import Job
 
@@ -12,7 +14,7 @@ def _validated[Shape](value: Any, shape: type[Shape], name: str) -> Shape:
     try:
         return TypeAdapter(shape).validate_python(value)
     except ValidationError as error:
-        raise JobFailure(f"invalid_{name}_context: {error.error_count()} errors", retry=False) from None
+        raise JobFailure(f"invalid_{name}_context: {validation_summary(error)}", retry=False) from None
 
 
 def context_part[Shape](job: Job, key: str, shape: type[Shape], name: str) -> Shape:

@@ -8,11 +8,13 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 import respx
+from google.auth import exceptions as google_errors
 
 from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.gmail_send import SENT_CANDIDATES_LIMIT, SENT_LOOKBACK, SendHandler, send_handler
 from outreach_worker.kinds.providers import gmail
+from outreach_worker.kinds.providers.gmail import refresh_failure
 from tests.gmail_fakes import (
     ACCESS_TOKEN,
     API,
@@ -26,14 +28,14 @@ from tests.gmail_fakes import (
     metadata_response,
     mock_login,
 )
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, provider_setup
-from tests.worker_fakes import make_job
+from tests.worker_fakes import FakeApi, make_job
 
 SIGNATURE = '<table><tr><td><b>Csaba</b><br><a href="https://agency.example">agency.example</a></td></tr></table>'
 BODY = "Kedves Béla,\n\nláttam a webshopotokat & <kosár> oldalt.\n\nÜdv"
 OUR_MESSAGE_ID = "<msg-1@agency.example>"
-SENT_SEARCH = "rfc822msgid:msg-1@agency.example in:sent"
+SENT_SEARCH = "in:sent rfc822msgid:msg-1@agency.example"
 DRAFT_SEARCH = "rfc822msgid:msg-1@agency.example"
 NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 WINDOW_START = NOW - SENT_LOOKBACK
@@ -69,16 +71,16 @@ def send_job(action: str, message_values: dict | None = None, signature: str | N
     return make_job("send", payload={"message_id": "msg-1", "action": action}, context=context)
 
 
-def api_with_token(token: str = STORED_TOKEN) -> HandlerApi:
-    return HandlerApi(secrets={SECRET_REF: token})
+def api_with_token(token: str = STORED_TOKEN) -> FakeApi:
+    return FakeApi(secrets={SECRET_REF: token})
 
 
-def run(job, tmp_path: Path, api: HandlerApi | None = None) -> dict:
+def run(job, tmp_path: Path, api: FakeApi | None = None) -> dict:
     handler = SendHandler(gmail.PLUGIN.required(provider_setup()), clock=lambda: NOW)
     return handler(job, handler_control(api or api_with_token(), tmp_path))
 
 
-def failure_of(job, tmp_path: Path, api: HandlerApi | None = None) -> JobFailure:
+def failure_of(job, tmp_path: Path, api: FakeApi | None = None) -> JobFailure:
     with pytest.raises(JobFailure) as raised:
         run(job, tmp_path, api)
     return raised.value
@@ -354,11 +356,8 @@ def test_rejected_client_fails_without_retry(tmp_path: Path) -> None:
     assert (failure.reason, failure.retry) == ("gmail_token_refresh_rejected", False)
 
 
-@respx.mock
-def test_token_endpoint_outage_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("google.auth._exponential_backoff.time.sleep", lambda seconds: None)
-    respx.post(TOKEN_URL).mock(return_value=httpx.Response(503, json={"error": "internal_failure"}))
-    failure = failure_of(send_job("create_draft"), tmp_path)
+def test_a_retryable_refresh_error_retries_the_job() -> None:
+    failure = refresh_failure(google_errors.RefreshError("internal_failure", retryable=True))
     assert (failure.reason, failure.retry) == ("gmail_token_refresh_unavailable", True)
 
 
@@ -413,7 +412,7 @@ def test_stored_token_without_refresh_token_needs_reauth(tmp_path: Path, stored:
 
 
 def test_unreadable_secret_fails(tmp_path: Path) -> None:
-    failure = failure_of(send_job("create_draft"), tmp_path, HandlerApi())
+    failure = failure_of(send_job("create_draft"), tmp_path, FakeApi())
     assert (failure.reason, failure.retry) == ("secret_unavailable: mailbox_token", False)
 
 

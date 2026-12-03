@@ -23,7 +23,7 @@ from .mail_format import (
     raw_message,
 )
 from .providers import gmail
-from .providers.gmail import GmailAccess, GmailNotFound, Mailbox, mail_account_of
+from .providers.gmail import GmailAccess, Mailbox, mail_account_of
 from .providers.http_calls import invalid_response
 from .values import present
 
@@ -33,6 +33,7 @@ ACTIONS = frozenset({CREATE_DRAFT, SEND})
 SENT_LOOKBACK = timedelta(days=1)
 SENT_CANDIDATES_LIMIT = 20
 MATCHED_HEADERS = ("Subject", "To")
+METADATA = "metadata"
 
 Clock = Callable[[], datetime]
 
@@ -86,29 +87,23 @@ class SentCopy:
 
 
 def sent_by_headers(mailbox: Mailbox, copy: SentCopy) -> str | None:
-    for candidate in mailbox.sent_since(copy.recipient, copy.since, SENT_CANDIDATES_LIMIT):
+    for candidate in mailbox.sent_to_since(copy.recipient, copy.since, SENT_CANDIDATES_LIMIT):
         if not candidate.get("id") or not copy.in_thread(candidate):
             continue
-        params = {"format": "metadata", "metadataHeaders": list(MATCHED_HEADERS)}
-        try:
-            details = mailbox.request("GET", f"messages/{candidate['id']}", params=params)
-        except GmailNotFound:
-            continue
-        if copy.matches(details):
+        details = mailbox.message(candidate["id"], METADATA, MATCHED_HEADERS)
+        if details is not None and copy.matches(details):
             return candidate["id"]
     return None
 
 
 def already_sent(mailbox: Mailbox, copy: SentCopy) -> dict[str, Any] | None:
-    found = mailbox.sent_message_id(copy.rfc822_message_id) or sent_by_headers(mailbox, copy)
+    found = mailbox.sent_with_message_id(copy.rfc822_message_id) or sent_by_headers(mailbox, copy)
     return None if found is None else {"id": found}
 
 
 def create_draft(mailbox: Mailbox, message: OutgoingMessage, sender: Sender) -> dict[str, Any]:
     rfc822_message_id = our_message_id(message, sender)
-    draft = mailbox.existing_draft(rfc822_message_id) or mailbox.request(
-        "POST", "drafts", json={"message": outgoing_body(message, sender)}
-    )
+    draft = mailbox.draft_with_message_id(rfc822_message_id) or mailbox.create_draft(outgoing_body(message, sender))
     return present(
         {
             "provider_draft_id": draft.get("id"),
@@ -119,17 +114,16 @@ def create_draft(mailbox: Mailbox, message: OutgoingMessage, sender: Sender) -> 
 
 
 def sent_through_draft(mailbox: Mailbox, draft_id: str, copy: SentCopy) -> dict[str, Any]:
-    try:
-        return mailbox.request("POST", "drafts/send", json={"id": draft_id})
-    except GmailNotFound:
+    sent = mailbox.send_draft(draft_id)
+    if sent is None:
         sent = already_sent(mailbox, copy)
-        if sent is None:
-            raise JobFailure("draft_not_found", retry=False) from None
-        return sent
+    if sent is None:
+        raise JobFailure("draft_not_found", retry=False)
+    return sent
 
 
 def sent_once(mailbox: Mailbox, body: dict[str, Any], copy: SentCopy) -> dict[str, Any]:
-    return already_sent(mailbox, copy) or mailbox.request("POST", "messages/send", json=body)
+    return already_sent(mailbox, copy) or mailbox.send(body)
 
 
 def result_never_failing_after_send(
@@ -141,8 +135,10 @@ def result_never_failing_after_send(
         "thread_id": sent.get("threadId"),
     }
     try:
-        details = mailbox.request("GET", f"messages/{sent['id']}", params={"format": "metadata"})
-    except (JobFailure, GmailNotFound):
+        details = mailbox.message(sent["id"], METADATA)
+    except JobFailure:
+        details = None
+    if details is None:
         return present(known) | {"sent_at": now.isoformat(), "details_unavailable": True}
     return present(
         known
@@ -174,7 +170,7 @@ class SendHandler:
         message = context_part(job, "message", OutgoingMessage, "message")
         sender = context_part(job, "sender", Sender, "sender")
         account = mail_account_of(job)
-        mailbox = self._access.open(account, control)
+        mailbox = self._access.open(account, control).mailbox
         control.raise_if_cancelled()
         if action == CREATE_DRAFT:
             return create_draft(mailbox, message, sender)

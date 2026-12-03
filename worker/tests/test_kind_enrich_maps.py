@@ -8,9 +8,9 @@ import respx
 
 from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
-from tests.worker_fakes import make_job
+from tests.worker_fakes import FakeApi, make_job
 
 SEARCH_URL = "https://serpapi.com/search.json"
 CONFIG = {"provider": "serpapi_maps", "max_results": 60, "hl": "hu", "country": "HU"}
@@ -50,7 +50,7 @@ def maps_job(payload: dict, config: dict = CONFIG):
 
 
 def run(job, tmp_path: Path) -> dict:
-    return enrich_handler(provider_setup())(job, handler_control(HandlerApi(), tmp_path))
+    return enrich_handler(provider_setup())(job, handler_control(FakeApi(), tmp_path))
 
 
 def failure_of(job, tmp_path: Path) -> JobFailure:
@@ -183,13 +183,16 @@ def test_query_is_required(tmp_path: Path) -> None:
 
 def test_invalid_config_fails(tmp_path: Path) -> None:
     failure = failure_of(maps_job({"query": "csempe"}, CONFIG | {"max_results": 500}), tmp_path)
-    assert (failure.reason, failure.retry) == ("invalid_enricher_config: max_results", False)
+    assert (failure.reason, failure.retry) == (
+        "invalid_enricher_config: max_results: Input should be less than or equal to 120",
+        False,
+    )
 
 
 @respx.mock
 def test_cancelled_job_stops_paging(tmp_path: Path) -> None:
     route = respx.get(SEARCH_URL).mock(return_value=page([place(1)], has_next=True))
-    control = handler_control(HandlerApi(), tmp_path)
+    control = handler_control(FakeApi(), tmp_path)
     control.cancelled.set()
     with pytest.raises(JobCancelled):
         enrich_handler(provider_setup())(maps_job({"query": "csempe"}), control)

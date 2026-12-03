@@ -13,7 +13,8 @@ from .redaction import Redactor
 from .transport import NO_DEADLINE, Deadline, json_body, send
 
 MAX_REFRESH_MARGIN_SECONDS = 60
-LOGIN_REJECTED_STATUSES = frozenset({400, 401, 403})
+SESSION_SLOT = "supabase_session"
+LOGIN_REJECTED_STATUSES = frozenset({httpx.codes.BAD_REQUEST, httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN})
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ class AuthSession:
         self._clock = clock
         self._tokens: Tokens | None = None
         self._lock = threading.Lock()
-        redactor.add(password)
+        redactor.pin(password)
 
     @property
     def logged_in(self) -> bool:
@@ -103,7 +104,7 @@ class AuthSession:
         data = json_body(response)
         if response.status_code in LOGIN_REJECTED_STATUSES:
             raise LoginRejected(_auth_error_code(data), f"http_{response.status_code}")
-        if response.status_code != 200 or not isinstance(data, dict) or "access_token" not in data:
+        if response.status_code != httpx.codes.OK or not isinstance(data, dict) or "access_token" not in data:
             raise ApiUnavailable(f"auth_http_{response.status_code}")
         return self._tokens_from(data)
 
@@ -112,7 +113,7 @@ class AuthSession:
         lifetime = float(data.get("expires_in") or 0)
         expires_at = float(data.get("expires_at") or now + lifetime)
         margin = min(MAX_REFRESH_MARGIN_SECONDS, max(expires_at - now, 0) / 4)
-        self._redactor.add(data["access_token"], data.get("refresh_token"))
+        self._redactor.replace(SESSION_SLOT, data["access_token"], data.get("refresh_token"))
         return Tokens(
             access_token=data["access_token"],
             refresh_token=data.get("refresh_token", ""),

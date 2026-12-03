@@ -1,18 +1,25 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 from pydantic import Field
 
-from crawl_job import run_crawl_job
-from intel_framework import ConfigError, CrawlOutcome, NetworkPolicy
+from crawl_engine import ConfigError, CrawlOutcome
+from crawl_engine.job import run_crawl_job
+from net_guard import NetworkPolicy
 
 from ..client import CRAWL_BUCKET
 from ..handlers import JobControl, JobFailure
 from ..models import ContractModel, Job
 from .job_context import context_part, optional_context_part
 from .secrets import read_required_secret
+
+log = logging.getLogger(__name__)
+
+CrawlRunner = Callable[..., CrawlOutcome]
 
 
 class Presence(ContractModel):
@@ -54,6 +61,17 @@ def crawl_summary(run_id: Any, outcome: CrawlOutcome, uploaded: int) -> dict[str
     }
 
 
+def log_crawl(job: Job, outcome: CrawlOutcome) -> None:
+    log.info(
+        "job %s crawl %s: %d pages, %d failed pages, %d check errors",
+        job.id,
+        outcome.status,
+        outcome.stats.pages,
+        len(outcome.stats.failed_pages),
+        len(outcome.stats.check_errors),
+    )
+
+
 def saved_run_summary(saved: SavedRun) -> dict[str, Any]:
     return {
         "crawl_run_id": saved.id,
@@ -65,9 +83,12 @@ def saved_run_summary(saved: SavedRun) -> dict[str, Any]:
 
 
 class CrawlHandler:
-    def __init__(self, workspace_id: UUID, policy: NetworkPolicy | None = None) -> None:
+    def __init__(
+        self, workspace_id: UUID, policy: NetworkPolicy | None = None, crawl: CrawlRunner = run_crawl_job
+    ) -> None:
         self._workspace_id = workspace_id
         self._policy = policy or NetworkPolicy()
+        self._crawl_job = crawl
 
     def __call__(self, job: Job, control: JobControl) -> dict[str, Any]:
         saved = optional_context_part(job, "saved_run", SavedRun, "saved_run")
@@ -78,13 +99,11 @@ class CrawlHandler:
         signals = optional_context_part(job, "signals", list[dict[str, Any]], "signals") or []
         secrets = profile_secrets(control, config.secret_refs)
         outcome = self._crawl(job, control, presence, config, signals, secrets)
+        log_crawl(job, outcome)
         control.raise_if_cancelled()
         uploaded = upload_files(control, outcome)
         control.raise_if_cancelled()
-        run_id = control.rpc(
-            "save_crawl_run",
-            {"p_job_id": str(job.id), "p_worker": control.worker, "p_values": outcome.model_dump(mode="json")},
-        )
+        run_id = control.save("save_crawl_run", job, p_values=outcome.model_dump(mode="json"))
         return crawl_summary(run_id, outcome, uploaded)
 
     def _crawl(
@@ -97,7 +116,7 @@ class CrawlHandler:
         secrets: dict[str, str],
     ) -> CrawlOutcome:
         try:
-            return run_crawl_job(
+            return self._crawl_job(
                 presence.url,
                 config.model_dump(include={"default", "profile"}),
                 secrets,
@@ -105,6 +124,7 @@ class CrawlHandler:
                 output_dir=control.work_dir,
                 object_prefix=f"{self._workspace_id}/{job.id}",
                 policy=self._policy,
+                cancelled=control.cancelled.is_set,
             )
         except ConfigError as error:
             raise JobFailure(f"invalid_config: {error}", retry=False) from None

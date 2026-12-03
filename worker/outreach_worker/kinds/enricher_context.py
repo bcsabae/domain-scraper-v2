@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from crawl_engine.validation import validation_summary
+
 from ..handlers import JobFailure
 from ..models import ContractModel, Job
 from .job_context import context_part, optional_context_part
@@ -34,8 +36,7 @@ def provider_config[ConfigModel: BaseModel](model: type[ConfigModel], enricher: 
     try:
         return model.model_validate(enricher.config)
     except ValidationError as error:
-        fields = sorted({str(item["loc"][0]) for item in error.errors() if item["loc"]})
-        raise JobFailure(f"invalid_enricher_config: {', '.join(fields) or 'config'}", retry=False) from None
+        raise JobFailure(f"invalid_enricher_config: {validation_summary(error)}", retry=False) from None
 
 
 def writable_values(values: Mapping[str, Any], writes: list[str]) -> dict[str, Any]:

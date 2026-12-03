@@ -11,9 +11,9 @@ from outreach_worker.environment import SettingsError
 from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.registry import registry_handler
-from tests.kind_fakes import HandlerApi, handler_control
+from tests.kind_fakes import handler_control
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
-from tests.worker_fakes import make_job
+from tests.worker_fakes import FakeApi, make_job
 
 LOOKUP_URL = f"{PROVIDER_ENVIRONMENT['BESZAMOLO_URL']}/lookup"
 PACK_CONFIG = {
@@ -64,21 +64,21 @@ def registry_job(company=COMPANY, config=PACK_CONFIG, writes=PACK_WRITES, cache=
     return make_job("registry", context=context)
 
 
-def run(job, tmp_path: Path) -> tuple[dict, HandlerApi]:
-    api = HandlerApi()
+def run(job, tmp_path: Path) -> tuple[dict, FakeApi]:
+    api = FakeApi()
     result = registry_handler(provider_setup())(job, handler_control(api, tmp_path))
     return result, api
 
 
-def saved_data(api: HandlerApi) -> dict:
-    [(_, name, args)] = api.named("rpc")
+def saved_data(api: FakeApi) -> dict:
+    [(name, args)] = api.args_of("rpc")
     assert name == "save_registry_result"
     assert args["p_worker"] == "holder:1"
     return args["p_data"]
 
 
-def failure_of(job, tmp_path: Path) -> tuple[JobFailure, HandlerApi]:
-    api = HandlerApi()
+def failure_of(job, tmp_path: Path) -> tuple[JobFailure, FakeApi]:
+    api = FakeApi()
     with pytest.raises(JobFailure) as raised:
         registry_handler(provider_setup())(job, handler_control(api, tmp_path))
     return raised.value, api
@@ -98,7 +98,7 @@ def test_reg_lookup_saves_mapped_values_limited_to_writes(tmp_path: Path) -> Non
         "tax_no": "14464267-2-07",
         "reg_no": "07-09-015197",
         "record": REGISTRY_ANSWER,
-        "cache_keys": {"reg": "07-09-015197", "tax": "14464267-2-07"},
+        "cache_keys": {"reg": "07-09-015197"},
         "values": EXPECTED_VALUES,
     }
     assert result == {"source": "registry", "fields": sorted(EXPECTED_VALUES)}
@@ -107,6 +107,14 @@ def test_reg_lookup_saves_mapped_values_limited_to_writes(tmp_path: Path) -> Non
 UNSTATED_NUMBERS = {
     key: value for key, value in REGISTRY_ANSWER.items() if key not in ("RegistrationNumber", "TaxNumber")
 }
+
+
+def test_the_basic_auth_header_of_the_registry_is_masked() -> None:
+    setup = provider_setup()
+    registry_handler(setup)
+    credentials = f"{PROVIDER_ENVIRONMENT['BESZAMOLO_USER']}:{PROVIDER_ENVIRONMENT['BESZAMOLO_PASSWORD']}"
+    header = "Basic " + base64.b64encode(credentials.encode()).decode()
+    assert setup.redactor.redact(f"sent {header}") == "sent Basic ***"
 
 
 @respx.mock
@@ -121,14 +129,14 @@ def test_a_reg_miss_then_tax_hit_caches_only_under_the_tax_number(tmp_path: Path
 
 
 @respx.mock
-def test_numbers_the_record_states_are_cached_too(tmp_path: Path) -> None:
+def test_numbers_the_record_states_are_never_cache_keys(tmp_path: Path) -> None:
     route = respx.get(LOOKUP_URL)
     route.side_effect = [
         httpx.Response(404),
         httpx.Response(200, json=REGISTRY_ANSWER | {"TaxNumber": " 14464267-2-07 "}),
     ]
     _, api = run(registry_job(company=COMPANY | {"reg_no": "01-09-999999", "tax_no": "14464267 2 07"}), tmp_path)
-    assert saved_data(api)["cache_keys"] == {"tax": "14464267-2-07", "reg": "07-09-015197"}
+    assert saved_data(api)["cache_keys"] == {"tax": "14464267 2 07"}
 
 
 @respx.mock
@@ -240,7 +248,7 @@ def test_cached_raw_record_is_mapped_per_job_and_saved_without_a_record(tmp_path
 @respx.mock
 def test_a_refused_save_fails_without_retry(tmp_path: Path) -> None:
     respx.get(LOOKUP_URL).mock(return_value=httpx.Response(200, json=REGISTRY_ANSWER))
-    api = HandlerApi(rpc_results={"save_registry_result": Invalid("field_not_writable", "revenue")})
+    api = FakeApi(rpc_results={"save_registry_result": Invalid("field_not_writable", "revenue")})
     with pytest.raises(JobFailure) as raised:
         registry_handler(provider_setup())(registry_job(), handler_control(api, tmp_path))
     assert (raised.value.reason, raised.value.retry) == ("field_not_writable: revenue", False)
@@ -263,7 +271,10 @@ def test_unknown_provider_and_invalid_config_fail_without_retry(tmp_path: Path) 
     failure, _ = failure_of(registry_job(config={"provider": "other_registry"}), tmp_path)
     assert (failure.reason, failure.retry) == ("provider_not_configured: other_registry", False)
     failure, _ = failure_of(registry_job(config={"provider": "hu_beszamolo", "lookup_order": ["vat"]}), tmp_path)
-    assert (failure.reason, failure.retry) == ("invalid_enricher_config: field_map, lookup_order", False)
+    assert (failure.reason, failure.retry) == (
+        "invalid_enricher_config: lookup_order.0: Input should be 'reg' or 'tax'; field_map: Field required",
+        False,
+    )
 
 
 def test_missing_enricher_fails(tmp_path: Path) -> None:

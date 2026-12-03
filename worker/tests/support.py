@@ -12,14 +12,16 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from crawl_job import resolve_job_config
-from intel_framework import CrawlResult, CrawlTarget, EngineConfig, NetworkPolicy
-from intel_framework.parsing import parse_page
+from crawl_engine import CrawlResult, CrawlTarget, EngineConfig
+from crawl_engine.job import resolve_job_config
+from crawl_engine.parsing import parse_page
+from net_guard import NetworkPolicy
 from tests.pack import pack_profile
 
 SITE_DIR = Path(__file__).parent / "fixtures" / "site"
 NOT_FOUND_HTML = "<html><head><title>404</title></head><body>Nem található</body></html>"
-ALLOW_LOCAL = NetworkPolicy(allow_private=True)
+ALLOW_LOCAL = NetworkPolicy(allow_private=True, ports=None)
+PUBLIC_ANY_PORT = NetworkPolicy(ports=None)
 PUBLIC_IP = "93.184.215.14"
 DEAD_PUBLIC_IP = "93.184.215.99"
 OBJECT_PREFIX = "workspace-1/job-1"

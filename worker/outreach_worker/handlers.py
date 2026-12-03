@@ -5,12 +5,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from .errors import ApiError, Invalid
+from .errors import Refusal
 from .models import Job
 from .ports import JobApi
 
 LIFECYCLE_RPCS = frozenset({"claim_jobs", "renew_job", "complete_job", "fail_job", "release_job"})
-TRANSIENT_REFUSALS = frozenset({"send_in_progress"})
 
 
 class JobFailure(Exception):
@@ -22,10 +21,6 @@ class JobFailure(Exception):
 
 class JobCancelled(Exception):
     pass
-
-
-def is_final_refusal(refusal: ApiError) -> bool:
-    return isinstance(refusal, Invalid) and refusal.code not in TRANSIENT_REFUSALS
 
 
 class JobControl:
@@ -45,11 +40,14 @@ class JobControl:
             raise JobFailure(f"lifecycle_rpc_refused: {name}", retry=False)
         try:
             return self._api.rpc(name, args)
-        except Invalid as refusal:
-            raise JobFailure(str(refusal), retry=not is_final_refusal(refusal)) from None
+        except Refusal as refusal:
+            raise JobFailure(str(refusal), retry=refusal.retry_job) from None
 
-    def mask(self, *values: str | None) -> None:
-        self._api.mask(*values)
+    def save(self, name: str, job: Job, **args: Any) -> Any:
+        return self.rpc(name, {"p_job_id": str(job.id), "p_worker": self.worker, **args})
+
+    def mask(self, *values: str | None, slot: str | None = None) -> None:
+        self._api.mask(*values, slot=slot)
 
     def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None:
         self.raise_if_cancelled()
@@ -73,9 +71,6 @@ class Handler(Protocol):
 class HandlerRegistry:
     def __init__(self, handlers: Mapping[str, Handler] | None = None) -> None:
         self._handlers = dict(handlers or {})
-
-    def register(self, kind: str, handler: Handler) -> None:
-        self._handlers[kind] = handler
 
     def handler_for(self, kind: str) -> Handler:
         if kind not in self._handlers:

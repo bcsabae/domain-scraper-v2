@@ -4,9 +4,9 @@ import threading
 
 import pytest
 
-from intel_framework import NetworkPolicy
-from intel_framework.guard_proxy import GuardProxy
-from intel_framework.proxy_wire import (
+from net_guard import NetworkPolicy
+from net_guard.guard_proxy import GuardProxy
+from net_guard.proxy_wire import (
     MAX_HEAD_BYTES,
     ProxyProtocolError,
     RequestHead,

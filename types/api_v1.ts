@@ -456,6 +456,9 @@ isOneToOne: false
 "read_secret":
 { Args: { "p_ref": string }; Returns: string
                            },
+"release_job":
+{ Args: { "p_job_id": string,"p_worker": string }; Returns: string
+                           },
 "remove_from_segment":
 { Args: { "p_company_ids": (string)[],"p_segment_id": string }; Returns: undefined
                            },
@@ -567,6 +570,9 @@ isOneToOne: false
                            },
 "store_secret":
 { Args: { "p_key": string,"p_kind": string,"p_value": string }; Returns: string
+                           },
+"sync_relevance":
+{ Args: { "p_items": Json,"p_job_id": string,"p_worker": string }; Returns: Json
                            },
 "trigger_webhook":
 { Args: { "p_subject": Json,"p_webhook_id": string }; Returns: string

@@ -5,9 +5,7 @@ from typing import Any
 import httpx
 
 from ...handlers import JobFailure
-from ...transport import is_transient
-
-AUTH_STATUSES = frozenset({401, 403})
+from ...transport import AUTH_STATUSES, is_transient
 
 
 def provider_client(timeout: float) -> httpx.Client:

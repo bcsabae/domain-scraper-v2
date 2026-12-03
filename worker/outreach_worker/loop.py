@@ -206,7 +206,6 @@ class Worker:
     def _finished(self, run: JobRun) -> None:
         with self._lock:
             self._runs.discard(run)
-        log.info("job %s finished", run.job.id)
         self._wake.set()
 
     def _shut_down(self) -> None:

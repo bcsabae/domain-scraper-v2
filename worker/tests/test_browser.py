@@ -3,28 +3,29 @@ import time
 
 import pytest
 
-from crawl_job import run_crawl_job
-from intel_framework import (
-    NetworkPolicy,
+from crawl_engine import (
     evaluate_signals,
+    fetching,
     load_pages,
     parse_signals,
     run_crawl_isolated,
 )
-from intel_framework.browser import navigate, open_page
-from intel_framework.fetching import (
+from crawl_engine.browser import navigate, open_page
+from crawl_engine.fetching import (
     BROWSER_START_SECONDS,
     FetchError,
     browser_deadline_seconds,
     fetch_playwright,
     fetch_playwright_isolated,
 )
-from intel_framework.guard_proxy import DestinationRefused, GuardProxy
+from crawl_engine.job import run_crawl_job
+from net_guard.guard_proxy import DestinationRefused, GuardProxy
 from tests import isolation_targets
 from tests.pack import pack_profile, pack_signals
 from tests.support import (
     ALLOW_LOCAL,
     OBJECT_PREFIX,
+    PUBLIC_ANY_PORT,
     PUBLIC_IP,
     Route,
     fixed,
@@ -88,13 +89,13 @@ def test_pack_crawl_signals(shop_run):
 
 def test_pack_crawl_extracts_and_facts(shop_run):
     _, _, outcome = shop_run
-    assert outcome.extracts["company_info"] == {
+    assert outcome.extracts["hu.company_info"] == {
         "tax_number": "12345676-2-42",
         "registration_number": "01-09-123456",
         "company_name": "Minta Kereskedelmi Kft.",
     }
-    assert outcome.extracts["webshop_engine"] == "shoprenter"
-    assert [entry["phone"] for entry in outcome.extracts["phones"]] == [
+    assert outcome.extracts["webshop.engine"] == "shoprenter"
+    assert [entry["phone"] for entry in outcome.extracts["hu.phones"]] == [
         "+36301234567",
         "+3612345678",
         "+3612345679",
@@ -189,7 +190,7 @@ def test_run_deadline_kills_the_whole_run(serve_site, tmp_path):
 def test_crashed_run_is_failed(serve_site, tmp_path):
     url = serve_site({"/": site_route("kosar.html")})
     config = pack_config({"crawl": {"fetch_strategy": "httpx", "request_delay_ms": [0, 0], "screenshots": []}})
-    registry = {"phones": isolation_targets.CRASHING_CHECK}
+    registry = {"hu.phones": isolation_targets.CRASHING_CHECK}
     outcome = run_crawl_isolated(target(url, tmp_path), config, parse_signals(pack_signals()), registry, ALLOW_LOCAL)
     assert outcome.status == "failed"
     assert outcome.error == "run_crashed: run_crawl exited with code 3"
@@ -197,7 +198,7 @@ def test_crashed_run_is_failed(serve_site, tmp_path):
 
 def test_default_policy_blocks_local_site_in_browser(shop_site):
     with pytest.raises(FetchError, match=r"^blocked_address: 127\.0\.0\.1$"):
-        fetch_playwright_isolated(shop_site + "/", CRAWL, NetworkPolicy())
+        fetch_playwright_isolated(shop_site + "/", CRAWL, PUBLIC_ANY_PORT)
 
 
 def test_browser_redirect_to_blocked_address_is_refused(serve_site, fake_dns, outbound_connections):
@@ -205,7 +206,7 @@ def test_browser_redirect_to_blocked_address_is_refused(serve_site, fake_dns, ou
     entry = serve_site({"/": Route(body="", status=302, location=f"http://localhost:{port_of(internal)}/")})
     fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
     with pytest.raises(DestinationRefused, match="blocked_address: localhost"):
-        fetch_playwright(f"http://shop.example:{port_of(entry)}/", CRAWL, NetworkPolicy())
+        fetch_playwright(f"http://shop.example:{port_of(entry)}/", CRAWL, PUBLIC_ANY_PORT)
     assert (PUBLIC_IP, port_of(entry)) in outbound_connections
     assert all(address == PUBLIC_IP for address, _ in outbound_connections)
 
@@ -213,7 +214,7 @@ def test_browser_redirect_to_blocked_address_is_refused(serve_site, fake_dns, ou
 def test_browser_dns_rebinding_cannot_reach_loopback(serve_site, fake_dns, outbound_connections):
     site = serve_site({"/": Route(body="<p>public answer</p>")})
     fake_dns({"rebind.example": rebinding(PUBLIC_IP, "127.0.0.1")})
-    fetched = fetch_playwright(f"http://rebind.example:{port_of(site)}/", CRAWL, NetworkPolicy())
+    fetched = fetch_playwright(f"http://rebind.example:{port_of(site)}/", CRAWL, PUBLIC_ANY_PORT)
     assert "public answer" in fetched.html
     assert outbound_connections
     assert all(address == PUBLIC_IP for address, _ in outbound_connections)
@@ -226,7 +227,7 @@ def test_blocked_subresources_do_not_fail_the_page(serve_site, fake_dns, outboun
     )
     site = serve_site({"/": Route(body=body)})
     fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
-    fetched = fetch_playwright(f"http://shop.example:{port_of(site)}/", CRAWL, NetworkPolicy())
+    fetched = fetch_playwright(f"http://shop.example:{port_of(site)}/", CRAWL, PUBLIC_ANY_PORT)
     assert "<p>shop</p>" in fetched.html
     assert outbound_connections == [(PUBLIC_IP, port_of(site))] * len(outbound_connections)
     assert all(port != 9 for _, port in outbound_connections)
@@ -259,7 +260,7 @@ def test_webrtc_sends_no_udp_to_internal_addresses(serve_site, fake_dns):
     )
     site = serve_site({"/": Route(body="<p>rtc</p>" + script)})
     fake_dns({"shop.example": fixed(PUBLIC_IP)})
-    with listener, open_page(CRAWL, NetworkPolicy()) as (page, guard):
+    with listener, open_page(CRAWL, PUBLIC_ANY_PORT) as (page, guard):
         navigate(page, guard, f"http://shop.example:{port_of(site)}/", CRAWL)
         assert page.evaluate("typeof RTCPeerConnection") == "function"
         with pytest.raises(TimeoutError):
@@ -283,7 +284,31 @@ def test_browser_side_channels_reach_nothing_internal(serve_site, fake_dns):
     prefetch = "".join(f'<link rel="prefetch" href="{base}/prefetch">' for base in targets)
     site = serve_site({"/": Route(body=f"<html><head>{prefetch}</head><body><p>page</p>{script}</body></html>")})
     fake_dns({"shop.example": fixed(PUBLIC_IP), "localhost": fixed("127.0.0.1")})
-    with open_page(CRAWL, NetworkPolicy()) as (page, guard):
+    with open_page(CRAWL, PUBLIC_ANY_PORT) as (page, guard):
         navigate(page, guard, f"http://shop.example:{port_of(site)}/", CRAWL)
         page.wait_for_timeout(2000)
     assert hits == []
+
+
+SMALL_BODY_LIMIT = 2000
+
+
+def test_a_page_over_the_body_limit_fails(serve_site, monkeypatch):
+    monkeypatch.setattr(fetching, "MAX_BODY_BYTES", SMALL_BODY_LIMIT)
+    site = serve_site({"/": Route(body="<p>" + "x" * 3 * SMALL_BODY_LIMIT + "</p>")})
+    with pytest.raises(FetchError, match=f"page content over {SMALL_BODY_LIMIT} bytes"):
+        fetch_playwright(site + "/", CRAWL, ALLOW_LOCAL)
+
+
+def test_iframes_that_would_exceed_the_body_limit_are_left_out(serve_site, monkeypatch):
+    monkeypatch.setattr(fetching, "MAX_BODY_BYTES", SMALL_BODY_LIMIT)
+    routes = {
+        "/": Route(body='<p>main</p><iframe src="/big"></iframe><iframe src="/small"></iframe>'),
+        "/big": Route(body="<p>" + "y" * SMALL_BODY_LIMIT + "</p>"),
+        "/small": Route(body="<p>small frame</p>"),
+    }
+    html = fetch_playwright(serve_site(routes) + "/", CRAWL, ALLOW_LOCAL).html
+    assert "<p>main</p>" in html
+    assert "small frame" in html
+    assert "yyyy" not in html
+    assert len(html.encode()) <= SMALL_BODY_LIMIT

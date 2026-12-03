@@ -13,7 +13,7 @@ from typing import Any
 from .backoff import Backoff
 from .errors import ApiError, ApiUnavailable, LeaseLost
 from .failures import describe_exception, failure_text
-from .handlers import Handler, JobCancelled, JobControl, JobFailure, is_final_refusal
+from .handlers import Handler, JobCancelled, JobControl, JobFailure
 from .lease import LeaseEvents, LeaseKeeper, LeaseTiming
 from .models import Job
 from .ports import JobApi, QueueApi
@@ -21,6 +21,10 @@ from .ports import JobApi, QueueApi
 log = logging.getLogger(__name__)
 
 JOB_CANCELLED = "job_cancelled"
+COMPLETED = "completed"
+RELEASED = "released"
+REPORT_ABANDONED = "report_abandoned"
+REPORT_REFUSED = "report_refused"
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class JobRun:
         self.control = JobControl(job_api, holder, self._work_dir)
         self._lock = threading.Lock()
         self._settled = False
+        self._closed = False
         self._reporting = False
         self._lost = threading.Event()
         events = LeaseEvents(lost=self._lose, renewed=hooks.renewed, renew_failed=hooks.renew_failed)
@@ -93,14 +98,24 @@ class JobRun:
         if not self._claim_settlement():
             return
         self.control.cancelled.set()
-        log.warning("job %s still running after the grace period; releasing it", self.job.id)
-        self._report(lambda: self._queue.release_job(self.job.id, self.holder, timeout), resend_when_unavailable=False)
+        self._report(lambda: self._release(timeout), resend_when_unavailable=False)
         self._cleanup()
 
     def _lose(self, reason: str) -> None:
-        log.warning("job %s lost its lease (%s); its outcome will be discarded", self.job.id, reason)
-        self._lost.set()
+        with self._lock:
+            if self._lost.is_set() or self._closed:
+                return
+            self._lost.set()
+            self._closed = True
         self.control.cancelled.set()
+        log.warning("job %s (%s) lost: %s", self.job.id, self.job.kind, reason)
+
+    def _close(self, outcome: str) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        log.info("job %s (%s) %s", self.job.id, self.job.kind, outcome)
 
     def _execute(self) -> None:
         try:
@@ -116,7 +131,7 @@ class JobRun:
         self._keeper.stop()
         shutil.rmtree(self._work_dir, ignore_errors=True)
 
-    def _outcome(self) -> Callable[[], Any]:
+    def _outcome(self) -> Callable[[], str]:
         try:
             result = self._handler(self.job, self.control)
         except JobCancelled:
@@ -126,50 +141,50 @@ class JobRun:
             return lambda: self._fail(reason, retry)
         except Exception as error:
             message = failure_text(describe_exception(error), self._redact)
-            log.error("job %s raised %s", self.job.id, message)
             return lambda: self._fail(message, True)
         return lambda: self._complete(result)
 
-    def _fail(self, error: str, retry: bool) -> None:
-        self._queue.fail_job(self.job.id, self.holder, error, retry)
+    def _release(self, timeout: float) -> str:
+        self._queue.release_job(self.job.id, self.holder, timeout)
+        return RELEASED
 
-    def _complete(self, result: dict[str, Any]) -> None:
+    def _fail(self, error: str, retry: bool) -> str:
+        self._queue.fail_job(self.job.id, self.holder, error, retry)
+        return f"failed: {error} (retry={retry})"
+
+    def _complete(self, result: dict[str, Any]) -> str:
         try:
             self._queue.complete_job(self.job.id, self.holder, result)
         except (LeaseLost, ApiUnavailable):
             raise
         except ApiError as refusal:
-            log.error("job %s: result refused (%s); failing it", self.job.id, refusal.code)
-            self._fail(failure_text(str(refusal), self._redact), not is_final_refusal(refusal))
+            return self._fail(failure_text(str(refusal), self._redact), refusal.retry_job)
+        return COMPLETED
 
     def _claim_settlement(self) -> bool:
         with self._lock:
-            if self._lost.is_set():
-                log.info("job %s: lease lost, outcome dropped", self.job.id)
-                return False
-            if self._settled:
+            if self._lost.is_set() or self._settled:
                 return False
             self._settled = True
             return True
 
-    def _report(self, report: Callable[[], Any], resend_when_unavailable: bool) -> None:
+    def _report(self, report: Callable[[], str], resend_when_unavailable: bool) -> None:
         give_up_at = self._clock() + self._settings.timing.lease_seconds
         for delay in self._settings.report_backoff.delays():
             try:
-                report()
+                self._close(report())
                 return
             except LeaseLost as error:
-                log.warning("job %s: %s while reporting; outcome dropped", self.job.id, error.code)
+                self._lose(error.code)
                 return
             except ApiUnavailable as error:
                 log.warning("job %s: reporting failed (%s)", self.job.id, error.code)
                 if not resend_when_unavailable or self._clock() + delay > give_up_at:
-                    log.error("job %s: giving up reporting; the lease will expire and requeue it", self.job.id)
                     self._keeper.stop()
+                    self._lose(f"{REPORT_ABANDONED}: {error.code}")
                     return
             except ApiError as error:
-                log.error("job %s: reporting refused: %s", self.job.id, error.code)
+                self._lose(f"{REPORT_REFUSED}: {error.code}")
                 return
             if self._lost.wait(delay):
-                log.warning("job %s: lease lost before the outcome could be reported", self.job.id)
                 return

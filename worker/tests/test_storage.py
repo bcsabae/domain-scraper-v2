@@ -1,6 +1,6 @@
 import pytest
 
-from intel_framework.storage import RAW_FILE_NAME, file_name_of, object_name, screenshot_file_name
+from crawl_engine.storage import RAW_FILE_NAME, file_name_of, object_name, screenshot_file_name
 
 PREFIX = "8d1f8c1e-0000-4000-8000-000000000001/5b2c0a7e-0000-4000-8000-000000000002"
 

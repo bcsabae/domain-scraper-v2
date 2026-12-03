@@ -82,8 +82,13 @@ def test_registry_values_land_on_the_company(
     company = company_row(stack, company_id)
     assert company["legal_name"] == REGISTRY_ANSWER["CompanyName"]
     assert (company["attributes"]["ceo_name"], company["attributes"]["employees"]) == ("Kovács Béla", 6)
-    [cached] = sql(stack, "select data from core.registry_cache where id_kind = 'reg' and id_value = '07-09-015197'")
-    assert cached["data"] == REGISTRY_ANSWER
+    cached = sql(
+        stack,
+        "select provider, id_kind, data from core.registry_cache where id_value in ('07-09-015197', '14464267-2-07')",
+    )
+    assert [(row["provider"], row["id_kind"], row["data"]) for row in cached] == [
+        ("hu_beszamolo", "reg", REGISTRY_ANSWER)
+    ]
 
 
 def test_ai_values_land_on_the_company(
@@ -221,7 +226,7 @@ def send_message(
     message_id, enrollment_id = drafted_message(owner_api, mailbox["campaign"], mailbox["contact"])
     owner_api.rpc("send_now", {"p_message_id": message_id})
     mock_login(router, email=mailbox["email"])
-    router.get(f"{API}/messages", params={"q": f"rfc822msgid:{message_id}@agency.example in:sent"}).mock(
+    router.get(f"{API}/messages", params={"q": f"in:sent rfc822msgid:{message_id}@agency.example"}).mock(
         return_value=httpx.Response(200, json={"resultSizeEstimate": 0})
     )
     router.get(f"{API}/messages", params={"maxResults": str(SENT_CANDIDATES_LIMIT)}).mock(

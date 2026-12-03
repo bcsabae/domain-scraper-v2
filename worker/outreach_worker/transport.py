@@ -9,8 +9,8 @@ import httpx
 from .errors import ApiUnavailable
 
 DEADLINE_PASSED = "deadline_passed"
-RETRIED_STATUSES = frozenset({408, 429})
-FIRST_SERVER_ERROR = 500
+RETRIED_STATUSES = frozenset({httpx.codes.REQUEST_TIMEOUT, httpx.codes.TOO_MANY_REQUESTS})
+AUTH_STATUSES = frozenset({httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN})
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ def send(http: httpx.Client, method: str, url: str, deadline: Deadline, **option
 
 
 def is_transient(status: int) -> bool:
-    return status in RETRIED_STATUSES or status >= FIRST_SERVER_ERROR
+    return status in RETRIED_STATUSES or httpx.codes.is_server_error(status)
 
 
 def unavailable(response: httpx.Response) -> ApiUnavailable | None:

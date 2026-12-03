@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from outreach_worker.backoff import Backoff
-from outreach_worker.errors import ApiError
+from outreach_worker.errors import ApiError, Forbidden, NotFound
 from outreach_worker.lease import LeaseTiming
 from outreach_worker.loop import LoopConfig, Worker
 from outreach_worker.models import Job
@@ -41,8 +41,20 @@ class Call:
 
 
 class FakeApi:
-    def __init__(self, jobs: Sequence[Job] = ()) -> None:
+    def __init__(
+        self,
+        jobs: Sequence[Job] = (),
+        secrets: dict[str, str] | None = None,
+        objects: dict[str, bytes] | None = None,
+        rpc_results: dict[str, Any] | None = None,
+    ) -> None:
         self.queue = list(jobs)
+        self.secrets = dict(secrets or {})
+        self.objects = dict(objects or {})
+        self.rpc_results = dict(rpc_results or {})
+        self.uploaded: dict[str, tuple[bytes, str]] = {}
+        self.on_upload: Callable[[], None] | None = None
+        self.masked: list[str] = []
         self.calls: list[Call] = []
         self.claim_errors: dict[str, list[ApiError]] = {}
         self.renew_delay = 0.0
@@ -65,12 +77,19 @@ class FakeApi:
         with self._lock:
             return [call for call in self.calls if call.name == name]
 
+    def args_of(self, name: str) -> list[tuple]:
+        return [call.args for call in self.named(name)]
+
     def redact(self, text: str) -> str:
         return self.redactor.redact(text)
 
-    def mask(self, *values: str | None) -> None:
+    def mask(self, *values: str | None, slot: str | None = None) -> None:
         self._record("mask", *values)
-        self.redactor.add(*values)
+        self.masked.extend(value for value in values if value)
+        if slot is None:
+            self.redactor.add(*values)
+        else:
+            self.redactor.replace(slot, *values)
 
     def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> Claimed:
         self._record("claim_jobs", tuple(kinds), n, worker, lease_seconds)
@@ -112,21 +131,36 @@ class FakeApi:
 
     def rpc(self, name: str, args: dict[str, Any]) -> Any:
         self._record("rpc", name, args)
+        result = self.rpc_results.get(name)
+        if isinstance(result, Exception):
+            raise result
+        return result(args) if callable(result) else result
 
     def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None:
-        self._record("upload", bucket, object_name, local_path, content_type)
+        self._record("upload", bucket, object_name, content_type)
+        self.uploaded[object_name] = (local_path.read_bytes(), content_type)
+        if self.on_upload is not None:
+            self.on_upload()
 
     def download(self, bucket: str, object_name: str) -> bytes:
         self._record("download", bucket, object_name)
-        return b""
+        if object_name not in self.objects:
+            raise NotFound("object_not_found")
+        return self.objects[object_name]
 
     def delete(self, bucket: str, object_names: Sequence[str]) -> list[str]:
         self._record("delete", bucket, list(object_names))
-        return list(object_names)
+        deleted = [name for name in object_names if name in self.objects]
+        for name in deleted:
+            del self.objects[name]
+        return deleted
 
     def read_secret(self, ref: str) -> str:
         self._record("read_secret", ref)
-        return ref
+        if ref not in self.secrets:
+            raise Forbidden("secret_not_available")
+        self.redactor.add(self.secrets[ref])
+        return self.secrets[ref]
 
     def _raise_planned(self, planned: dict[UUID, list[ApiError]], job_id: UUID) -> None:
         with self._lock:

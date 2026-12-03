@@ -20,10 +20,11 @@ from outreach_worker.handlers import HandlerRegistry
 from outreach_worker.lease import LeaseTiming
 from outreach_worker.loop import LoopConfig, Worker
 from outreach_worker.redaction import Redactor
-from outreach_worker.settings import load_settings
+from outreach_worker.settings import MIN_LEASE_SECONDS, load_settings
 
 V2_DIR = Path(__file__).resolve().parents[2]
-LEASE_SECONDS = 3
+LEASE_SECONDS = MIN_LEASE_SECONDS
+RENEW_SECONDS = 0.5
 STACK_DOWN = "the local Supabase stack is not running; start it with: cd v2 && npx supabase start"
 
 
@@ -156,7 +157,7 @@ def build_worker(workspace: Workspace, tmp_path: Path, handlers: dict, limits: d
     config = LoopConfig(
         worker=name,
         limits=limits,
-        timing=LeaseTiming(LEASE_SECONDS, LEASE_SECONDS / 3, LEASE_SECONDS / 6),
+        timing=LeaseTiming(LEASE_SECONDS, RENEW_SECONDS, RENEW_SECONDS / 2),
         poll_seconds=0.2,
         shutdown_grace_seconds=2,
         work_root=tmp_path,

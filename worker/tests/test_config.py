@@ -1,7 +1,7 @@
 import pytest
 
-from intel_framework.config import DEFAULTS, REDACTED, ConfigError, deep_merge, resolve_config
-from scrapers.registry import CHECKS, DEFAULT_CHECKS
+from crawl_checks.registry import CHECKS, DEFAULT_CHECKS
+from crawl_engine.config import DEFAULTS, REDACTED, ConfigError, deep_merge, resolve_config
 from tests.pack import pack_profile
 
 
@@ -34,13 +34,13 @@ def test_code_defaults_apply_without_layers():
 
 def test_three_layers_in_order():
     default = {"crawl": {"max_pages": 30, "max_depth": 2, "screenshots": ["home", "product"]}}
-    profile = {"crawl": {"max_depth": 1, "screenshots": ["contact"]}, "checks": {"phones": True}}
+    profile = {"crawl": {"max_depth": 1, "screenshots": ["contact"]}, "checks": {"hu.phones": True}}
     config = resolve(default, profile)
     assert config.crawl.max_pages == 30
     assert config.crawl.max_depth == 1
     assert config.crawl.screenshots == ["contact"]
     assert config.crawl.request_timeout == 5
-    assert config.enabled_checks() == ["contacts", "page_content", "social_links", "phones"]
+    assert config.enabled_checks() == ["contacts", "page_content", "social_links", "hu.phones"]
 
 
 def test_profile_list_replaces_default_list():
@@ -56,14 +56,14 @@ def test_pack_profile_resolves():
     assert config.crawl.fetch_strategy == "playwright"
     assert config.crawl.screenshots == ["home", "product"]
     assert set(config.enabled_checks()) == {
-        "company_info",
+        "hu.company_info",
         "contacts",
         "page_content",
-        "phones",
+        "hu.phones",
         "social_links",
-        "webshop_engine",
+        "webshop.engine",
     }
-    assert config.facts["tax_no"] == "company_info.tax_number"
+    assert config.facts["tax_no"] == "hu.company_info.tax_number"
 
 
 def test_secret_lands_in_its_config_path_and_is_redacted():
@@ -103,7 +103,7 @@ def test_unknown_secret_is_rejected():
         ({"crawl": {"unknown_key": 1}}, "crawl.unknown_key"),
         ({"page_classification": {"rules": [{"pattern": "[", "type": "x"}]}}, "invalid regular expression"),
         ({"output": {"path": "x"}}, "output"),
-        ({"checks": {"phones": "yes"}}, "checks.phones"),
+        ({"checks": {"hu.phones": "yes"}}, "checks.hu.phones"),
         ({"facts": {"tax_no": ""}}, "facts.tax_no"),
         ({"crawl": {"screenshots": ["home", "../x"]}}, "screenshot kind"),
         ({"crawl": {"screenshots": ["home page"]}}, "screenshot kind"),
@@ -118,13 +118,13 @@ def test_invalid_config_raises_config_error(profile, message):
 
 def test_unknown_check_name_is_rejected():
     with pytest.raises(ConfigError, match="unknown checks: whois"):
-        resolve(profile={"checks": {"whois": True, "phones": True}})
+        resolve(profile={"checks": {"whois": True, "hu.phones": True}})
 
 
 def test_niche_checks_need_a_profile_and_any_check_can_be_disabled():
-    assert "phones" not in resolve().enabled_checks()
-    config = resolve(profile={"checks": {"contacts": False, "page_content": False, "phones": True}})
-    assert config.enabled_checks() == ["social_links", "phones"]
+    assert "hu.phones" not in resolve().enabled_checks()
+    config = resolve(profile={"checks": {"contacts": False, "page_content": False, "hu.phones": True}})
+    assert config.enabled_checks() == ["social_links", "hu.phones"]
 
 
 def test_without_default_checks_nothing_is_enabled():

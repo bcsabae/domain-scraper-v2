@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -14,6 +15,7 @@ from outreach_worker.auth import AuthSession
 from outreach_worker.client import ApiClient
 from outreach_worker.errors import (
     ApiUnavailable,
+    Conflict,
     ContractViolation,
     Forbidden,
     Invalid,
@@ -193,6 +195,9 @@ def postgrest(status: int, sqlstate: str, message: str, details: str = "") -> ht
         (postgrest(500, "P0002", "company_not_found"), NotFound, "company_not_found", ""),
         (postgrest(500, "P0001", "boom"), ApiUnavailable, "http_500", ""),
         (postgrest(400, "22023", "invalid_claim"), Invalid, "invalid_claim", ""),
+        (postgrest(400, "22023", "invalid_lease", "4000"), Invalid, "invalid_lease", "4000"),
+        (postgrest(409, "55000", "send_in_progress"), Conflict, "send_in_progress", ""),
+        (postgrest(500, "55P03", "lock_not_available"), Conflict, "lock_not_available", ""),
     ],
 )
 def test_postgrest_errors_are_typed(api, mock, response, error_type, code, detail):
@@ -408,14 +413,29 @@ def test_claimed_rows_that_break_the_contract_are_a_typed_api_error(api, mock):
         api.claim_jobs(["crawl"], 1, "box-1", 300)
 
 
-def test_a_busy_token_refresh_does_not_block_a_timed_call(api, mock):
-    api.login()
-    api._auth._lock.acquire()
-    try:
-        with pytest.raises(ApiUnavailable, match="auth_busy"):
-            api.renew_job(uuid4(), "box-1", 300, timeout=0.05)
-    finally:
-        api._auth._lock.release()
+def test_a_busy_token_refresh_does_not_block_a_timed_call(api, clock):
+    refreshing = threading.Event()
+    finish = threading.Event()
+
+    def blocked_refresh(request):
+        refreshing.set()
+        finish.wait(5)
+        return token_response("access-2", "refresh-2", clock)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.post(TOKEN_URL).mock(side_effect=[token_response("access-1", "refresh-1", clock), blocked_refresh])
+        router.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=[]))
+        api.login()
+        clock.now += 3600
+        slow = threading.Thread(target=api.claim_jobs, args=(["crawl"], 1, "box-1", 300), daemon=True)
+        slow.start()
+        assert refreshing.wait(5)
+        try:
+            with pytest.raises(ApiUnavailable, match="auth_busy"):
+                api.renew_job(uuid4(), "box-1", 300, timeout=0.05)
+        finally:
+            finish.set()
+            slow.join(5)
 
 
 def test_an_upload_retried_after_401_resends_the_whole_file(api, mock, tmp_path):
@@ -490,3 +510,8 @@ def test_claimed_rows_are_validated_one_by_one(api, mock):
 def test_masked_values_and_their_encoded_forms_are_redacted(api):
     api.mask("key with/slash", None)
     assert api.redact("a key with/slash b key%20with%2Fslash c key+with%2Fslash") == "a *** b *** c ***"
+
+
+@pytest.mark.parametrize(("error", "retry"), [(Invalid("x"), False), (Conflict("x"), True), (Rejected("x"), True)])
+def test_the_sqlstate_class_decides_whether_a_refused_job_retries(error, retry):
+    assert error.retry_job is retry

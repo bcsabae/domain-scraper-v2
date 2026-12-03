@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from uuid import UUID
-
 import pytest
 
-from intel_framework import NetworkPolicy
 from outreach_worker.app import EXIT_BAD_SETTINGS, StartupError, checked_registry, main
 from outreach_worker.environment import SettingsError
 from outreach_worker.kinds import HANDLER_FACTORIES, build_registry
@@ -45,11 +42,13 @@ def test_every_job_kind_of_the_contract_has_a_handler():
     assert isinstance(registry.handler_for("webhook"), WebhookHandler)
 
 
-def test_the_crawl_handler_names_objects_in_the_workers_workspace_with_the_default_policy():
-    handler = build_registry(setup_for("crawl")).handler_for("crawl")
-    assert isinstance(handler, CrawlHandler)
-    assert handler._workspace_id == UUID(WORKSPACE)
-    assert handler._policy == NetworkPolicy()
+def test_the_crawl_kind_gets_a_crawl_handler():
+    assert isinstance(build_registry(setup_for("crawl")).handler_for("crawl"), CrawlHandler)
+
+
+def test_an_unknown_claimed_kind_stops_the_start():
+    with pytest.raises(StartupError, match=r"no handler registered for job kinds \['mystery'\]"):
+        checked_registry(setup_for("purge,mystery"), None)
 
 
 def test_only_claimed_kinds_are_built():

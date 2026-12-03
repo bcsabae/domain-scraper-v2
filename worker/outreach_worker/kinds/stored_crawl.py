@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from intel_framework import CrawlResult, load_pages
-from intel_framework.storage import RAW_FILE_NAME
+from crawl_engine import CrawlResult, RawFileTooLarge, load_pages
+from crawl_engine.storage import RAW_FILE_NAME
 
 from ..client import CRAWL_BUCKET
 from ..errors import NotFound
@@ -39,5 +39,7 @@ def stored_crawl(control: JobControl, crawl_run: CrawlRunRef) -> CrawlResult:
     local_path = downloaded_pages(control, raw_path)
     try:
         return load_pages(local_path)
+    except RawFileTooLarge as error:
+        raise JobFailure(str(error), retry=False) from None
     except (OSError, EOFError, ValueError, KeyError):
         raise JobFailure(f"raw_file_unreadable: {raw_path}", retry=False) from None

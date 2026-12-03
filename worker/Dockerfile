@@ -17,9 +17,9 @@ RUN python3 -m virtualenv --no-periodic-update --no-setuptools --no-wheel /opt/v
 
 WORKDIR /app
 COPY outreach_worker ./outreach_worker
-COPY intel_framework ./intel_framework
-COPY scrapers ./scrapers
-COPY crawl_job.py ./
+COPY crawl_engine ./crawl_engine
+COPY crawl_checks ./crawl_checks
+COPY net_guard ./net_guard
 
 USER pwuser
 

@@ -5,8 +5,10 @@ import os
 import signal
 from collections.abc import Mapping
 
+from crawl_engine.isolation import LOG_FORMAT
+
 from .client import ApiClient
-from .environment import SettingsError
+from .environment import SettingsError, secret_values
 from .errors import ApiUnavailable, LoginRejected
 from .failures import describe_exception, failure_text
 from .handlers import HandlerRegistry
@@ -23,7 +25,6 @@ EXIT_OK = 0
 EXIT_LOGIN_REJECTED = 1
 EXIT_BAD_SETTINGS = 2
 EXIT_CRASHED = 3
-LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 
 class StartupError(Exception):
@@ -107,7 +108,7 @@ def main(environ: Mapping[str, str] | None = None, registry: HandlerRegistry | N
     redactor = Redactor()
     try:
         settings = checked_settings(environ)
-        redactor.add(*settings.secret_values())
+        redactor.pin(*secret_values(settings))
         serve(settings, checked_registry(KindSetup(settings, environ, redactor), registry), redactor)
     except StartupError as error:
         log.error("%s", error)

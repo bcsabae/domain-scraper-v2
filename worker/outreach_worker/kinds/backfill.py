@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from intel_framework import ConfigError, evaluate_signals, parse_signals
+from crawl_engine import ConfigError, evaluate_signals, parse_signals
 
 from ..handlers import JobControl, JobFailure
 from ..models import Job

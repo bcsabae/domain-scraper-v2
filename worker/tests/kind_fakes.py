@@ -4,76 +4,20 @@ import json
 import ssl
 import subprocess
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from outreach_worker.errors import Forbidden, NotFound
 from outreach_worker.handlers import JobControl
-from outreach_worker.redaction import Redactor
+from tests.worker_fakes import FakeApi
 
 HOOK_HOST = "hooks.example.com"
 
 
-@dataclass
-class HandlerApi:
-    secrets: dict[str, str] = field(default_factory=dict)
-    objects: dict[str, bytes] = field(default_factory=dict)
-    rpc_results: dict[str, Any] = field(default_factory=dict)
-    calls: list[tuple] = field(default_factory=list)
-    uploaded: dict[str, tuple[bytes, str]] = field(default_factory=dict)
-    on_upload: Callable[[], None] | None = None
-    redactor: Redactor = field(default_factory=Redactor)
-    masked: list[str] = field(default_factory=list)
-
-    def named(self, name: str) -> list[tuple]:
-        return [call for call in self.calls if call[0] == name]
-
-    def redact(self, text: str) -> str:
-        return self.redactor.redact(text)
-
-    def mask(self, *values: str | None) -> None:
-        self.masked.extend(value for value in values if value)
-        self.redactor.add(*values)
-
-    def rpc(self, name: str, args: dict[str, Any]) -> Any:
-        self.calls.append(("rpc", name, args))
-        result = self.rpc_results.get(name)
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-    def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None:
-        self.calls.append(("upload", bucket, object_name, content_type))
-        self.uploaded[object_name] = (local_path.read_bytes(), content_type)
-        if self.on_upload is not None:
-            self.on_upload()
-
-    def download(self, bucket: str, object_name: str) -> bytes:
-        self.calls.append(("download", bucket, object_name))
-        if object_name not in self.objects:
-            raise NotFound("object_not_found")
-        return self.objects[object_name]
-
-    def delete(self, bucket: str, object_names: Sequence[str]) -> list[str]:
-        self.calls.append(("delete", bucket, list(object_names)))
-        deleted = [name for name in object_names if name in self.objects]
-        for name in deleted:
-            del self.objects[name]
-        return deleted
-
-    def read_secret(self, ref: str) -> str:
-        self.calls.append(("read_secret", ref))
-        if ref not in self.secrets:
-            raise Forbidden("secret_not_available")
-        self.redactor.add(self.secrets[ref])
-        return self.secrets[ref]
-
-
-def handler_control(api: HandlerApi, work_dir: Path) -> JobControl:
+def handler_control(api: FakeApi, work_dir: Path) -> JobControl:
     work_dir.mkdir(parents=True, exist_ok=True)
     return JobControl(api, "holder:1", work_dir)
 

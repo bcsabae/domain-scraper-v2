@@ -4,12 +4,10 @@ from typing import Any, Protocol
 
 from ..handlers import JobControl
 from ..models import Job
+from ..packs import ENRICH_PROVIDERS
 from .enricher_context import Enricher, enricher_of
 from .kind_setup import KindSetup
 from .provider_table import ProviderTable
-from .providers import openai_llm, serpapi_maps
-
-ENRICH_PROVIDERS = (openai_llm.PLUGIN, serpapi_maps.PLUGIN)
 
 
 class EnrichProvider(Protocol):

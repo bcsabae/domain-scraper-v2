@@ -11,29 +11,19 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter, ValidationError
 
+from crawl_engine.validation import validation_summary
+
 from .auth import AuthSession
-from .errors import (
-    LEASE_GONE_CODES,
-    ApiError,
-    ContractViolation,
-    Forbidden,
-    Invalid,
-    LeaseLost,
-    NotFound,
-    Rejected,
-)
+from .errors import ApiError, ContractViolation, Forbidden, NotFound, Rejected, database_error
 from .models import DeletedObject, Job
 from .ports import Claimed
 from .redaction import Redactor
 from .settings import Settings
-from .transport import NO_DEADLINE, Deadline, json_body, send, unavailable
+from .transport import AUTH_STATUSES, NO_DEADLINE, Deadline, json_body, send, unavailable
 
 API_SCHEMA = "api_v1"
 CRAWL_BUCKET = "crawls"
 REQUEST_TIMEOUT_SECONDS = 60
-FORBIDDEN_SQLSTATE = "42501"
-NOT_FOUND_SQLSTATE = "P0002"
-INVALID_SQLSTATE = "22023"
 _RPC_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _TIMESTAMP = TypeAdapter(datetime)
 _STATUS = TypeAdapter(str)
@@ -49,17 +39,11 @@ def postgrest_error(response: httpx.Response) -> ApiError:
     sqlstate = str(body.get("code") or "")
     message = str(body.get("message") or "")
     detail = str(body.get("details") or "")
-    if message in LEASE_GONE_CODES:
-        return LeaseLost(message, detail)
-    if sqlstate == FORBIDDEN_SQLSTATE:
-        return Forbidden(message, detail)
-    if sqlstate == NOT_FOUND_SQLSTATE:
-        return NotFound(message, detail)
-    if sqlstate == INVALID_SQLSTATE:
-        return Invalid(message, detail)
+    if refusal := database_error(sqlstate, message, detail):
+        return refusal
     if transient := unavailable(response):
         return transient
-    if response.status_code in (401, 403):
+    if response.status_code in AUTH_STATUSES:
         return Forbidden(message or f"http_{response.status_code}", detail)
     return Rejected(sqlstate or f"http_{response.status_code}", message)
 
@@ -72,9 +56,9 @@ def storage_error(response: httpx.Response) -> ApiError:
     detail = str(body.get("message") or body.get("error") or "")
     if transient := unavailable(response):
         return transient
-    if status in (401, 403):
+    if status in AUTH_STATUSES:
         return Forbidden("storage_forbidden", detail)
-    if status == 404:
+    if status == httpx.codes.NOT_FOUND:
         return NotFound("object_not_found", detail)
     return Rejected("storage_rejected", detail)
 
@@ -106,7 +90,7 @@ def _parsed(adapter: TypeAdapter, value: Any, code: str) -> Any:
     try:
         return adapter.validate_python(value)
     except ValidationError as error:
-        raise ContractViolation(code, f"{error.error_count()} validation errors") from None
+        raise ContractViolation(code, validation_summary(error)) from None
 
 
 class ApiClient:
@@ -147,8 +131,11 @@ class ApiClient:
     def redact(self, text: str) -> str:
         return self._redactor.redact(text)
 
-    def mask(self, *values: str | None) -> None:
-        self._redactor.add(*values)
+    def mask(self, *values: str | None, slot: str | None = None) -> None:
+        if slot is None:
+            self._redactor.add(*values)
+        else:
+            self._redactor.replace(slot, *values)
 
     def rpc(self, name: str, args: dict[str, Any], timeout: float | None = None) -> Any:
         if not _RPC_NAME.fullmatch(name):
@@ -240,7 +227,7 @@ class ApiClient:
     ) -> httpx.Response:
         token = self._auth.access_token(deadline)
         response = send(self._http, method, url, deadline, headers=self._headers(token, headers), **options)
-        if response.status_code != 401:
+        if response.status_code != httpx.codes.UNAUTHORIZED:
             return response
         token = self._auth.renew_after_rejection(token, deadline)
         if rewind is not None:

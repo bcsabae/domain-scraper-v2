@@ -11,6 +11,7 @@ import pytest
 from outreach_worker.backoff import Backoff
 from outreach_worker.errors import (
     ApiUnavailable,
+    Conflict,
     ContractViolation,
     Forbidden,
     Invalid,
@@ -19,7 +20,7 @@ from outreach_worker.errors import (
     Rejected,
 )
 from outreach_worker.failures import MAX_FAILURE_LENGTH
-from outreach_worker.handlers import TRANSIENT_REFUSALS, HandlerRegistry, JobCancelled, JobControl, JobFailure
+from outreach_worker.handlers import HandlerRegistry, JobCancelled, JobControl, JobFailure
 from outreach_worker.loop import INVALID_CLAIMED_JOB, Worker
 from outreach_worker.settings import SHUTDOWN_RELEASE_SECONDS
 from tests.worker_fakes import FakeApi, RunningWorker, loop_config, make_job, wait_until
@@ -213,7 +214,61 @@ def test_a_completed_job_does_not_report_a_lost_lease_later(tmp_path, caplog):
     with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, lease_seconds=0.2)):
         wait_until(lambda: api.named("complete_job"))
         time.sleep(0.4)
-    assert "lost its lease" not in caplog.text
+    assert " lost: " not in caplog.text
+
+
+def outcome_lines(caplog, job) -> list[str]:
+    prefix = f"job {job.id} ({job.kind}) "
+    lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith(prefix)]
+    return [line for line in lines if not line.startswith(f"{prefix}claimed")]
+
+
+def test_a_completed_job_logs_one_outcome_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    job = make_job()
+    api = FakeApi([job])
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}})):
+        wait_until(lambda: api.named("complete_job"))
+    assert outcome_lines(caplog, job) == [f"job {job.id} (crawl) completed"]
+    assert "finished" not in caplog.text
+
+
+def test_a_failed_job_logs_its_masked_reason_and_retry_flag(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    job = make_job("enrich")
+    api = FakeApi([job])
+
+    def handler(job, control):
+        control.mask("key-123")
+        raise JobFailure("provider refused key-123", retry=False)
+
+    with RunningWorker(make_worker(api, tmp_path, {"enrich": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    assert outcome_lines(caplog, job) == [f"job {job.id} (enrich) failed: provider refused *** (retry=False)"]
+
+
+def test_a_lost_job_logs_one_lost_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    job = make_job()
+    api = FakeApi([job])
+    api.renew_errors[job.id] = [LeaseLost("lease_lost")]
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: control.cancelled.wait(2) and {}})
+    with RunningWorker(worker):
+        wait_until(lambda: not worker.running()["crawl"] and api.named("renew_job"))
+    assert outcome_lines(caplog, job) == [f"job {job.id} (crawl) lost: lease_lost"]
+
+
+def test_a_released_job_logs_one_released_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    job = make_job()
+    api = FakeApi([job])
+    stop = threading.Event()
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: stop.wait(5)}, shutdown_grace_seconds=0.1)
+    running = RunningWorker(worker)
+    with running:
+        wait_until(lambda: worker.running()["crawl"] == 1)
+    stop.set()
+    assert outcome_lines(caplog, job) == [f"job {job.id} (crawl) released"]
 
 
 @pytest.mark.parametrize("retry", [True, False])
@@ -323,7 +378,7 @@ def test_a_refused_result_fails_the_job_without_retry(tmp_path):
         (Rejected("23505", "duplicate key"), "23505: duplicate key"),
         (Forbidden("forbidden"), "forbidden"),
         (NotFound("company_not_found"), "company_not_found"),
-        (Invalid("send_in_progress"), "send_in_progress"),
+        (Conflict("send_in_progress"), "send_in_progress"),
     ],
 )
 def test_other_refusals_of_a_result_fail_the_job_with_retry(tmp_path, refusal, reason):
@@ -479,6 +534,7 @@ def test_a_handler_that_cancels_itself_fails_with_retry(tmp_path):
 def test_uploads_are_refused_once_cancelled(tmp_path):
     api = FakeApi()
     control = JobControl(api, "holder", tmp_path)
+    (tmp_path / "x").write_bytes(b"pages")
     control.upload("crawls", "ws/job/pages.jsonl.gz", tmp_path / "x", "application/gzip")
     control.cancelled.set()
     with pytest.raises(JobCancelled):
@@ -489,6 +545,7 @@ def test_uploads_are_refused_once_cancelled(tmp_path):
 def test_deletes_are_refused_once_cancelled(tmp_path):
     api = FakeApi()
     control = JobControl(api, "holder", tmp_path)
+    api.objects["ws/job/pages.jsonl.gz"] = b"x"
     assert control.delete("crawls", ["ws/job/pages.jsonl.gz"]) == ["ws/job/pages.jsonl.gz"]
     control.cancelled.set()
     with pytest.raises(JobCancelled):
@@ -670,14 +727,32 @@ def test_a_22023_answer_to_a_handler_rpc_is_a_permanent_job_failure(tmp_path, re
     assert (failure.value.reason, failure.value.retry) == (reason, False)
 
 
-@pytest.mark.parametrize("code", sorted(TRANSIENT_REFUSALS))
-def test_a_transient_refusal_of_a_handler_rpc_is_retried(tmp_path, code):
+def test_a_class_55_conflict_of_a_handler_rpc_is_retried(tmp_path):
     api = FakeApi()
-    api.rpc = raising(Invalid(code))
+    api.rpc = raising(Conflict("send_in_progress"))
     control = JobControl(api, "holder", tmp_path)
     with pytest.raises(JobFailure) as failure:
         control.rpc("save_messages", {})
-    assert (failure.value.reason, failure.value.retry) == (code, True)
+    assert (failure.value.reason, failure.value.retry) == ("send_in_progress", True)
+
+
+def test_save_sends_the_job_and_holder_with_the_arguments(tmp_path):
+    api = FakeApi(rpc_results={"save_crawl_run": "run-1"})
+    job = make_job()
+    control = JobControl(api, "holder:7", tmp_path)
+    assert control.save("save_crawl_run", job, p_values={"status": "done"}) == "run-1"
+    assert api.args_of("rpc") == [
+        ("save_crawl_run", {"p_job_id": str(job.id), "p_worker": "holder:7", "p_values": {"status": "done"}})
+    ]
+
+
+@pytest.mark.parametrize(("refusal", "retry"), [(Invalid("field_not_writable"), False), (Conflict("busy"), True)])
+def test_save_maps_refusals_like_rpc(tmp_path, refusal, retry):
+    api = FakeApi(rpc_results={"save_registry_result": refusal})
+    control = JobControl(api, "holder", tmp_path)
+    with pytest.raises(JobFailure) as failure:
+        control.save("save_registry_result", make_job(), p_data={})
+    assert (failure.value.reason, failure.value.retry) == (refusal.code, retry)
 
 
 @pytest.mark.parametrize(

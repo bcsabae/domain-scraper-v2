@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from intel_framework import load_pages, write_pages
+from crawl_engine import load_pages, write_pages
 from outreach_worker.client import CRAWL_BUCKET, ApiClient
 from outreach_worker.kinds.backfill import backfill
 from outreach_worker.kinds.crawl import CrawlHandler
@@ -29,7 +29,7 @@ from tests.stack import (
     throwaway_workspace,
     workspace_objects,
 )
-from tests.support import ALLOW_LOCAL, PUBLIC_IP, fixed, fixture_crawl, pack_config
+from tests.support import ALLOW_LOCAL, PUBLIC_ANY_PORT, PUBLIC_IP, fixed, fixture_crawl, pack_config
 from tests.worker_fakes import RunningWorker, wait_until
 
 pytestmark = pytest.mark.integration
@@ -214,7 +214,7 @@ def test_a_manual_webhook_is_delivered_signed_through_the_guard(
         company_id = add_company(owner_api, "hooked.example")
         job_id = owner_api.rpc("trigger_webhook", {"p_webhook_id": webhook_id, "p_subject": {"company_id": company_id}})
 
-        handler = WebhookHandler(tls=certificate.client_context(), timeout_seconds=5)
+        handler = WebhookHandler(PUBLIC_ANY_PORT, certificate.client_context(), timeout_seconds=5)
         with RunningWorker(build_worker(workspace, tmp_path, {"webhook": handler}, {"webhook": 1}, "hooker")):
             wait_until(lambda: job_row(stack, job_id)["status"] in FINISHED, timeout=20)
 
