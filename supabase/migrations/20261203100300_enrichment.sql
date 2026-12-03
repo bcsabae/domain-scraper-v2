@@ -3,7 +3,7 @@ create table core.field_definitions (
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
   campaign_id uuid,
   entity text not null check (entity in ('company', 'contact', 'enrollment', 'deal')),
-  key text not null check (key ~ '^[a-z][a-z0-9_]{0,62}$'),
+  key core.field_key not null,
   label text not null check (btrim(label) <> ''),
   type text not null check (type in ('text', 'number', 'boolean', 'date', 'select', 'url')),
   options jsonb not null default '{}' check (jsonb_typeof(options) = 'object'),
@@ -66,14 +66,16 @@ as $$
           "preferred_paths": {"type": "array", "items": {"type": "string"}},
           "skip_extensions": {"type": "array", "items": {"type": "string"}},
           "screenshots": {"type": "array", "items": {"type": "string"}}
-        }
+        },
+        "additionalProperties": false
       },
       "contacts": {
         "type": "object",
         "properties": {
           "excluded_domains": {"type": "array", "items": {"type": "string"}},
           "generic_prefixes": {"type": "array", "items": {"type": "string"}}
-        }
+        },
+        "additionalProperties": false
       },
       "page_classification": {
         "type": "object",
@@ -83,15 +85,17 @@ as $$
             "items": {
               "type": "object",
               "required": ["pattern", "type"],
-              "properties": {"pattern": {"type": "string"}, "type": {"type": "string"}}
+              "properties": {"pattern": {"type": "string"}, "type": {"type": "string"}},
+              "additionalProperties": false
             }
           },
           "title_keywords": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
           "default_type": {"type": "string"},
           "home_paths": {"type": "array", "items": {"type": "string"}}
-        }
+        },
+        "additionalProperties": false
       },
-      "checks": {"type": "object"}
+      "checks": {"type": "object", "additionalProperties": {"type": "boolean"}}
     }
   }'::json
 $$;
@@ -111,7 +115,7 @@ create table core.scrape_profiles (
 
 create unique index scrape_profiles_one_default on core.scrape_profiles (workspace_id) where is_default;
 
-create function private.check_one_default_scrape_profile()
+create function private.require_one_default_scrape_profile()
 returns trigger
 language plpgsql
 set search_path = ''
@@ -130,7 +134,7 @@ $$;
 create constraint trigger one_default_scrape_profile
   after insert or update or delete on core.scrape_profiles
   deferrable initially deferred
-  for each row execute function private.check_one_default_scrape_profile();
+  for each row execute function private.require_one_default_scrape_profile();
 
 create table core.signals (
   id uuid primary key default gen_random_uuid(),
@@ -224,7 +228,7 @@ create table core.crawl_runs (
 create index crawl_runs_presence_idx on core.crawl_runs (workspace_id, presence_id, created_at desc);
 
 create table core.registry_cache (
-  country text not null check (country ~ '^[A-Z]{2}$'),
+  country core.country_code not null,
   id_kind text not null check (id_kind in ('tax', 'reg')),
   id_value text not null check (btrim(id_value) <> ''),
   data jsonb not null,
@@ -237,7 +241,6 @@ create table core.registry_cache (
 alter table core.registry_cache enable row level security;
 select private.track_updated_at('core.registry_cache');
 
-select private.enable_workspace_rls(t), private.track_updated_at(t)
-from unnest(array[
+select private.setup_tenant_tables(array[
   'core.field_definitions', 'core.enrichers', 'core.scrape_profiles', 'core.signals', 'core.jobs', 'core.crawl_runs'
-]::regclass[]) t;
+]::regclass[]);

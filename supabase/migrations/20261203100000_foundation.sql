@@ -67,6 +67,9 @@ begin
 end;
 $$;
 
+create domain core.field_key as text check (value ~ '^[a-z][a-z0-9_]{0,62}$');
+create domain core.country_code as text check (value ~ '^[A-Z]{2}$');
+
 create function private.track_updated_at(p_table regclass)
 returns void
 language plpgsql
@@ -79,3 +82,11 @@ begin
   );
 end;
 $$;
+
+create function private.setup_tenant_tables(p_tables regclass[])
+returns void
+language sql
+set search_path = ''
+begin atomic
+  select private.enable_workspace_rls(t), private.track_updated_at(t) from unnest(p_tables) t;
+end;

@@ -73,6 +73,88 @@ as $$
   select tests.act_as('postgres', '{}', '{}')
 $$;
 
+create function tests.company(p_workspace_id uuid, p_name text default null)
+returns uuid
+language sql
+as $$
+  insert into core.companies (workspace_id, name) values (p_workspace_id, p_name) returning id
+$$;
+
+create function tests.contact(p_workspace_id uuid, p_company_id uuid, p_email text default null)
+returns uuid
+language sql
+as $$
+  insert into core.contacts (workspace_id, company_id, email) values (p_workspace_id, p_company_id, p_email) returning id
+$$;
+
+create function tests.pipeline(p_workspace_id uuid, p_kind text, p_name text default null)
+returns uuid
+language plpgsql
+as $$
+declare
+  v_id uuid;
+begin
+  insert into core.pipelines (workspace_id, name, kind)
+  values (p_workspace_id, coalesce(p_name, p_kind || ' ' || gen_random_uuid()), p_kind)
+  returning id into v_id;
+  insert into core.stages (workspace_id, pipeline_id, key, label, position, kind)
+  values
+    (p_workspace_id, v_id, 'new', 'New', 0, 'open'),
+    (p_workspace_id, v_id, 'qualified', 'Qualified', 1, 'open'),
+    (p_workspace_id, v_id, 'disqualified', 'Disqualified', 2, 'lost'),
+    (p_workspace_id, v_id, 'won', 'Won', 3, 'won');
+  return v_id;
+end;
+$$;
+
+create function tests.stage(p_pipeline_id uuid, p_key text)
+returns uuid
+language sql
+as $$
+  select id from core.stages where pipeline_id = p_pipeline_id and key = p_key
+$$;
+
+create function tests.sender(p_workspace_id uuid, p_email text default null)
+returns uuid
+language plpgsql
+as $$
+declare
+  v_email text := coalesce(p_email, gen_random_uuid() || '@sender.test');
+  v_account uuid;
+  v_id uuid;
+begin
+  insert into core.mail_accounts (workspace_id, provider, login_email) values (p_workspace_id, 'gmail', v_email)
+  returning id into v_account;
+  insert into core.sender_identities (workspace_id, mail_account_id, email) values (p_workspace_id, v_account, v_email)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create function tests.campaign(p_workspace_id uuid, p_pipeline_id uuid default null)
+returns uuid
+language sql
+as $$
+  insert into core.campaigns (workspace_id, pipeline_id, sender_identity_id, name)
+  values (
+    p_workspace_id,
+    coalesce(p_pipeline_id, tests.pipeline(p_workspace_id, 'outreach')),
+    tests.sender(p_workspace_id),
+    'Campaign ' || gen_random_uuid()
+  )
+  returning id
+$$;
+
+create function tests.enroll(p_campaign_id uuid, p_company_id uuid, p_contact_id uuid default null)
+returns uuid
+language sql
+as $$
+  insert into core.enrollments (workspace_id, campaign_id, company_id, contact_id, pipeline_id, stage_id)
+  select c.workspace_id, c.id, p_company_id, p_contact_id, c.pipeline_id, tests.stage(c.pipeline_id, 'new')
+  from core.campaigns c where c.id = p_campaign_id
+  returning id
+$$;
+
 create function tests.definer(p_sql text)
 returns text
 language plpgsql

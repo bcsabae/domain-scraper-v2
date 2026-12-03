@@ -20,9 +20,9 @@ create table core.facts (
   contact_id uuid,
   enrollment_id uuid,
   deal_id uuid,
-  field_key text not null check (field_key ~ '^[a-z][a-z0-9_]{0,62}$'),
+  field_key core.field_key not null,
   value jsonb,
-  source text not null check (source in ('manual', 'derived', 'registry', 'ai', 'crawl')),
+  source text not null check (private.source_priority(source) is not null),
   priority smallint not null generated always as (private.source_priority(source)) stored,
   enricher_id uuid,
   crawl_run_id uuid,
@@ -105,5 +105,4 @@ create table core.webhooks (
 
 create index webhooks_event_idx on core.webhooks (workspace_id, event);
 
-select private.enable_workspace_rls(t), private.track_updated_at(t)
-from unnest(array['core.facts', 'core.activities', 'core.webhooks']::regclass[]) t;
+select private.setup_tenant_tables(array['core.facts', 'core.activities', 'core.webhooks']::regclass[]);

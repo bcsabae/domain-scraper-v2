@@ -96,12 +96,19 @@ begin
 end;
 $$;
 
+create function private.person_roles()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['owner', 'member'] $$;
+
 create function private.client_roles()
 returns text[]
 language sql
 immutable
 set search_path = ''
-as $$ select array['owner', 'member', 'integration'] $$;
+as $$ select private.person_roles() || 'integration'::text $$;
 
 create function private.worker_roles()
 returns text[]

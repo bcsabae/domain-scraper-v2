@@ -10,7 +10,7 @@ begin
     select 1 from core.pipelines p
     where p.workspace_id = new.workspace_id and p.id = new.pipeline_id and p.kind = v_expected
   ) then
-    perform private.invalid('pipeline_kind_mismatch', format('expected a %s pipeline', v_expected));
+    perform private.invalid('pipeline_kind_mismatch', v_expected);
   end if;
   return new;
 end;
@@ -24,14 +24,14 @@ create trigger deals_sales_pipeline
   before insert or update of pipeline_id on core.deals
   for each row execute function private.require_pipeline_kind('sales');
 
-create function private.freeze_pipeline_kind()
+create function private.freeze_kind()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
   if new.kind <> old.kind then
-    perform private.invalid('pipeline_kind_immutable');
+    perform private.invalid(tg_argv[0]);
   end if;
   return new;
 end;
@@ -39,7 +39,11 @@ $$;
 
 create trigger pipelines_kind_immutable
   before update of kind on core.pipelines
-  for each row execute function private.freeze_pipeline_kind();
+  for each row execute function private.freeze_kind('pipeline_kind_immutable');
+
+create trigger segments_kind_immutable
+  before update of kind on core.segments
+  for each row execute function private.freeze_kind('segment_kind_immutable');
 
 create function private.require_person_owner()
 returns trigger
@@ -51,7 +55,7 @@ begin
     select 1 from core.members m
     where m.workspace_id = new.workspace_id
       and m.user_id = new.owner_id
-      and m.role in ('owner', 'member')
+      and m.role = any (private.person_roles())
       and m.deactivated_at is null
   ) then
     perform private.invalid('owner_must_be_active_person');
@@ -97,20 +101,26 @@ create trigger companies_flat_merge before insert or update of merged_into_id on
 create trigger contacts_flat_merge before insert or update of merged_into_id on core.contacts
   for each row execute function private.require_flat_merge();
 
-create function private.require_boolean_company_field()
+
+create function private.is_signal_field(p_field core.field_definitions)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_field.entity = 'company' and p_field.type = 'boolean' and p_field.campaign_id is null
+$$;
+
+create function private.require_signal_field()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  if not exists (
-    select 1 from core.field_definitions f
-    where f.workspace_id = new.workspace_id
-      and f.id = new.field_definition_id
-      and f.entity = 'company'
-      and f.type = 'boolean'
-      and f.campaign_id is null
-  ) then
+  if not coalesce((
+    select private.is_signal_field(f) from core.field_definitions f
+    where f.workspace_id = new.workspace_id and f.id = new.field_definition_id
+  ), false) then
     perform private.invalid('signal_field_must_be_boolean_company_field');
   end if;
   return new;
@@ -119,15 +129,15 @@ $$;
 
 create trigger signals_boolean_field
   before insert or update of field_definition_id on core.signals
-  for each row execute function private.require_boolean_company_field();
+  for each row execute function private.require_signal_field();
 
-create function private.freeze_signal_field_shape()
+create function private.keep_signal_field_shape()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  if (new.entity, new.type, new.campaign_id) is distinct from (old.entity, old.type, old.campaign_id)
+  if not private.is_signal_field(new)
      and exists (select 1 from core.signals s where s.workspace_id = new.workspace_id and s.field_definition_id = new.id) then
     perform private.invalid('field_used_by_signal');
   end if;
@@ -137,4 +147,98 @@ $$;
 
 create trigger field_definitions_signal_shape
   before update of entity, type, campaign_id on core.field_definitions
-  for each row execute function private.freeze_signal_field_shape();
+  for each row execute function private.keep_signal_field_shape();
+
+create function private.derive_company_id()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_row jsonb := to_jsonb(new);
+begin
+  if new.company_id is null then
+    new.company_id := coalesce(
+      (select c.company_id from core.contacts c
+       where c.workspace_id = new.workspace_id and c.id = (v_row ->> 'contact_id')::uuid),
+      (select e.company_id from core.enrollments e
+       where e.workspace_id = new.workspace_id and e.id = (v_row ->> 'enrollment_id')::uuid),
+      (select d.company_id from core.deals d
+       where d.workspace_id = new.workspace_id and d.id = (v_row ->> 'deal_id')::uuid)
+    );
+  end if;
+  return new;
+end;
+$$;
+
+create trigger enrollments_derive_company before insert or update on core.enrollments
+  for each row execute function private.derive_company_id();
+create trigger messages_derive_company before insert or update on core.messages
+  for each row execute function private.derive_company_id();
+create trigger tasks_derive_company before insert or update on core.tasks
+  for each row execute function private.derive_company_id();
+create trigger activities_derive_company before insert or update on core.activities
+  for each row execute function private.derive_company_id();
+
+create function private.require_step_in_enrollment_campaign()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.step_id is not null and not exists (
+    select 1
+    from core.enrollments e
+    join core.sequence_steps s on s.workspace_id = e.workspace_id and s.campaign_id = e.campaign_id
+    where e.workspace_id = new.workspace_id and e.id = new.enrollment_id and s.id = new.step_id
+  ) then
+    perform private.invalid('step_not_in_enrollment_campaign');
+  end if;
+  return new;
+end;
+$$;
+
+create trigger messages_step_campaign before insert or update of step_id, enrollment_id on core.messages
+  for each row execute function private.require_step_in_enrollment_campaign();
+create trigger tasks_step_campaign before insert or update of step_id, enrollment_id on core.tasks
+  for each row execute function private.require_step_in_enrollment_campaign();
+
+create function private.require_available_primary_contact()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.primary_contact_id is not null and exists (
+    select 1 from core.contacts c
+    where c.workspace_id = new.workspace_id
+      and c.id = new.primary_contact_id
+      and (c.merged_into_id is not null or c.archived_at is not null)
+  ) then
+    perform private.invalid('primary_contact_unavailable');
+  end if;
+  return new;
+end;
+$$;
+
+create trigger companies_available_primary_contact before insert or update of primary_contact_id on core.companies
+  for each row execute function private.require_available_primary_contact();
+
+create function private.require_static_segment()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from core.segments s
+    where s.workspace_id = new.workspace_id and s.id = new.segment_id and s.kind = 'static'
+  ) then
+    perform private.invalid('segment_not_static');
+  end if;
+  return new;
+end;
+$$;
+
+create trigger segment_members_static before insert or update on core.segment_members
+  for each row execute function private.require_static_segment();

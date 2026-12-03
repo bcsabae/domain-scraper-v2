@@ -13,7 +13,7 @@ create table core.stages (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
   pipeline_id uuid not null,
-  key text not null check (key ~ '^[a-z][a-z0-9_]{0,62}$'),
+  key core.field_key not null,
   label text not null check (btrim(label) <> ''),
   position integer not null check (position >= 0),
   kind text not null default 'open' check (kind in ('open', 'won', 'lost')),
@@ -199,6 +199,7 @@ create index deals_company_idx on core.deals (workspace_id, company_id);
 create table core.messages (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
+  company_id uuid,
   enrollment_id uuid,
   contact_id uuid,
   sender_identity_id uuid,
@@ -221,8 +222,11 @@ create table core.messages (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (workspace_id, id),
+  foreign key (workspace_id, company_id) references core.companies (workspace_id, id) on delete cascade,
   foreign key (workspace_id, enrollment_id) references core.enrollments (workspace_id, id) on delete cascade,
   foreign key (workspace_id, contact_id) references core.contacts (workspace_id, id) on delete cascade,
+  foreign key (workspace_id, company_id, contact_id) references core.contacts (workspace_id, company_id, id) on delete cascade,
+  foreign key (workspace_id, company_id, enrollment_id) references core.enrollments (workspace_id, company_id, id) on delete cascade,
   foreign key (workspace_id, sender_identity_id) references core.sender_identities (workspace_id, id) on delete set null (sender_identity_id),
   foreign key (workspace_id, step_id) references core.sequence_steps (workspace_id, id) on delete set null (step_id),
   foreign key (workspace_id, template_id) references core.templates (workspace_id, id),
@@ -283,9 +287,8 @@ create table core.suppressions (
   unique (workspace_id, kind, value)
 );
 
-select private.enable_workspace_rls(t), private.track_updated_at(t)
-from unnest(array[
+select private.setup_tenant_tables(array[
   'core.pipelines', 'core.stages', 'core.mail_accounts', 'core.sender_identities', 'core.templates', 'core.campaigns',
   'core.qualification_rules', 'core.sequence_steps', 'core.enrollments', 'core.deals', 'core.messages', 'core.tasks',
   'core.suppressions'
-]::regclass[]) t;
+]::regclass[]);

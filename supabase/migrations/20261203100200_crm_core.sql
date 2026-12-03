@@ -3,7 +3,7 @@ create table core.companies (
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
   name text,
   legal_name text,
-  country text check (country ~ '^[A-Z]{2}$'),
+  country core.country_code,
   tax_no text check (btrim(tax_no) <> ''),
   reg_no text check (btrim(reg_no) <> ''),
   phone text,
@@ -18,7 +18,7 @@ create table core.companies (
   updated_at timestamptz not null default now(),
   unique (workspace_id, id),
   foreign key (workspace_id, owner_id) references core.members (workspace_id, user_id),
-  foreign key (workspace_id, merged_into_id) references core.companies (workspace_id, id),
+  foreign key (workspace_id, merged_into_id) references core.companies (workspace_id, id) on delete cascade,
   check (merged_into_id <> id)
 );
 
@@ -48,7 +48,7 @@ create table core.contacts (
   unique (workspace_id, id),
   unique nulls not distinct (workspace_id, company_id, id),
   foreign key (workspace_id, company_id) references core.companies (workspace_id, id) on delete cascade,
-  foreign key (workspace_id, merged_into_id) references core.contacts (workspace_id, id),
+  foreign key (workspace_id, merged_into_id) references core.contacts (workspace_id, id) on delete cascade,
   check (merged_into_id <> id)
 );
 
@@ -111,5 +111,4 @@ create table core.segment_members (
 
 create index segment_members_company_idx on core.segment_members (workspace_id, company_id);
 
-select private.enable_workspace_rls(t), private.track_updated_at(t)
-from unnest(array['core.companies', 'core.contacts', 'core.presences', 'core.segments', 'core.segment_members']::regclass[]) t;
+select private.setup_tenant_tables(array['core.companies', 'core.contacts', 'core.presences', 'core.segments', 'core.segment_members']::regclass[]);
