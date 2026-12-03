@@ -37,25 +37,52 @@ as $$
   insert into core.members (workspace_id, user_id, role) values (p_workspace_id, p_user_id, p_role)
 $$;
 
-create function tests.as_user(p_user_id uuid, p_workspace_id uuid default null)
+create function tests.act_as(p_role text, p_claims jsonb, p_headers jsonb)
 returns void
 language plpgsql
 as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', p_user_id, 'role', 'authenticated')::text, true);
-  perform set_config('request.headers', coalesce(json_build_object('x-workspace-id', p_workspace_id)::text, '{}'), true);
-  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', p_claims::text, true);
+  perform set_config('request.headers', p_headers::text, true);
+  perform set_config('role', p_role, true);
 end;
+$$;
+
+create function tests.as_user(p_user_id uuid, p_workspace_id uuid default null)
+returns void
+language sql
+as $$
+  select tests.act_as(
+    'authenticated',
+    jsonb_build_object('sub', p_user_id, 'role', 'authenticated'),
+    jsonb_strip_nulls(jsonb_build_object('x-workspace-id', p_workspace_id))
+  )
 $$;
 
 create function tests.as_anon()
 returns void
-language plpgsql
+language sql
 as $$
+  select tests.act_as('anon', jsonb_build_object('role', 'anon'), '{}')
+$$;
+
+create function tests.as_admin()
+returns void
+language sql
+as $$
+  select tests.act_as('postgres', '{}', '{}')
+$$;
+
+create function tests.definer(p_sql text)
+returns text
+language plpgsql
+security definer
+as $$
+declare
+  v_result text;
 begin
-  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
-  perform set_config('request.headers', '{}', true);
-  perform set_config('role', 'anon', true);
+  execute p_sql into v_result;
+  return v_result;
 end;
 $$;
 

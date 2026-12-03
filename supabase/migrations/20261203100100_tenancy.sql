@@ -31,6 +31,20 @@ as $$
     and m.deactivated_at is null
 $$;
 
+create function private.readable_workspaces()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select m.workspace_id
+  from core.members m
+  where m.user_id = (select auth.uid())
+    and m.deactivated_at is null
+    and m.role <> 'worker'
+$$;
+
 create function private.my_role(p_workspace_id uuid)
 returns text
 language sql
@@ -54,9 +68,6 @@ as $$
 declare
   v_header text := nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-workspace-id';
 begin
-  if v_header is null then
-    return null;
-  end if;
   return v_header::uuid;
 exception
   when invalid_text_representation then
@@ -68,29 +79,36 @@ create function private.current_workspace_id()
 returns uuid
 language plpgsql
 stable
-security definer
 set search_path = ''
 as $$
 declare
-  v_requested uuid := private.requested_workspace_id();
-  v_workspaces uuid[];
+  v_workspaces uuid[] := array(select private.my_workspaces());
+  v_candidate uuid := private.requested_workspace_id();
 begin
-  select array_agg(w) into v_workspaces from private.my_workspaces() w;
-  if v_requested is not null then
-    if v_workspaces is null or not v_requested = any (v_workspaces) then
-      perform private.forbidden('not_a_member');
-    end if;
-    return v_requested;
-  end if;
-  if coalesce(cardinality(v_workspaces), 0) = 0 then
-    perform private.forbidden('not_a_member');
-  end if;
-  if cardinality(v_workspaces) > 1 then
+  if v_candidate is null and cardinality(v_workspaces) > 1 then
     perform private.invalid('workspace_ambiguous');
   end if;
-  return v_workspaces[1];
+  v_candidate := coalesce(v_candidate, v_workspaces[1]);
+  if v_candidate is null or not v_candidate = any (v_workspaces) then
+    perform private.forbidden('not_a_member');
+  end if;
+  return v_candidate;
 end;
 $$;
+
+create function private.client_roles()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['owner', 'member', 'integration'] $$;
+
+create function private.worker_roles()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['worker'] $$;
 
 create function private.require_role(p_workspace_id uuid, p_roles text[])
 returns void
@@ -105,88 +123,41 @@ begin
 end;
 $$;
 
-create function private.user_roles()
-returns text[]
-language sql
-immutable
-set search_path = ''
-as $$ select array['owner', 'member', 'integration'] $$;
-
-create function private.require_user(p_workspace_id uuid)
-returns void
-language sql
+create function private.workspace_for(p_roles text[])
+returns uuid
+language plpgsql
 stable
 set search_path = ''
-begin atomic
-  select private.require_role(p_workspace_id, private.user_roles());
+as $$
+declare
+  v_workspace_id uuid := private.current_workspace_id();
+begin
+  perform private.require_role(v_workspace_id, p_roles);
+  return v_workspace_id;
 end;
-
-create function private.require_worker(p_workspace_id uuid)
-returns void
-language sql
-stable
-set search_path = ''
-begin atomic
-  select private.require_role(p_workspace_id, array['worker']);
-end;
+$$;
 
 create function private.user_workspace()
 returns uuid
-language plpgsql
+language sql
 stable
 set search_path = ''
-as $$
-declare
-  v_workspace_id uuid := private.current_workspace_id();
-begin
-  perform private.require_user(v_workspace_id);
-  return v_workspace_id;
+begin atomic
+  select private.workspace_for(private.client_roles());
 end;
-$$;
 
 create function private.worker_workspace()
 returns uuid
-language plpgsql
+language sql
 stable
 set search_path = ''
-as $$
-declare
-  v_workspace_id uuid := private.current_workspace_id();
-begin
-  perform private.require_worker(v_workspace_id);
-  return v_workspace_id;
+begin atomic
+  select private.workspace_for(private.worker_roles());
 end;
-$$;
 
-create function private.setup_tenant_table(p_table regclass)
-returns void
-language plpgsql
-set search_path = ''
-as $$
-begin
-  execute format('alter table %s enable row level security', p_table);
-  execute format(
-    'create policy workspace_read on %s for select to authenticated using (workspace_id in (select private.my_workspaces()))',
-    p_table
-  );
-  execute format(
-    'create trigger set_updated_at before update on %s for each row execute function extensions.moddatetime(updated_at)',
-    p_table
-  );
-  execute format('grant select on %s to authenticated', p_table);
-end;
-$$;
+select private.enable_workspace_rls('core.workspaces', 'id');
+select private.track_updated_at('core.workspaces');
+select private.enable_workspace_rls('core.members');
+select private.track_updated_at('core.members');
 
-alter table core.workspaces enable row level security;
-create policy workspace_read on core.workspaces for select to authenticated
-  using (id in (select private.my_workspaces()));
-create trigger set_updated_at before update on core.workspaces
-  for each row execute function extensions.moddatetime(updated_at);
-grant select on core.workspaces to authenticated;
-
-select private.setup_tenant_table('core.members');
-
-grant execute on function
-  private.my_workspaces(),
-  private.my_role(uuid)
-to authenticated;
+grant execute on function private.readable_workspaces() to authenticated;
