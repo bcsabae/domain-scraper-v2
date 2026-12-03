@@ -10,7 +10,7 @@ select tests.add_member(:'ws', :'worker', 'worker');
 
 create function pg_temp.worker_rpcs()
 returns text[] language sql as $$
-  select array['claim_jobs', 'renew_job', 'complete_job', 'fail_job', 'save_crawl_run', 'save_registry_result', 'save_messages', 'read_secret']
+  select array['claim_jobs', 'renew_job', 'release_job', 'complete_job', 'fail_job', 'save_crawl_run', 'save_registry_result', 'save_messages', 'read_secret']
 $$;
 
 create function pg_temp.not_refused(p_worker_rpcs boolean)

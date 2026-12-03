@@ -53,8 +53,11 @@ select api_v1.upsert_company('{"name": "B"}', '[{"kind": "domain", "url": "b.tes
 select api_v1.queue_crawl(array[:'co_b']::uuid[]);
 
 select tests.as_user(:'worker');
-select id as job from api_v1.claim_jobs(array['crawl'], 1, 'w1') \gset
-select id as job_b from api_v1.claim_jobs(array['crawl'], 1, 'w1') \gset
+select count(*) from api_v1.claim_jobs(array['crawl'], 2, 'w1');
+select tests.as_admin();
+select id as job from core.jobs where kind = 'crawl' and company_id = :'co' \gset
+select id as job_b from core.jobs where kind = 'crawl' and company_id = :'co_b' \gset
+select tests.as_user(:'worker');
 
 select throws_ok(
   format($$select api_v1.save_crawl_run(%L, 'w1', '{"status": "done", "raw_path": "/tmp/pages.jsonl.gz"}')$$, :'job'),

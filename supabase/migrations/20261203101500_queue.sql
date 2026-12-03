@@ -529,6 +529,30 @@ begin
 end;
 $$;
 
+create function private.worker_shutdown_reason()
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'worker_shutdown' $$;
+
+create function api_v1.release_job(p_job_id uuid, p_worker text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_workspace_id uuid := private.worker_workspace();
+begin
+  perform private.held_job(v_workspace_id, p_job_id, p_worker);
+  update core.jobs
+  set attempts = greatest(attempts - 1, 0), run_after = now()
+  where id = p_job_id;
+  return (private.set_job_status(p_job_id, 'queued', private.worker_shutdown_reason())).status;
+end;
+$$;
+
 create function api_v1.complete_job(p_job_id uuid, p_worker text, p_result jsonb default '{}')
 returns void
 language plpgsql
