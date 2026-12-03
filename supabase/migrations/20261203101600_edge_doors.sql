@@ -1,3 +1,17 @@
+create table core.ingest_submissions (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references core.workspaces (id) on delete cascade,
+  payload jsonb not null check (jsonb_typeof(payload) = 'object'),
+  result jsonb,
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default now(),
+  unique (workspace_id, id)
+);
+
+create index ingest_submissions_recent_idx on core.ingest_submissions (workspace_id, created_at desc);
+
+select private.setup_tenant_tables(array['core.ingest_submissions']::regclass[]);
+
 create function private.hash_token(p_token text)
 returns text
 language sql
@@ -12,7 +26,35 @@ volatile
 set search_path = ''
 as $$ select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') $$;
 
-create function private.put_secret(p_name text, p_value text, p_description text default '')
+create function private.secret_name(p_workspace_id uuid, p_kind text, p_key text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select p_workspace_id || ':' || p_kind || ':' || p_key $$;
+
+create function private.oauth_state_secret(p_state text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'oauth_state:' || private.hash_token(coalesce(p_state, '')) $$;
+
+create function private.require_secret_ref(p_workspace_id uuid, p_kind text, p_ref text)
+returns text
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  if p_ref is not null and not starts_with(p_ref, private.secret_name(p_workspace_id, p_kind, '')) then
+    perform private.invalid('invalid_secret_ref', p_ref);
+  end if;
+  return p_ref;
+end;
+$$;
+
+create function private.put_secret(p_name text, p_value text)
 returns text
 language plpgsql
 set search_path = ''
@@ -21,9 +63,9 @@ declare
   v_id uuid := (select id from vault.secrets where name = p_name);
 begin
   if v_id is null then
-    perform vault.create_secret(p_value, p_name, p_description);
+    perform vault.create_secret(p_value, p_name, '');
   else
-    perform vault.update_secret(v_id, p_value, p_name, p_description);
+    perform vault.update_secret(v_id, p_value, p_name, '');
   end if;
   return p_name;
 end;
@@ -42,6 +84,23 @@ begin
 end;
 $$;
 
+create function private.purge_expired_oauth_states()
+returns integer
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  delete from vault.secrets s
+  using vault.decrypted_secrets d
+  where d.id = s.id and s.name like 'oauth_state:%'
+    and (d.decrypted_secret::jsonb ->> 'expires_at')::timestamptz < now();
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
 create function private.require_owner(p_workspace_id uuid)
 returns void
 language sql
@@ -50,6 +109,29 @@ set search_path = ''
 begin atomic
   select private.require_role(p_workspace_id, array['owner']);
 end;
+
+create function api_v1.store_secret(p_kind text, p_key text, p_value text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_workspace_id uuid := private.user_workspace();
+begin
+  perform private.require_owner(v_workspace_id);
+  if not coalesce(p_kind in ('webhook', 'profile'), false) then
+    perform private.invalid('invalid_secret_kind', p_kind);
+  end if;
+  if coalesce(p_key, '') !~ '^[a-z0-9][a-z0-9_-]{0,62}$' then
+    perform private.invalid('invalid_secret_key', p_key);
+  end if;
+  if coalesce(p_value, '') = '' then
+    perform private.invalid('secret_value_required');
+  end if;
+  return private.put_secret(private.secret_name(v_workspace_id, p_kind, p_key), p_value);
+end;
+$$;
 
 create function api_v1.rotate_ingest_key()
 returns text
@@ -69,6 +151,37 @@ begin
 end;
 $$;
 
+create function private.ingest_source()
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'website form' $$;
+
+create function private.ingest_per_minute(p_settings jsonb)
+returns integer
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_settings ->> 'ingest_per_minute' ~ '^[1-9][0-9]{0,4}$'
+    then (p_settings ->> 'ingest_per_minute')::integer else 30 end
+$$;
+
+create function private.ingest_campaign(p_workspace_id uuid)
+returns uuid
+language sql
+stable
+set search_path = ''
+as $$
+  select c.id from core.workspaces w
+  join core.campaigns c on c.workspace_id = w.id
+  where w.id = p_workspace_id
+    and w.settings ->> 'ingest_campaign_id' ~ '^[0-9a-f-]{36}$'
+    and c.id = (w.settings ->> 'ingest_campaign_id')::uuid
+    and c.status = 'active' and c.archived_at is null
+$$;
+
 create function private.ingest_workspace(p_key text)
 returns uuid
 language plpgsql
@@ -79,7 +192,7 @@ declare
   v_workspace_id uuid;
 begin
   select w.id into v_workspace_id from core.workspaces w
-  where p_key is not null and w.settings ->> 'ingest_key_hash' = private.hash_token(p_key);
+  where coalesce(p_key, '') <> '' and w.settings ->> 'ingest_key_hash' = private.hash_token(p_key);
   if v_workspace_id is null then
     perform private.forbidden('invalid_ingest_key');
   end if;
@@ -87,22 +200,67 @@ begin
 end;
 $$;
 
-create function private.require_ingest_rate(p_workspace_id uuid)
-returns void
+create function private.record_ingest_submission(p_workspace_id uuid, p_payload jsonb)
+returns uuid
 language plpgsql
-stable
 set search_path = ''
 as $$
 declare
-  v_limit integer := coalesce((select (settings ->> 'ingest_per_minute')::integer from core.workspaces where id = p_workspace_id), 30);
+  v_id uuid;
 begin
+  perform pg_advisory_xact_lock(hashtextextended('ingest:' || p_workspace_id, 0));
   if (
-    select count(*) from core.activities a
-    where a.workspace_id = p_workspace_id and a.type = 'company.created' and a.payload ->> 'source' = 'website form'
-      and a.created_at > now() - interval '1 minute'
-  ) >= v_limit then
+    select count(*) from core.ingest_submissions s
+    where s.workspace_id = p_workspace_id and s.created_at > now() - interval '1 minute'
+  ) >= private.ingest_per_minute((select settings from core.workspaces where id = p_workspace_id)) then
     perform private.raise_error('rate_limited', '54000');
   end if;
+  insert into core.ingest_submissions (workspace_id, payload) values (p_workspace_id, p_payload) returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create function private.fill_gaps(p_workspace_id uuid, p_entity text, p_id uuid, p_values jsonb, p_source text)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_current jsonb := private.projected_values(p_workspace_id, p_entity, p_id);
+begin
+  perform private.write_fields(
+    p_workspace_id, p_entity, p_id,
+    coalesce((
+      select jsonb_object_agg(key, value) from jsonb_each(jsonb_strip_nulls(p_values))
+      where nullif(v_current -> key, 'null'::jsonb) is null
+    ), '{}'),
+    p_source
+  );
+end;
+$$;
+
+create function private.ingest_company(p_workspace_id uuid, p_company jsonb, p_contact core.contacts)
+returns uuid
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_presences jsonb := case when p_company ->> 'website' is null then '[]'::jsonb
+    else jsonb_build_array(jsonb_build_object('kind', 'domain', 'url', p_company ->> 'website')) end;
+  v_company_id uuid := coalesce(
+    private.find_company(p_workspace_id, null, null, null, v_presences),
+    case when p_company ->> 'website' is null then p_contact.company_id end
+  );
+begin
+  if v_company_id is null then
+    return private.upsert_company(
+      p_workspace_id,
+      jsonb_strip_nulls(jsonb_build_object('name', p_company ->> 'name', 'source', private.ingest_source())),
+      v_presences, 'form'
+    );
+  end if;
+  perform private.fill_gaps(p_workspace_id, 'company', v_company_id, jsonb_build_object('name', p_company ->> 'name'), 'form');
+  return v_company_id;
 end;
 $$;
 
@@ -115,45 +273,46 @@ as $$
 declare
   v_workspace_id uuid := private.ingest_workspace(p_key);
   v_payload jsonb := private.require_object(p_payload);
+  v_submission_id uuid := private.record_ingest_submission(v_workspace_id, v_payload);
   v_company jsonb := coalesce(v_payload -> 'company', '{}');
-  v_contact jsonb := coalesce(v_payload -> 'contact', '{}');
-  v_campaign_id uuid := coalesce(
-    (v_payload ->> 'campaign_id')::uuid,
-    (select (settings ->> 'ingest_campaign_id')::uuid from core.workspaces where id = v_workspace_id)
-  );
+  v_contact_values jsonb := jsonb_strip_nulls(jsonb_build_object(
+    'email', v_payload #>> '{contact,email}',
+    'full_name', v_payload #>> '{contact,full_name}',
+    'phone_e164', v_payload #>> '{contact,phone_e164}'
+  ));
+  v_contact core.contacts;
   v_company_id uuid;
-  v_contact_id uuid;
   v_enrollment_id uuid;
+  v_campaign_id uuid := private.ingest_campaign(v_workspace_id);
+  v_result jsonb;
 begin
-  perform private.require_ingest_rate(v_workspace_id);
-  if private.is_email(v_contact ->> 'email') is not true then
+  if private.is_email(v_contact_values ->> 'email') is not true then
     perform private.invalid('contact_email_required');
   end if;
-  v_company_id := private.upsert_company(
-    v_workspace_id,
-    (v_company - 'website') || jsonb_build_object('source', 'website form'),
-    case when v_company ->> 'website' is null then '[]'::jsonb
-         else jsonb_build_array(jsonb_build_object('kind', 'domain', 'url', v_company ->> 'website')) end,
-    'manual'
+  v_contact := private.contact_by_email(v_workspace_id, v_contact_values ->> 'email');
+  v_company_id := private.ingest_company(v_workspace_id, v_company, v_contact);
+  v_contact := private.find_or_create_contact(
+    v_workspace_id, v_contact_values ->> 'email', v_company_id,
+    case when v_contact_values ? 'full_name' then 'person' else 'generic' end, private.ingest_source()
   );
-  v_contact_id := (private.contact_by_email(v_workspace_id, v_contact ->> 'email')).id;
-  if v_contact_id is null then
-    insert into core.contacts (workspace_id, company_id, kind, source)
-    values (v_workspace_id, v_company_id, case when v_contact ? 'full_name' then 'person' else 'generic' end, 'form')
-    returning id into v_contact_id;
-  end if;
-  perform private.write_fields(v_workspace_id, 'contact', v_contact_id, v_contact, 'manual');
-  update core.companies set primary_contact_id = coalesce(primary_contact_id, v_contact_id)
-  where workspace_id = v_workspace_id and id = v_company_id
-    and exists (select 1 from core.contacts c where c.id = v_contact_id and c.company_id = v_company_id);
+  perform private.fill_gaps(v_workspace_id, 'contact', v_contact.id, v_contact_values, 'form');
+  perform private.adopt_primary_contact(v_workspace_id, v_company_id, v_contact.id);
   if v_campaign_id is not null then
-    v_enrollment_id := (select e from private.enroll(v_workspace_id, v_campaign_id, array[v_company_id], null, 'website form') e limit 1);
+    v_enrollment_id := (select e from private.enroll(v_workspace_id, v_campaign_id, array[v_company_id], null, private.ingest_source()) e limit 1);
   end if;
   if coalesce(btrim(v_payload ->> 'message'), '') <> '' then
-    perform private.record_activity(v_workspace_id, 'note', jsonb_build_object('company_id', v_company_id, 'contact_id', v_contact_id),
-      jsonb_build_object('text', v_payload ->> 'message', 'source', 'website form'));
+    perform private.record_activity(
+      v_workspace_id, 'note',
+      jsonb_strip_nulls(jsonb_build_object(
+        'company_id', v_company_id,
+        'contact_id', case when v_contact.company_id = v_company_id then v_contact.id end
+      )),
+      jsonb_build_object('text', v_payload ->> 'message', 'source', private.ingest_source())
+    );
   end if;
-  return jsonb_build_object('company_id', v_company_id, 'contact_id', v_contact_id, 'enrollment_id', v_enrollment_id);
+  v_result := jsonb_build_object('company_id', v_company_id, 'contact_id', v_contact.id, 'enrollment_id', v_enrollment_id);
+  update core.ingest_submissions set result = v_result where id = v_submission_id;
+  return v_result;
 end;
 $$;
 
@@ -169,8 +328,9 @@ declare
 begin
   perform private.require_owner(v_workspace_id);
   perform private.require_row(v_workspace_id, 'mail_accounts', p_mail_account_id, 'mail_account_not_found');
+  perform private.purge_expired_oauth_states();
   perform private.put_secret(
-    'oauth_state:' || private.hash_token(v_state),
+    private.oauth_state_secret(v_state),
     jsonb_build_object('workspace_id', v_workspace_id, 'mail_account_id', p_mail_account_id, 'expires_at', now() + interval '15 minutes')::text
   );
   return v_state;
@@ -184,9 +344,9 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_pending jsonb := private.take_secret('oauth_state:' || private.hash_token(coalesce(p_state, '')))::jsonb;
+  v_pending jsonb := private.take_secret(private.oauth_state_secret(p_state))::jsonb;
+  v_workspace_id uuid := (v_pending ->> 'workspace_id')::uuid;
   v_account_id uuid := (v_pending ->> 'mail_account_id')::uuid;
-  v_ref text;
 begin
   if v_pending is null or (v_pending ->> 'expires_at')::timestamptz < now() then
     perform private.forbidden('invalid_oauth_state');
@@ -194,9 +354,12 @@ begin
   if jsonb_typeof(p_token -> 'refresh_token') is distinct from 'string' then
     perform private.invalid('refresh_token_required');
   end if;
-  v_ref := private.put_secret('mailbox_token:' || v_account_id, p_token::text);
-  update core.mail_accounts set secret_ref = v_ref
-  where workspace_id = (v_pending ->> 'workspace_id')::uuid and id = v_account_id;
+  update core.mail_accounts
+  set secret_ref = private.put_secret(private.secret_name(v_workspace_id, 'mailbox', v_account_id::text), p_token::text)
+  where workspace_id = v_workspace_id and id = v_account_id;
+  if not found then
+    perform private.not_found('mail_account_not_found');
+  end if;
   return v_account_id;
 end;
 $$;
@@ -223,18 +386,21 @@ as $$
 declare
   v_workspace_id uuid := private.worker_workspace();
 begin
-  if not exists (select 1 from private.workspace_secret_refs(v_workspace_id) r where r = p_ref) then
+  if not starts_with(coalesce(p_ref, ''), v_workspace_id || ':')
+     or not exists (select 1 from private.workspace_secret_refs(v_workspace_id) r where r = p_ref) then
     perform private.forbidden('secret_not_available');
   end if;
   return (select decrypted_secret from vault.decrypted_secrets where name = p_ref);
 end;
 $$;
 
+select cron.schedule('purge-expired-oauth-states', '7 * * * *', 'select private.purge_expired_oauth_states()');
+
 grant execute on function
+  api_v1.store_secret(text, text, text),
   api_v1.rotate_ingest_key(),
   api_v1.start_mailbox_connect(uuid),
   api_v1.read_secret(text)
 to authenticated;
 
-revoke execute on function api_v1.ingest_lead(text, jsonb), api_v1.store_mailbox_token(text, jsonb) from authenticated;
 grant execute on function api_v1.ingest_lead(text, jsonb), api_v1.store_mailbox_token(text, jsonb) to service_role;

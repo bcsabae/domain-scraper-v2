@@ -26,5 +26,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'invalid_json' }, 400, CORS_HEADERS);
   }
   const result = await callRpc('ingest_lead', { p_key: req.headers.get('x-ingest-key'), p_payload: payload });
-  return jsonResponse(result.body, result.status, CORS_HEADERS);
+  return result.ok
+    ? jsonResponse(result.data, 200, CORS_HEADERS)
+    : jsonResponse({ error: result.error }, result.status, CORS_HEADERS);
 });

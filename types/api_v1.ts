@@ -536,6 +536,9 @@ export type Database = {
 "store_mailbox_token":
 { Args: { "p_state": string,"p_token": Json }; Returns: string
                            },
+"store_secret":
+{ Args: { "p_key": string,"p_kind": string,"p_value": string }; Returns: string
+                           },
 "trigger_webhook":
 { Args: { "p_subject": Json,"p_webhook_id": string }; Returns: string
                            },

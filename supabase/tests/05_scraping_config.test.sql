@@ -15,7 +15,7 @@ select api_v1.upsert_company('{"name": "Bob Co"}', '[{"kind": "domain", "url": "
 select tests.as_user(:'alice');
 select api_v1.save_scrape_profile('{"name": "default", "config": {"crawl": {"max_pages": 30}}}') as prof_default \gset
 select is((select is_default from api_v1.scrape_profiles where id = :'prof_default'), true, 'the first profile becomes the default');
-select api_v1.save_scrape_profile('{"name": "deep", "is_default": true, "config": {"crawl": {"max_depth": 4}}, "secret_refs": {"proxy_url": "vault-proxy"}}') as prof_deep \gset
+select api_v1.save_scrape_profile(jsonb_build_object('name', 'deep', 'is_default', true, 'config', '{"crawl": {"max_depth": 4}}'::jsonb, 'secret_refs', jsonb_build_object('proxy_url', :'ws' || ':profile:proxy'))) as prof_deep \gset
 select results_eq(
   $$select name, is_default from api_v1.scrape_profiles order by name$$,
   $$values ('deep'::text, true), ('default'::text, false)$$,

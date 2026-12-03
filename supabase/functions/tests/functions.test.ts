@@ -5,6 +5,7 @@ const ingestKey = Deno.env.get('INGEST_KEY')!;
 const oauthState = Deno.env.get('OAUTH_STATE')!;
 const mockPort = Number(Deno.env.get('MOCK_TOKEN_PORT') ?? '54399');
 const dbContainer = Deno.env.get('DB_CONTAINER')!;
+const ownerEmail = Deno.env.get('OWNER_EMAIL')!;
 
 async function sql(query: string): Promise<string> {
   const output = await new Deno.Command('docker', {
@@ -56,28 +57,61 @@ Deno.test('ingest refuses non-JSON and non-POST requests', async () => {
   await get.body?.cancel();
 });
 
-Deno.test('gmail-oauth-callback stores the exchanged token in Vault', async () => {
+function serveMockGoogle(): { stop: () => Promise<void> } {
   const controller = new AbortController();
   const server = Deno.serve({ port: mockPort, hostname: '0.0.0.0', signal: controller.signal, onListen: () => {} }, async (req) => {
     const form = new URLSearchParams(await req.text());
-    return Response.json(form.get('code') === 'good-code'
-      ? { access_token: 'a', refresh_token: 'r', expires_in: 3600, scope: 'gmail.modify' }
-      : { error: 'invalid_grant' }, { status: form.get('code') === 'good-code' ? 200 : 400 });
+    const good = form.get('code') === 'good-code';
+    return Response.json(
+      good ? { access_token: 'a', refresh_token: 'r', expires_in: 3600, scope: 'gmail.modify' } : { error: 'invalid_grant' },
+      { status: good ? 200 : 400 },
+    );
   });
+  return { stop: async () => { controller.abort(); await server.finished; } };
+}
+
+function callback(code: string): Promise<Response> {
+  return fetch(`${functionsUrl}/gmail-oauth-callback?code=${code}&state=${oauthState}`);
+}
+
+Deno.test('gmail-oauth-callback reports a failed code exchange', async () => {
+  const google = serveMockGoogle();
   try {
-    const refused = await fetch(`${functionsUrl}/gmail-oauth-callback?code=bad-code&state=${oauthState}`);
-    assertEquals(refused.status, 502);
-    await refused.body?.cancel();
-    const response = await fetch(`${functionsUrl}/gmail-oauth-callback?code=good-code&state=${oauthState}`);
-    assertEquals((await response.json()).status, 'connected');
-    const ref = await sql(`select secret_ref from core.mail_accounts where login_email = 'functions-owner@example.test'`);
-    assertEquals(ref.startsWith('mailbox_token:'), true);
-    assertEquals(await sql(`select decrypted_secret::jsonb ->> 'refresh_token' from vault.decrypted_secrets where name = '${ref}'`), 'r');
-    const replay = await fetch(`${functionsUrl}/gmail-oauth-callback?code=good-code&state=${oauthState}`);
-    assertEquals(replay.status, 403);
-    await replay.body?.cancel();
+    const response = await callback('bad-code');
+    assertEquals(response.status, 502);
+    await response.body?.cancel();
   } finally {
-    controller.abort();
-    await server.finished;
+    await google.stop();
   }
+});
+
+Deno.test('gmail-oauth-callback stores the exchanged token in Vault', async () => {
+  const google = serveMockGoogle();
+  try {
+    const response = await callback('good-code');
+    assertEquals((await response.json()).status, 'connected');
+    const ref = await sql(`select secret_ref from core.mail_accounts where login_email = '${ownerEmail}'`);
+    assertEquals(ref.endsWith(':mailbox:' + (await sql(`select id from core.mail_accounts where login_email = '${ownerEmail}'`))), true);
+    assertEquals(await sql(`select decrypted_secret::jsonb ->> 'refresh_token' from vault.decrypted_secrets where name = '${ref}'`), 'r');
+  } finally {
+    await google.stop();
+  }
+});
+
+Deno.test('gmail-oauth-callback refuses a used state', async () => {
+  const google = serveMockGoogle();
+  try {
+    const response = await callback('good-code');
+    assertEquals(response.status, 403);
+    await response.body?.cancel();
+  } finally {
+    await google.stop();
+  }
+});
+
+Deno.test('ingest answers 429 when the workspace limit is reached', async () => {
+  await sql(`update core.workspaces set settings = settings || '{"ingest_per_minute": 1}' where name = 'Functions test'`);
+  const response = await ingest({ contact: { email: 'late@form-co.test' } });
+  assertEquals(response.status, 429);
+  assertEquals((await response.json()).error, 'rate_limited');
 });

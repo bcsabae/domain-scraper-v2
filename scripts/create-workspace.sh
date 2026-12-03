@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 
 if [[ $# -lt 3 ]]; then
   echo "usage: scripts/create-workspace.sh <owner_email> <password> <workspace_name> [pack]" >&2
@@ -14,7 +15,7 @@ PACK="${4:-}"
 STATUS="$(npx supabase status -o json 2> /dev/null)"
 API_URL="$(echo "$STATUS" | python3 -c 'import json,sys; print(json.load(sys.stdin)["API_URL"])')"
 SERVICE_KEY="$(echo "$STATUS" | python3 -c 'import json,sys; print(json.load(sys.stdin)["SERVICE_ROLE_KEY"])')"
-DB_CONTAINER="$(docker ps --filter 'name=supabase_db_' --format '{{.Names}}' | head -1)"
+DB_CONTAINER="$(db_container)"
 
 USER_ID="$(
   python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2], "email_confirm": True}))' "$EMAIL" "$PASSWORD" \

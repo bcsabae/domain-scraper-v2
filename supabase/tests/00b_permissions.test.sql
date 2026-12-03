@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(4);
+select plan(6);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -40,6 +40,16 @@ begin
 end;
 $$;
 grant execute on function pg_temp.not_refused(boolean), pg_temp.worker_rpcs() to authenticated;
+
+select is_empty(
+  $$select p.proname from pg_proc p where p.pronamespace = 'api_v1'::regnamespace
+    and p.proname in ('ingest_lead', 'store_mailbox_token') and has_function_privilege('authenticated', p.oid, 'execute')$$,
+  'service-role RPCs are not executable by logged-in users'
+);
+select is_empty(
+  $$select p.proname from pg_proc p where p.pronamespace = 'api_v1'::regnamespace and has_function_privilege('anon', p.oid, 'execute')$$,
+  'nothing in api_v1 is executable anonymously'
+);
 
 select tests.as_user(:'worker');
 select is_empty($$select * from pg_temp.not_refused(false)$$, 'the worker is refused by every client RPC');

@@ -68,6 +68,10 @@ begin
   if v_values ? 'config' and not extensions.jsonb_matches_schema(private.scrape_profile_config_schema(), v_values -> 'config') then
     perform private.invalid('invalid_profile_config');
   end if;
+  if v_values ? 'secret_refs' then
+    perform private.require_object(v_values -> 'secret_refs');
+    perform private.require_secret_ref(v_workspace_id, 'profile', value) from jsonb_each_text(v_values -> 'secret_refs');
+  end if;
   set constraints all deferred;
   if v_default then
     update core.scrape_profiles set is_default = false where workspace_id = v_workspace_id and is_default and id is distinct from v_id;
@@ -300,6 +304,7 @@ declare
   v_values jsonb := private.require_object(p_values);
   v_id uuid := (v_values ->> 'id')::uuid;
 begin
+  perform private.require_secret_ref(v_workspace_id, 'webhook', v_values ->> 'secret_ref');
   if v_values ? 'url' and not coalesce(private.is_http_url(v_values ->> 'url'), false) then
     perform private.invalid('invalid_url');
   end if;

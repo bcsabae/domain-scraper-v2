@@ -1,4 +1,7 @@
+import { requiredEnv } from './env.ts';
+
 const API_SCHEMA = 'api_v1';
+const INTERNAL_ERROR = 'internal_error';
 
 const STATUS_BY_SQLSTATE: Record<string, number> = {
   '42501': 403,
@@ -7,14 +10,16 @@ const STATUS_BY_SQLSTATE: Record<string, number> = {
   '54000': 429,
 };
 
-export type RpcResult = { status: number; body: unknown };
+export type RpcResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number; error: string };
 
-function requiredEnv(name: string): string {
-  const value = Deno.env.get(name);
-  if (!value) {
-    throw new Error(`${name} is not set`);
+async function readBody(response: Response): Promise<Record<string, unknown>> {
+  try {
+    return await response.json();
+  } catch {
+    return {};
   }
-  return value;
 }
 
 export async function callRpc(name: string, args: Record<string, unknown>): Promise<RpcResult> {
@@ -29,11 +34,14 @@ export async function callRpc(name: string, args: Record<string, unknown>): Prom
     },
     body: JSON.stringify(args),
   });
-  const body = await response.json();
+  const body = await readBody(response);
   if (response.ok) {
-    return { status: 200, body };
+    return { ok: true, data: body };
   }
-  return { status: STATUS_BY_SQLSTATE[body.code] ?? 500, body: { error: body.message ?? 'internal_error' } };
+  const status = STATUS_BY_SQLSTATE[String(body.code)];
+  return status
+    ? { ok: false, status, error: String(body.message) }
+    : { ok: false, status: 500, error: INTERNAL_ERROR };
 }
 
 export function jsonResponse(body: unknown, status: number, headers: HeadersInit = {}): Response {

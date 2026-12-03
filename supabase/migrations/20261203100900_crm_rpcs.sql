@@ -182,6 +182,46 @@ begin
 end;
 $$;
 
+create function private.find_or_create_contact(
+  p_workspace_id uuid,
+  p_email text,
+  p_company_id uuid,
+  p_kind text,
+  p_source text
+)
+returns core.contacts
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_contact core.contacts;
+begin
+  if p_email is not null then
+    v_contact := private.contact_by_email(p_workspace_id, p_email);
+  end if;
+  if v_contact.id is null then
+    insert into core.contacts (workspace_id, company_id, kind, source)
+    values (p_workspace_id, p_company_id, p_kind, p_source)
+    returning * into v_contact;
+  elsif v_contact.company_id is null and p_company_id is not null then
+    update core.contacts set company_id = p_company_id, archived_at = null
+    where workspace_id = p_workspace_id and id = v_contact.id
+    returning * into v_contact;
+  end if;
+  return v_contact;
+end;
+$$;
+
+create function private.adopt_primary_contact(p_workspace_id uuid, p_company_id uuid, p_contact_id uuid)
+returns void
+language sql
+set search_path = ''
+begin atomic
+  update core.companies c set primary_contact_id = p_contact_id
+  where c.workspace_id = p_workspace_id and c.id = p_company_id and c.primary_contact_id is null
+    and exists (select 1 from core.contacts ct where ct.id = p_contact_id and ct.company_id = p_company_id and ct.archived_at is null);
+end;
+
 create function api_v1.pick_contact(
   p_company_id uuid,
   p_email text default null,
@@ -203,21 +243,20 @@ begin
   if num_nonnulls(p_email, p_phone, p_name) = 0 then
     perform private.invalid('contact_value_required');
   end if;
-  if p_email is not null then
-    v_contact := private.contact_by_email(v_workspace_id, p_email);
-  end if;
-  if v_contact.id is null and p_phone is not null then
+  if p_email is null and p_phone is not null then
     select * into v_contact from core.contacts c
     where c.workspace_id = v_workspace_id and c.company_id = p_company_id and c.merged_into_id is null and c.phone_e164 = p_phone;
   end if;
   if v_contact.id is null then
-    insert into core.contacts (workspace_id, company_id, kind, source)
-    values (v_workspace_id, p_company_id, case when p_name is null then 'generic' else 'person' end, 'crawl_pick')
-    returning id into v_id;
-  else
-    perform private.attach_contact_to_company(v_workspace_id, v_contact, p_company_id);
-    v_id := v_contact.id;
+    v_contact := private.find_or_create_contact(
+      v_workspace_id, p_email, p_company_id, case when p_name is null then 'generic' else 'person' end, 'crawl_pick'
+    );
   end if;
+  if v_contact.company_id is distinct from p_company_id then
+    perform private.invalid('contact_belongs_to_other_company');
+  end if;
+  update core.contacts set archived_at = null where workspace_id = v_workspace_id and id = v_contact.id;
+  v_id := v_contact.id;
   perform private.write_fields(
     v_workspace_id, 'contact', v_id,
     jsonb_strip_nulls(jsonb_build_object('email', p_email, 'phone_e164', p_phone, 'full_name', p_name)),

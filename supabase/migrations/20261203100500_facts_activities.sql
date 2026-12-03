@@ -10,6 +10,7 @@ as $$
     when 'registry' then 3
     when 'ai' then 2
     when 'crawl' then 1
+    when 'form' then 1
   end::smallint
 $$;
 

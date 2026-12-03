@@ -217,7 +217,7 @@ update core.mail_accounts set secret_ref = 'vault-token' where id = :'account';
 select is(private.queue_gmail_sync(), 1, 'connected mailboxes get a sync job, once');
 select is(
   (select array_agg(jobname order by jobname) from cron.job),
-  array['emit-due-tasks', 'queue-due-recrawls', 'queue-gmail-sync', 'reclaim-expired-jobs', 'schedule-due-steps'],
+  array['emit-due-tasks', 'purge-expired-oauth-states', 'queue-due-recrawls', 'queue-gmail-sync', 'reclaim-expired-jobs', 'schedule-due-steps'],
   'the scheduled functions are registered with pg_cron'
 );
 

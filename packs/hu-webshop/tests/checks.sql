@@ -1,3 +1,4 @@
+select plan(16);
 select tests.as_admin();
 
 select is((select count(*)::int from core.signals where workspace_id = :'workspace_id'), 17, 'all 17 signals are installed');
@@ -40,5 +41,25 @@ select lives_ok(
   'the registry enricher accepts a company with a tax number'
 );
 select is((select count(*)::int from api_v1.jobs where kind = 'registry'), 1, 'and queues the lookup');
+
+select tests.as_admin();
+select is(
+  (select value #>> '{}' from core.signals where workspace_id = :'workspace_id' and name = 'has_webshop_cart'),
+  $v$href="[^"]*(/kosar|/cart\b|/checkout|/penztar|shop_cart)|>\s*kos[aá]rba\b|"kos[aá]rba\b|kos[aá]rba\s*tesz$v$,
+  'the cart pattern is today''s, byte for byte'
+);
+select ok(
+  (select config ->> 'system_prompt' like 'Your task is to read available data about this company%'
+      and config ->> 'system_prompt' like '%"profile": "warehouse accessories webshop"}'
+   from core.enrichers where workspace_id = :'workspace_id' and kind = 'ai_prompt'),
+  'the qualifier prompt is the n8n one'
+);
+select is(
+  (select array_agg(key::text order by key) from core.field_definitions where workspace_id = :'workspace_id' and type <> 'boolean'),
+  array['brand_name', 'ceo_name', 'employees', 'financial_year', 'greeting_name', 'product_url', 'profile', 'profit', 'revenue', 'webshop_engine'],
+  'the company fields are installed'
+);
+select tests.as_user(:'owner_id');
+select throws_ok($$select api_v1.define_field('company', 'brand_name', 'Brand name', 'text')$$, '22023', 'field_key_taken', 'installing twice stops at the first step with a clear code');
 
 select * from finish();

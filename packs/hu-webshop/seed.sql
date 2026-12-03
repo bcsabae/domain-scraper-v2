@@ -21,7 +21,7 @@ from (values
   ('has_fb_pixel', 'Facebook pixel', 'contains', to_jsonb($v$fbq('$v$::text), false),
   ('has_tiktok_pixel', 'TikTok pixel', 'contains', to_jsonb('ttq.load('::text), false),
   ('has_hotjar', 'Hotjar', 'contains', to_jsonb('hjid:'::text), false),
-  ('has_hubstpot', 'HubSpot', 'contains', to_jsonb('hs-script-loader'::text), false),
+  ('has_hubspot', 'HubSpot', 'contains', to_jsonb('hs-script-loader'::text), false),
   ('has_clarity', 'Microsoft Clarity', 'contains', to_jsonb($v$clarity('set'$v$::text), false),
   ('has_cookiebot', 'Cookiebot', 'contains', to_jsonb('cookiebot'::text), false),
   ('seo_has_title', 'SEO: title', 'contains', to_jsonb('<title>'::text), false),
