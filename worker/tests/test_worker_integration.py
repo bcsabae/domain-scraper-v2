@@ -14,30 +14,18 @@ import httpx
 import pytest
 
 from outreach_worker.app import EXIT_LOGIN_REJECTED, main
-from outreach_worker.backoff import Backoff
 from outreach_worker.client import CRAWL_BUCKET, ApiClient
 from outreach_worker.errors import Forbidden
 from outreach_worker.handlers import HandlerRegistry, JobFailure
 from outreach_worker.health import HealthServer
-from outreach_worker.lease import LeaseTiming
-from outreach_worker.loop import LoopConfig, Worker
 from outreach_worker.settings import MIN_LEASE_SECONDS
-from tests.stack import Stack, StackUnavailable, Workspace, read_stack, sql, throwaway_workspace
+from tests.stack import LEASE_SECONDS, Stack, Workspace, build_worker, job_row, sql, throwaway_workspace
 from tests.worker_fakes import RunningWorker, wait_until
 
 pytestmark = pytest.mark.integration
 
 WORKER_DIR = Path(__file__).resolve().parents[1]
-LEASE_SECONDS = 3
 JWT_PREFIX = "eyJ"
-
-
-@pytest.fixture(scope="session")
-def stack() -> Stack:
-    try:
-        return read_stack()
-    except StackUnavailable as error:
-        pytest.fail(str(error), pytrace=False)
 
 
 @pytest.fixture(scope="session")
@@ -85,10 +73,6 @@ def queue_crawls(owner_api: ApiClient, stack: Stack, count: int) -> list[uuid.UU
     return [row["id"] for row in rows]
 
 
-def job_row(stack: Stack, job_id: uuid.UUID) -> dict:
-    return sql(stack, "select * from core.jobs where id = %(id)s", {"id": job_id})[0]
-
-
 def reclaim(stack: Stack) -> None:
     sql(stack, "select private.reclaim_expired_jobs()")
 
@@ -104,21 +88,6 @@ def reclaim_and_park(stack: Stack, job_id: uuid.UUID) -> None:
         commit;
         """,
     )
-
-
-def build_worker(workspace: Workspace, tmp_path: Path, handlers: dict, limits: dict, name: str) -> Worker:
-    config = LoopConfig(
-        worker=name,
-        limits=limits,
-        timing=LeaseTiming(LEASE_SECONDS, LEASE_SECONDS / 3, LEASE_SECONDS / 6),
-        poll_seconds=0.2,
-        shutdown_grace_seconds=2,
-        work_root=tmp_path,
-        claim_backoff=Backoff(0.2, 1),
-        report_backoff=Backoff(0.2, 1),
-    )
-    api = workspace.client(workspace.worker)
-    return Worker(api, api, HandlerRegistry(handlers), config)
 
 
 def start_process(workspace: Workspace, tmp_path: Path, name: str, **overrides: str) -> subprocess.Popen:

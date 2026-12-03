@@ -6,6 +6,7 @@ from contextlib import ExitStack
 
 import pytest
 
+from tests.stack import Stack, StackUnavailable, read_stack
 from tests.support import PUBLIC_IP, Answers, fake_getaddrinfo, is_local_address, running_site, shop_routes
 
 
@@ -44,3 +45,11 @@ def outbound_connections(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
     return connections
+
+
+@pytest.fixture(scope="session")
+def stack() -> Stack:
+    try:
+        return read_stack()
+    except StackUnavailable as error:
+        pytest.fail(str(error), pytrace=False)

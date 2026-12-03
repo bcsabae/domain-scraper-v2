@@ -38,6 +38,14 @@ ENVIRONMENT_FIELDS = {
     "HEALTH_HOST": "health_host",
     "HEALTH_PORT": "health_port",
     "WORK_DIR": "work_dir",
+    "BESZAMOLO_URL": "beszamolo_url",
+    "BESZAMOLO_USER": "beszamolo_user",
+    "BESZAMOLO_PASSWORD": "beszamolo_password",
+    "LLM_BASE_URL": "llm_base_url",
+    "LLM_API_KEY": "llm_api_key",
+    "SERPAPI_KEY": "serpapi_key",
+    "GOOGLE_CLIENT_ID": "google_client_id",
+    "GOOGLE_CLIENT_SECRET": "google_client_secret",
 }
 
 
@@ -99,10 +107,20 @@ class Settings(BaseModel):
     health_host: str = "127.0.0.1"
     health_port: int = Field(default=8080, ge=0, le=65535)
     work_dir: Path = Field(default_factory=default_work_dir)
+    beszamolo_url: str | None = None
+    beszamolo_user: str | None = None
+    beszamolo_password: SecretStr | None = None
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    serpapi_key: SecretStr | None = None
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
 
-    @field_validator("supabase_url")
+    @field_validator("supabase_url", "beszamolo_url", "llm_base_url")
     @classmethod
-    def _http_url(cls, value: str) -> str:
+    def _http_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         parts = urlsplit(value)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise ValueError("must be an http(s) URL")
@@ -159,6 +177,16 @@ class Settings(BaseModel):
 
     def renew_timeout(self) -> float:
         return self.renew_interval() * RENEW_TIMEOUT_SHARE
+
+    def require(self, *fields: str) -> None:
+        names = {field: name for name, field in ENVIRONMENT_FIELDS.items()}
+        missing = [names[field] for field in fields if getattr(self, field) is None]
+        if missing:
+            raise SettingsError(f"missing settings for the registered handlers: {', '.join(missing)}")
+
+    def provider_secrets(self) -> list[str]:
+        values = (self.beszamolo_password, self.llm_api_key, self.serpapi_key, self.google_client_secret)
+        return [value.get_secret_value() for value in values if value is not None]
 
 
 def _describe(error: ValidationError) -> str:

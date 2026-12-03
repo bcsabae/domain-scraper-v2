@@ -357,6 +357,32 @@ def test_storage_errors_are_typed(api, mock, response, error_type, code):
     assert error.value.code == code
 
 
+def test_delete_removes_objects_in_bulk_and_returns_the_deleted_names(api, mock):
+    route = mock.delete(f"{BASE}/storage/v1/object/crawls").mock(
+        return_value=httpx.Response(200, json=[{"name": "ws/job/pages.jsonl.gz", "bucket_id": "crawls"}])
+    )
+    assert api.delete("crawls", ["ws/job/pages.jsonl.gz", "ws/job/home.jpg"]) == ["ws/job/pages.jsonl.gz"]
+    request = route.calls.last.request
+    assert json.loads(request.content) == {"prefixes": ["ws/job/pages.jsonl.gz", "ws/job/home.jpg"]}
+    assert request.headers["authorization"] == "Bearer access-1"
+    assert request.headers["apikey"] == KEY
+
+
+@pytest.mark.parametrize(
+    ("response", "error_type"),
+    [
+        (httpx.Response(403, json={"statusCode": "403", "error": "Unauthorized", "message": "rls"}), Forbidden),
+        (httpx.Response(400, json={"statusCode": "400", "error": "invalid", "message": "bad"}), Rejected),
+        (httpx.Response(200, json={"unexpected": True}), ContractViolation),
+        (httpx.Response(503, text="down"), ApiUnavailable),
+    ],
+)
+def test_delete_errors_are_typed(api, mock, response, error_type):
+    mock.delete(f"{BASE}/storage/v1/object/crawls").mock(return_value=response)
+    with pytest.raises(error_type):
+        api.delete("crawls", ["ws/job/pages.jsonl.gz"])
+
+
 def test_tokens_and_password_never_reach_the_logs(api, mock, caplog):
     caplog.set_level(logging.DEBUG)
     mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=[]))

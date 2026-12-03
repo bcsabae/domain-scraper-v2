@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -42,6 +42,10 @@ class JobControl:
     def download(self, bucket: str, object_name: str) -> bytes:
         return self._api.download(bucket, object_name)
 
+    def delete(self, bucket: str, object_names: Sequence[str]) -> list[str]:
+        self.raise_if_cancelled()
+        return self._api.delete(bucket, object_names)
+
     def read_secret(self, ref: str) -> str:
         return self._api.read_secret(ref)
 
@@ -64,7 +68,3 @@ class HandlerRegistry:
 
     def missing(self, kinds: Iterable[str]) -> list[str]:
         return [kind for kind in kinds if kind not in self._handlers]
-
-
-def default_registry() -> HandlerRegistry:
-    return HandlerRegistry()

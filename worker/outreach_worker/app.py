@@ -7,8 +7,9 @@ from collections.abc import Mapping
 
 from .client import ApiClient
 from .errors import ApiUnavailable, LoginRejected
-from .handlers import HandlerRegistry, default_registry
+from .handlers import HandlerRegistry
 from .health import HealthServer
+from .kinds import build_registry
 from .loop import LoopConfig, Worker
 from .redaction import Redactor
 from .settings import Settings, SettingsError, load_settings
@@ -27,15 +28,22 @@ class StartupError(Exception):
         self.exit_code = exit_code
 
 
-def checked_settings(environ: Mapping[str, str], registry: HandlerRegistry) -> Settings:
+def checked_settings(environ: Mapping[str, str]) -> Settings:
     try:
-        settings = load_settings(environ)
+        return load_settings(environ)
+    except SettingsError as error:
+        raise StartupError(f"invalid settings: {error}", EXIT_BAD_SETTINGS) from None
+
+
+def checked_registry(settings: Settings, registry: HandlerRegistry | None) -> HandlerRegistry:
+    try:
+        registry = registry if registry is not None else build_registry(settings)
     except SettingsError as error:
         raise StartupError(f"invalid settings: {error}", EXIT_BAD_SETTINGS) from None
     missing = registry.missing(settings.kinds)
     if missing:
         raise StartupError(f"no handler registered for job kinds {missing}", EXIT_BAD_SETTINGS)
-    return settings
+    return registry
 
 
 def first_login(api: ApiClient) -> None:
@@ -63,7 +71,9 @@ def install_stop_signals(worker: Worker) -> None:
 
 
 def serve(settings: Settings, registry: HandlerRegistry) -> None:
-    api = ApiClient.from_settings(settings, Redactor())
+    redactor = Redactor()
+    redactor.add(*settings.provider_secrets())
+    api = ApiClient.from_settings(settings, redactor)
     try:
         first_login(api)
         worker = Worker(api, api, registry, LoopConfig.from_settings(settings))
@@ -81,10 +91,9 @@ def serve(settings: Settings, registry: HandlerRegistry) -> None:
 def main(environ: Mapping[str, str] | None = None, registry: HandlerRegistry | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    registry = registry or default_registry()
     try:
-        settings = checked_settings(os.environ if environ is None else environ, registry)
-        serve(settings, registry)
+        settings = checked_settings(os.environ if environ is None else environ)
+        serve(settings, checked_registry(settings, registry))
     except StartupError as error:
         log.error("%s", error)
         return error.exit_code

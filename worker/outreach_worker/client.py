@@ -22,7 +22,7 @@ from .errors import (
     NotFound,
     Rejected,
 )
-from .models import Job
+from .models import DeletedObject, Job
 from .redaction import Redactor
 from .settings import Settings
 from .transport import json_body, send
@@ -37,6 +37,9 @@ _RPC_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _JOBS = TypeAdapter(list[Job])
 _TIMESTAMP = TypeAdapter(datetime)
 _STATUS = TypeAdapter(str)
+
+
+_DELETED = TypeAdapter(list[DeletedObject])
 
 
 def postgrest_error(response: httpx.Response) -> ApiError:
@@ -148,6 +151,19 @@ class ApiClient:
         if not response.is_success:
             raise storage_error(response)
         return response.content
+
+    def delete(self, bucket: str, object_names: Sequence[str]) -> list[str]:
+        response = self._authorized(
+            "DELETE",
+            f"{self._base_url}/storage/v1/object/{quote(bucket)}",
+            {},
+            None,
+            json={"prefixes": list(object_names)},
+        )
+        if not response.is_success:
+            raise storage_error(response)
+        deleted = _parsed(_DELETED, json_body(response) or [], "invalid_deleted_objects")
+        return [item.name for item in deleted]
 
     def read_secret(self, ref: str) -> str:
         value = self.rpc("read_secret", {"p_ref": ref})

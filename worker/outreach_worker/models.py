@@ -20,3 +20,7 @@ class Job(ContractModel):
     company_id: UUID | None = None
     locked_until: datetime
     context: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeletedObject(ContractModel):
+    name: str

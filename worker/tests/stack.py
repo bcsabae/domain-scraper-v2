@@ -14,11 +14,16 @@ import httpx
 import psycopg
 from psycopg.rows import dict_row
 
+from outreach_worker.backoff import Backoff
 from outreach_worker.client import CRAWL_BUCKET, ApiClient
+from outreach_worker.handlers import HandlerRegistry
+from outreach_worker.lease import LeaseTiming
+from outreach_worker.loop import LoopConfig, Worker
 from outreach_worker.redaction import Redactor
 from outreach_worker.settings import load_settings
 
 V2_DIR = Path(__file__).resolve().parents[2]
+LEASE_SECONDS = 3
 STACK_DOWN = "the local Supabase stack is not running; start it with: cd v2 && npx supabase start"
 
 
@@ -141,3 +146,22 @@ def throwaway_workspace(stack: Stack) -> Iterator[Workspace]:
             sql(stack, "delete from core.workspaces where id = %(id)s", {"id": workspace_id})
             delete_login(admin, owner)
             delete_login(admin, worker)
+
+
+def job_row(stack: Stack, job_id: uuid.UUID) -> dict[str, Any]:
+    return sql(stack, "select * from core.jobs where id = %(id)s", {"id": job_id})[0]
+
+
+def build_worker(workspace: Workspace, tmp_path: Path, handlers: dict, limits: dict, name: str) -> Worker:
+    config = LoopConfig(
+        worker=name,
+        limits=limits,
+        timing=LeaseTiming(LEASE_SECONDS, LEASE_SECONDS / 3, LEASE_SECONDS / 6),
+        poll_seconds=0.2,
+        shutdown_grace_seconds=2,
+        work_root=tmp_path,
+        claim_backoff=Backoff(0.2, 1),
+        report_backoff=Backoff(0.2, 1),
+    )
+    api = workspace.client(workspace.worker)
+    return Worker(api, api, HandlerRegistry(handlers), config)

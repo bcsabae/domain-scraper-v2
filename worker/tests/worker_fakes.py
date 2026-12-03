@@ -105,6 +105,10 @@ class FakeApi:
         self._record("download", bucket, object_name)
         return b""
 
+    def delete(self, bucket: str, object_names: Sequence[str]) -> list[str]:
+        self._record("delete", bucket, list(object_names))
+        return list(object_names)
+
     def read_secret(self, ref: str) -> str:
         self._record("read_secret", ref)
         return ref

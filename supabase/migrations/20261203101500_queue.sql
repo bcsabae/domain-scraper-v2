@@ -775,6 +775,18 @@ begin
 end;
 $$;
 
+create function private.is_our_thread(p_workspace_id uuid, p_sender_identity_id uuid, p_thread_id text)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select p_thread_id is not null and exists (
+    select 1 from core.messages m
+    where m.workspace_id = p_workspace_id and m.sender_identity_id = p_sender_identity_id and m.thread_id = p_thread_id
+  )
+$$;
+
 create function private.record_reply(p_workspace_id uuid, p_sender_identity_id uuid, p_item jsonb)
 returns boolean
 language plpgsql
@@ -785,6 +797,9 @@ declare
   v_contact_id uuid := coalesce(v_enrollment.contact_id, (private.contact_by_email(p_workspace_id, p_item ->> 'from_email')).id);
   v_message core.messages;
 begin
+  if v_enrollment.id is null and v_contact_id is null and not private.is_our_thread(p_workspace_id, p_sender_identity_id, p_item ->> 'thread_id') then
+    return false;
+  end if;
   insert into core.messages (
     workspace_id, enrollment_id, contact_id, company_id, sender_identity_id, direction, status, to_email, subject, body,
     provider_message_id, rfc822_message_id, in_reply_to, thread_id, sent_at

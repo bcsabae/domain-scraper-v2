@@ -466,6 +466,16 @@ def test_uploads_are_refused_once_cancelled(tmp_path):
     assert len(api.named("upload")) == 1
 
 
+def test_deletes_are_refused_once_cancelled(tmp_path):
+    api = FakeApi()
+    control = JobControl(api, "holder", tmp_path)
+    assert control.delete("crawls", ["ws/job/pages.jsonl.gz"]) == ["ws/job/pages.jsonl.gz"]
+    control.cancelled.set()
+    with pytest.raises(JobCancelled):
+        control.delete("crawls", ["ws/job/pages.jsonl.gz"])
+    assert len(api.named("delete")) == 1
+
+
 def test_claim_errors_back_off_and_show_in_health(tmp_path):
     api = FakeApi()
     api.claim_errors["crawl"] = [ApiUnavailable("http_503") for _ in range(4)]

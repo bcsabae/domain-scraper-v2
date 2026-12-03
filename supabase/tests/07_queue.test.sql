@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(51);
+select plan(52);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -159,6 +159,10 @@ select is(
   1, 'save_messages stores a reply'
 );
 select is(api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"provider_message_id": "in-1", "thread_id": "t-1"}]', 'h-3'), 0, 'the same reply is stored once');
+select is(
+  api_v1.save_messages(:'sync_job', 'w1', :'sender', '[{"provider_message_id": "in-x", "thread_id": "t-other", "from_email": "stranger@else.test", "subject": "Newsletter"}]', 'h-4'),
+  0, 'mail outside our threads from unknown senders is not stored'
+);
 select tests.as_admin();
 select results_eq(
   format($$select (select key::text from core.stages where id = e.stage_id), e.next_action_at,
@@ -173,7 +177,7 @@ select is(
   array['enrollment_id', 'message_id', 'sender_identity_id', 'thread_id'],
   'message.received payload'
 );
-select is((select sync_cursor from core.mail_accounts where id = :'account'), 'h-3', 'the sync cursor is kept');
+select is((select sync_cursor from core.mail_accounts where id = :'account'), 'h-4', 'the sync cursor is kept');
 
 select tests.as_user(:'alice');
 select api_v1.upsert_company('{"name": "Lost"}') as co_lost \gset
