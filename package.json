@@ -1,0 +1,14 @@
+{
+  "name": "outreach-crm",
+  "private": true,
+  "scripts": {
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db",
+    "types": "node scripts/gen-types.mjs",
+    "types:check": "tsc -p types/tsconfig.json"
+  },
+  "devDependencies": {
+    "supabase": "3.5.0",
+    "typescript": "5.9.3"
+  }
+}

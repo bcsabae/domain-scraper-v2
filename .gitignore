@@ -1,0 +1,9 @@
+node_modules/
+supabase/.temp/
+supabase/.branches/
+.env
+.env.*
+!.env.example
+*.log
+__pycache__/
+.venv/
