@@ -179,7 +179,7 @@ create table core.signals (
 create table core.jobs (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
-  kind text not null check (kind in ('crawl', 'backfill', 'enrich', 'registry', 'send', 'sync', 'webhook')),
+  kind text not null check (kind in ('crawl', 'backfill', 'enrich', 'registry', 'send', 'sync', 'webhook', 'purge')),
   enricher_id uuid,
   scrape_profile_id uuid,
   company_id uuid,
