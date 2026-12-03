@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from urllib.parse import urljoin, urlparse
+
+from bs4 import BeautifulSoup
+
+from .config import EngineConfig, PageClassificationConfig
+from .models import Page
+
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
+
+
+def parse_page(url: str, depth: int, html: str, fetched_at: datetime, config: EngineConfig) -> Page:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    return Page(
+        url=url,
+        depth=depth,
+        page_type=classify_page(url, soup, config.page_classification),
+        raw_html=html,
+        parsed_text=re.sub(r"\s+", " ", soup.get_text(separator=" ")).strip(),
+        links=[urljoin(url, anchor["href"].strip()) for anchor in soup.find_all("a", href=True)],
+        emails=list(dict.fromkeys(_EMAIL_RE.findall(html))),
+        fetched_at=fetched_at,
+    )
+
+
+def classify_page(url: str, soup: BeautifulSoup, classification: PageClassificationConfig) -> str:
+    path = urlparse(url).path or "/"
+    if path in classification.home_paths:
+        return "home"
+    for rule in classification.rules:
+        if re.search(rule.pattern, path, re.IGNORECASE):
+            return rule.type
+    title_tag = soup.find("title")
+    title_text = title_tag.get_text().lower() if title_tag else ""
+    for page_type, keywords in classification.title_keywords.items():
+        if any(keyword.lower() in title_text for keyword in keywords):
+            return page_type
+    return classification.default_type

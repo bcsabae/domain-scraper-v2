@@ -1,0 +1,134 @@
+{
+  "pages": [
+    {
+      "url": "https://www.mintabutor.hu/",
+      "page_type": "home",
+      "emails": [
+        "info@mintabutor.hu"
+      ],
+      "phones": [
+        "+36301234567"
+      ],
+      "links": [
+        "https://www.mintabutor.hu/",
+        "https://www.mintabutor.hu/kosar",
+        "https://www.mintabutor.hu/termek/szek",
+        "https://www.mintabutor.hu/kapcsolat",
+        "https://www.mintabutor.hu/impresszum",
+        "https://www.mintabutor.hu/nincs-ilyen-oldal"
+      ],
+      "text": "Minta Bútor Webáruház Főoldal Kosár Üdvözöljük a Minta Bútor webáruházban Kényelmes székek és asztalok a legjobb áron, gyors szállítással az ország egész területén. Ügyfélszolgálat: +36 30 123 4567 Kényelmes szék Kapcsolat Impresszum Régi akció Katalógus Írjon nekünk Facebook Instagram LinkedIn"
+    },
+    {
+      "url": "https://www.mintabutor.hu/kapcsolat",
+      "page_type": "contact",
+      "emails": [
+        "Iroda@MintaButor.hu",
+        "info@mintabutor.hu",
+        "kovacs.janos@mintabutor.hu",
+        "panasz@fogyasztovedelem.gov.hu",
+        "segitseg@bkik.hu"
+      ],
+      "phones": [
+        "+3612345678",
+        "+3612345679",
+        "+36201112222"
+      ],
+      "links": [
+        "https://www.mintabutor.hu/",
+        "https://www.mintabutor.hu/impresszum"
+      ],
+      "text": "Kapcsolat - Minta Bútor Kapcsolat Írjon nekünk: info@mintabutor.hu vagy kovacs.janos@mintabutor.hu Ügyintézés: Iroda@MintaButor.hu, panasz@fogyasztovedelem.gov.hu, segitseg@bkik.hu Telefon: 06 1 234 5678, (06-30) 765-4321, +36 20 111 2222, 06 99 123 456, 0036 1 555 6666, 12 345 6789 Fax: 06-1-234-5679 Cím: 1234 Budapest, Minta utca 1. Vissza a főoldalra Impresszum"
+    },
+    {
+      "url": "https://www.mintabutor.hu/impresszum",
+      "page_type": "imprint",
+      "emails": [
+        "info@mintabutor.hu"
+      ],
+      "phones": [],
+      "links": [
+        "https://www.mintabutor.hu/"
+      ],
+      "text": "Impresszum Impresszum Üzemeltető: Minta Kereskedelmi Kft. Teljes név: Minta Kereskedelmi Korlátolt Felelősségű Társaság Rendelésszám: 12345678-9-99 Adószám: 12345676-2-42 Cégjegyzékszám: 99-09-123456, illetve 01-09-123456 Tárhelyszolgáltató: Példa Hosting Zrt. E-mail: info@mintabutor.hu Fogyasztóbarát Főoldal"
+    },
+    {
+      "url": "https://www.mintabutor.hu/termek/szek",
+      "page_type": "other",
+      "emails": [],
+      "phones": [],
+      "links": [
+        "https://www.mintabutor.hu/"
+      ],
+      "text": "Kényelmes szék - Minta Bútor Kényelmes szék Ár: 24 990 Ft Kosárba teszem Főoldal"
+    },
+    {
+      "url": "https://www.mintabutor.hu/kosar",
+      "page_type": "other",
+      "emails": [],
+      "phones": [],
+      "links": [
+        "https://www.mintabutor.hu/"
+      ],
+      "text": "Kosár A kosár üres Főoldal"
+    }
+  ],
+  "extracts": {
+    "webshop_engine": "shoprenter",
+    "contacts": [
+      {
+        "email": "kovacs.janos@mintabutor.hu",
+        "page_url": "https://www.mintabutor.hu/kapcsolat"
+      }
+    ],
+    "generic_contacts": [
+      {
+        "email": "Iroda@MintaButor.hu",
+        "page_url": "https://www.mintabutor.hu/kapcsolat"
+      },
+      {
+        "email": "info@mintabutor.hu",
+        "page_url": "https://www.mintabutor.hu/"
+      }
+    ],
+    "company_info": {
+      "tax_number": "12345676-2-42",
+      "registration_number": "01-09-123456",
+      "company_name": "Minta Kereskedelmi Kft."
+    },
+    "page_content": {
+      "home": [
+        "Kényelmes székek és asztalok a legjobb áron, gyors szállítással az ország egész területén.\nÜgyfélszolgálat: +36 30 123 4567"
+      ],
+      "contact": [
+        "Írjon nekünk: info@mintabutor.hu vagy kovacs.janos@mintabutor.hu\nÜgyintézés: Iroda@MintaButor.hu, panasz@fogyasztovedelem.gov.hu, segitseg@bkik.hu\nTelefon: 06 1 234 5678, (06-30) 765-4321, +36 20 111 2222, 06 99 123 456, 0036 1 555 6666, 12 345 6789\nFax: 06-1-234-5679\nCím: 1234 Budapest, Minta utca 1.\nVissza a főoldalra Impresszum"
+      ],
+      "imprint": [
+        "Üzemeltető: Minta Kereskedelmi Kft.\nTeljes név: Minta Kereskedelmi Korlátolt Felelősségű Társaság\nRendelésszám: 12345678-9-99\nAdószám: 12345676-2-42\nCégjegyzékszám: 99-09-123456, illetve 01-09-123456\nTárhelyszolgáltató: Példa Hosting Zrt.\nE-mail: info@mintabutor.hu\nFogyasztóbarát Főoldal"
+      ]
+    },
+    "phones": [
+      {
+        "phone": "+36301234567",
+        "page_url": "https://www.mintabutor.hu/"
+      },
+      {
+        "phone": "+3612345678",
+        "page_url": "https://www.mintabutor.hu/kapcsolat"
+      },
+      {
+        "phone": "+3612345679",
+        "page_url": "https://www.mintabutor.hu/kapcsolat"
+      },
+      {
+        "phone": "+36201112222",
+        "page_url": "https://www.mintabutor.hu/kapcsolat"
+      }
+    ],
+    "social_links": {
+      "facebook": "https://www.facebook.com/mintabutor",
+      "instagram": "https://instagram.com/mintabutor",
+      "linkedin": "https://www.linkedin.com/company/mintabutor"
+    }
+  }
+}

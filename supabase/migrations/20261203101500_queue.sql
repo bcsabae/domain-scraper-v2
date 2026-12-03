@@ -556,7 +556,25 @@ begin
 end;
 $$;
 
-create function private.require_crawl_values(p_values jsonb)
+create function private.is_crawl_screenshot(p_job core.jobs, p_item jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(
+    jsonb_typeof(p_item) = 'object'
+      and jsonb_typeof(p_item -> 'url') = 'string'
+      and private.is_crawl_file((p_item ->> 'kind') || '.jpg')
+      and p_item ->> 'path' = private.crawl_object_name(p_job.workspace_id, p_job.id, (p_item ->> 'kind') || '.jpg')
+      and pg_catalog.pg_input_is_valid(p_item ->> 'w', 'integer')
+      and pg_catalog.pg_input_is_valid(p_item ->> 'h', 'integer')
+      and jsonb_typeof(p_item -> 'w') = 'number'
+      and jsonb_typeof(p_item -> 'h') = 'number',
+    false)
+$$;
+
+create function private.require_crawl_values(p_job core.jobs, p_values jsonb)
 returns jsonb
 language plpgsql
 stable
@@ -570,7 +588,13 @@ begin
   if p_values ->> 'status' = 'failed' and coalesce(btrim(p_values ->> 'error'), '') = '' then
     perform private.invalid('crawl_error_required');
   end if;
-  if p_values ? 'screenshots' and jsonb_typeof(p_values -> 'screenshots') <> 'array' then
+  if p_values ? 'raw_path' and p_values ->> 'raw_path' is distinct from private.crawl_object_name(p_job.workspace_id, p_job.id, 'pages.jsonl.gz') then
+    perform private.invalid('invalid_raw_path', p_values ->> 'raw_path');
+  end if;
+  if p_values ? 'screenshots' and (
+    jsonb_typeof(p_values -> 'screenshots') <> 'array'
+    or exists (select 1 from jsonb_array_elements(p_values -> 'screenshots') i where not private.is_crawl_screenshot(p_job, i))
+  ) then
     perform private.invalid('invalid_screenshots');
   end if;
   return p_values;
@@ -627,7 +651,7 @@ as $$
 declare
   v_workspace_id uuid := private.worker_workspace();
   v_job core.jobs := private.held_job(v_workspace_id, p_job_id, p_worker, array['crawl']);
-  v_values jsonb := private.require_crawl_values(p_values);
+  v_values jsonb := private.require_crawl_values(v_job, p_values);
   v_run core.crawl_runs;
 begin
   select * into v_run from core.crawl_runs where workspace_id = v_workspace_id and job_id = p_job_id;

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "outreach-worker"
+dynamic = ["version"]
+requires-python = ">=3.12"
+
+[tool.setuptools.dynamic]
+version = { attr = "intel_framework.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["."]
+filterwarnings = ["ignore::urllib3.exceptions.DependencyWarning"]
+markers = ["browser: runs a real Playwright browser against a local fixture site"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

@@ -51,7 +51,7 @@ select throws_ok(format($$select api_v1.complete_job(%L, 'w2')$$, :'crawl_a'), '
 select ok(api_v1.renew_job(:'crawl_a', 'w1', 600) > now() + interval '5 minutes', 'the holder renews its lease');
 select throws_ok(format($$select api_v1.save_crawl_run(%L, 'w1', '{"status": "weird"}')$$, :'crawl_a'), '22023', 'invalid_crawl_status', 'crawl results are validated');
 
-select api_v1.save_crawl_run(:'crawl_a', 'w1', '{"status": "done", "signals": {"Cart": true}, "facts": {"engine": "custom"}, "raw_path": "r/1.jsonl.gz", "raw_bytes": 1200}') as run1 \gset
+select api_v1.save_crawl_run(:'crawl_a', 'w1', jsonb_build_object('status', 'done', 'signals', '{"Cart": true}'::jsonb, 'facts', '{"engine": "custom"}'::jsonb, 'raw_path', :'ws' || '/' || :'crawl_a' || '/pages.jsonl.gz', 'raw_bytes', 1200)) as run1 \gset
 select is(api_v1.save_crawl_run(:'crawl_a', 'w1', '{"status": "done"}'), :'run1'::uuid, 'saving the same job twice returns the first run');
 select tests.as_admin();
 select results_eq(

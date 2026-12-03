@@ -57,10 +57,10 @@ as $$
           "user_agent": {"type": "string"},
           "follow_subdomains": {"type": "boolean"},
           "strip_query_strings": {"type": "boolean"},
-          "fetch_strategy": {"type": "string"},
-          "playwright_browser": {"type": "string"},
+          "fetch_strategy": {"enum": ["auto", "httpx", "playwright"]},
+          "playwright_browser": {"enum": ["chromium", "firefox", "webkit"]},
           "stealth_mode": {"type": "boolean"},
-          "page_load_wait": {"type": "string"},
+          "page_load_wait": {"enum": ["commit", "domcontentloaded", "load", "networkidle"]},
           "request_delay_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
           "max_visits_per_path": {"type": "integer", "minimum": 1},
           "preferred_budget": {"type": "integer", "minimum": 0},
@@ -98,7 +98,8 @@ as $$
         },
         "additionalProperties": false
       },
-      "checks": {"type": "object", "additionalProperties": {"type": "boolean"}}
+      "checks": {"type": "object", "additionalProperties": {"type": "boolean"}},
+      "facts": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
     }
   }'::json
 $$;

@@ -79,7 +79,8 @@ select api_v1.save_scrape_profile($json${
         {"pattern": "/(csapat|team|our-team)", "type": "team"},
         {"pattern": "/(adatvedelem|privacy|datenschutz)", "type": "privacy"},
         {"pattern": "/(kapcsolat|contact|kontakt)", "type": "contact"},
-        {"pattern": "/(aszf|terms|agb)", "type": "terms"}
+        {"pattern": "/(aszf|terms|agb)", "type": "terms"},
+        {"pattern": "/(termek|product|products|spd)/", "type": "product"}
       ],
       "title_keywords": {
         "imprint": ["impresszum", "imprint", "impressum"],
@@ -96,6 +97,12 @@ select api_v1.save_scrape_profile($json${
       "phones": true,
       "social_links": true,
       "webshop_engine": true
+    },
+    "facts": {
+      "tax_no": "company_info.tax_number",
+      "reg_no": "company_info.registration_number",
+      "legal_name": "company_info.company_name",
+      "webshop_engine": "webshop_engine"
     }
   }
 }$json$::jsonb);

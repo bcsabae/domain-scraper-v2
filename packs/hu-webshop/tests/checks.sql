@@ -1,4 +1,4 @@
-select plan(17);
+select plan(19);
 select tests.as_admin();
 
 select is((select count(*)::int from core.signals where workspace_id = :'workspace_id'), 17, 'all 17 signals are installed');
@@ -12,6 +12,16 @@ select ok((select is_default from core.scrape_profiles where workspace_id = :'wo
 select is(
   (select jsonb_array_length(config #> '{crawl,preferred_paths}') from core.scrape_profiles where workspace_id = :'workspace_id'),
   20, 'with today''s preferred paths'
+);
+select is(
+  (select config -> 'facts' from core.scrape_profiles where workspace_id = :'workspace_id' and is_default),
+  '{"tax_no": "company_info.tax_number", "reg_no": "company_info.registration_number", "legal_name": "company_info.company_name", "webshop_engine": "webshop_engine"}'::jsonb,
+  'the crawl fills the tax and registration numbers, the legal name and the webshop engine'
+);
+select ok(
+  (select config #> '{crawl,screenshots}' = '["home", "product"]' and config #> '{page_classification,rules}' @> '[{"type": "product"}]'
+   from core.scrape_profiles where workspace_id = :'workspace_id' and is_default),
+  'the homepage and a product page are screenshotted'
 );
 select results_eq(
   format($$select kind, config ->> 'provider', "trigger" from core.enrichers where workspace_id = %L order by kind$$, :'workspace_id'),

@@ -52,6 +52,23 @@ begin
 end;
 $$;
 
+create function private.require_profile_config(p_workspace_id uuid, p_config jsonb)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  if not extensions.jsonb_matches_schema(private.scrape_profile_config_schema(), p_config) then
+    perform private.invalid('invalid_profile_config');
+  end if;
+  if (p_config #>> '{crawl,request_delay_ms,0}')::integer > (p_config #>> '{crawl,request_delay_ms,1}')::integer then
+    perform private.invalid('invalid_profile_config', 'request_delay_ms');
+  end if;
+  perform private.field_spec(p_workspace_id, 'company', null, key) from jsonb_object_keys(coalesce(p_config -> 'facts', '{}')) key;
+end;
+$$;
+
 create function api_v1.save_scrape_profile(p_values jsonb)
 returns uuid
 language plpgsql
@@ -65,8 +82,8 @@ declare
   v_first boolean := not exists (select 1 from core.scrape_profiles where workspace_id = v_workspace_id);
   v_default boolean := coalesce((v_values ->> 'is_default')::boolean, v_first);
 begin
-  if v_values ? 'config' and not extensions.jsonb_matches_schema(private.scrape_profile_config_schema(), v_values -> 'config') then
-    perform private.invalid('invalid_profile_config');
+  if v_values ? 'config' then
+    perform private.require_profile_config(v_workspace_id, v_values -> 'config');
   end if;
   if v_values ? 'secret_refs' then
     perform private.require_object(v_values -> 'secret_refs');
