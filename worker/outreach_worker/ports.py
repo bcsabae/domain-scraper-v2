@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import UUID
+
+from .models import Job
+
+
+class JobApi(Protocol):
+    def rpc(self, name: str, args: dict[str, Any]) -> Any: ...
+
+    def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None: ...
+
+    def download(self, bucket: str, object_name: str) -> bytes: ...
+
+    def read_secret(self, ref: str) -> str: ...
+
+    def redact(self, text: str) -> str: ...
+
+
+class QueueApi(Protocol):
+    @property
+    def logged_in(self) -> bool: ...
+
+    def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> list[Job]: ...
+
+    def renew_job(self, job_id: UUID, worker: str, lease_seconds: int, timeout: float) -> datetime: ...
+
+    def complete_job(self, job_id: UUID, worker: str, result: dict[str, Any]) -> None: ...
+
+    def fail_job(self, job_id: UUID, worker: str, error: str, retry: bool) -> str: ...
+
+    def release_job(self, job_id: UUID, worker: str) -> str: ...

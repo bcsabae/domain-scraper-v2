@@ -1,8 +1,10 @@
-# Outreach worker: crawl engine
+# Outreach worker
 
-The crawl engine of the Outreach CRM worker (feature 2.1). It crawls one website from a resolved scrape profile and
-returns one `CrawlOutcome` for `save_crawl_run`. The job loop (2.2) and the handlers that upload files and call the
-RPCs (2.3) build on it.
+The Outreach CRM worker. `outreach_worker/` is the job loop (feature 2.2): it logs in as a workspace member with role
+`worker`, claims jobs from the Postgres queue through `api_v1`, keeps their leases alive, completes or fails them, shuts
+down gracefully and serves a health check. `intel_framework/` and `scrapers/` are the crawl engine (feature 2.1): it
+crawls one website from a resolved scrape profile and returns one `CrawlOutcome` for `save_crawl_run`. The handlers
+that do each job kind (2.3) plug into the loop.
 
 ## Setup and tests
 
@@ -15,15 +17,79 @@ python3.12 -m venv .venv
 .venv/bin/pip-audit -r requirements.txt
 ```
 
+The integration tests (marker `integration`, run by default) need the local Supabase stack (`cd v2 && npx supabase
+start`). They create a throwaway workspace with an owner and a worker login (the service key is used only by these
+test fixtures), queue jobs through real RPCs, and delete everything afterwards. `pytest -m "not integration"` skips
+them.
+
 Dependencies are declared in `requirements.in` / `requirements-dev.in` and locked with hashes by
 `pip-compile --generate-hashes --allow-unsafe --strip-extras`. Tests never touch the internet: browser tests crawl a
 fixture site served on 127.0.0.1 with an explicit allow-private network policy, and DNS is faked where a public
 address is needed.
 
+## Running the worker locally
+
+1. Create a worker login for a workspace (asks for a password, 12+ characters):
+   `cd v2 && scripts/create-worker.sh <workspace_id> worker@example.test`
+2. Export the settings and start it: `.venv/bin/python -m outreach_worker`
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUPABASE_URL` | required | API URL, e.g. `http://127.0.0.1:54321` |
+| `SUPABASE_PUBLISHABLE_KEY` | required | The publishable (anon) key; the service key is refused |
+| `WORKER_EMAIL`, `WORKER_PASSWORD` | required | The worker login |
+| `WORKSPACE_ID` | required | Sent as `x-workspace-id` |
+| `WORKER_KINDS` | required | Comma list of job kinds to claim, e.g. `crawl,backfill` |
+| `WORKER_CONCURRENCY` | `crawl=2`, others 4 | Jobs running at once per kind, e.g. `crawl=2,send=4` |
+| `WORKER_NAME` | `<host>-<pid>` | Prefix of the lease holder name; every claim uses `<WORKER_NAME>:<random>` |
+| `LEASE_SECONDS` | `300` | Lease per claim and renewal (min 30); renewed every lease/3, each renewal times out after lease/6 |
+| `POLL_SECONDS` | `5` | Idle poll interval; claim errors back off from it (doubling, max 60 s) |
+| `SHUTDOWN_GRACE_SECONDS` | `30` | After SIGTERM/SIGINT, how long running jobs may finish |
+| `HEALTH_HOST`, `HEALTH_PORT` | `127.0.0.1`, `8080` | Health endpoint |
+| `WORK_DIR` | `<tmp>/outreach-worker` | Each job gets its own folder here, removed afterwards |
+
+The worker refuses to start (exit 2) on invalid settings, when a kind in `WORKER_KINDS` has no handler or when the
+health port cannot be bound, and exits 1
+when the login is rejected. Secrets are never logged; values the worker reads (password, tokens, `read_secret`
+results) are masked in job error messages.
+
+`GET /health` answers 200 with `{status, worker, logged_in, stopping, running {kind: n}, limits, last_poll_at,
+api_failures, last_api_error}` when the worker is logged in and had a successful API round trip within 3 ×
+`POLL_SECONDS` (a claim; when every slot is busy, a lease renewal within lease/3 + 3 × `POLL_SECONDS`), else 503. Claim
+and renewal failures show in `api_failures` / `last_api_error`.
+
+### Job loop rules
+
+- Claims per kind only for that kind's free slots (`claim_jobs([kind], free, holder, lease)`, a fresh holder name per
+  claim); a freed slot is claimed again at once, otherwise every `POLL_SECONDS`. One kind's failing claim does not
+  stop the others; any failure backs off the next cycle.
+- Each job runs in its own thread with a `JobControl`: `worker` (the holder name, for `save_*` RPCs), `work_dir`,
+  `stopping` and `cancelled` events, and `rpc`, `upload`, `download`, `read_secret`. `upload` is refused once
+  `cancelled` is set. Handlers are `handler(job, control) -> result` and raise `JobFailure(reason, retry)` for
+  expected failures.
+- Result → `complete_job`; `JobFailure` → `fail_job(reason, retry)`; any other exception → `fail_job(retry=true)` with
+  `<ExceptionType>: <message>`. Reasons are masked and cut to 300 characters. A result the database refuses with
+  `22023` (e.g. `field_not_writable`) fails the job without retry; other refusals are left to the lease. A claimed job
+  that cannot start (no handler, no work dir) is failed with retry.
+- The lease is renewed every lease/3 for the whole run, by the job's own holder name. `lease_lost`, `job_not_running`
+  or `job_not_found`, or a local timer at the lease deadline, sets `cancelled` and drops the outcome. A lost job keeps
+  its slot until its thread ends.
+- Reporting retries transient errors for at most one lease, then stops renewing so the lease expires and pg_cron
+  requeues the job.
+- SIGTERM/SIGINT: stop claiming and set `stopping`; after `SHUTDOWN_GRACE_SECONDS` set `cancelled` and
+  `release_job` every job still running (requeued at once, attempt not counted; `fail_job(retry=true,
+  worker_shutdown)` only if the database has no `release_job`), exit 0.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
+| `outreach_worker/settings.py` | Environment settings (`load_settings`), per-kind limits |
+| `outreach_worker/auth.py`, `client.py` | Password login and token refresh; `ApiClient`: `rpc`, typed worker RPCs, Storage `upload`/`download` (bucket `crawls`), `read_secret`; PostgREST errors as `LeaseLost`, `Forbidden`, `NotFound`, `Invalid` (22023 only), `Rejected` (anything else), `ContractViolation`, `ApiUnavailable` (`errors.py`) |
+| `outreach_worker/ports.py` | `JobApi` (what handlers may call) and `QueueApi` (what the loop calls) |
+| `outreach_worker/handlers.py` | `HandlerRegistry`, `JobControl`, `JobFailure`, `JobCancelled` |
+| `outreach_worker/loop.py`, `runs.py`, `lease.py`, `heartbeat.py`, `failures.py` | Claiming and shutdown (`Worker`), one job's run and outcome (`JobRun`), lease renewal and local expiry (`LeaseKeeper`), API contact for health, failure texts |
+| `outreach_worker/health.py`, `app.py` | Health endpoint; start-up, signals and `python -m outreach_worker` |
 | `crawl_job.py` | `run_crawl_job(url, context_config, secrets, signals, output_dir, object_prefix, policy=None)`: resolves the config (code defaults → default profile → campaign profile → secrets), parses signals and runs the isolated crawl |
 | `intel_framework/config.py` | Profile models, merge (objects merge, lists replace), validation (`ConfigError`) |
 | `intel_framework/signals.py` | Signal definitions (`contains`, `contains_any`, `pattern`; `html` or `text`; `fails_run`) |

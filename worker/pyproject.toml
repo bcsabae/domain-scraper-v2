@@ -3,7 +3,10 @@ testpaths = ["tests"]
 addopts = "-ra"
 pythonpath = ["."]
 filterwarnings = ["ignore::urllib3.exceptions.DependencyWarning"]
-markers = ["browser: runs a real Playwright browser against a local fixture site"]
+markers = [
+    "browser: runs a real Playwright browser against a local fixture site",
+    "integration: runs against the local Supabase stack (npx supabase start)",
+]
 
 [tool.ruff]
 line-length = 120

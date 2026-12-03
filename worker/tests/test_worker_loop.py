@@ -1,0 +1,544 @@
+from __future__ import annotations
+
+import itertools
+import logging
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from outreach_worker.backoff import Backoff
+from outreach_worker.errors import ApiUnavailable, ContractViolation, Invalid, LeaseLost, Rejected
+from outreach_worker.failures import MAX_FAILURE_LENGTH
+from outreach_worker.handlers import HandlerRegistry, JobCancelled, JobControl, JobFailure
+from outreach_worker.loop import Worker
+from outreach_worker.runs import WORKER_SHUTDOWN
+from tests.worker_fakes import FakeApi, RunningWorker, loop_config, make_job, wait_until
+
+
+class ConcurrencyProbe:
+    def __init__(self, hold_seconds: float) -> None:
+        self.hold_seconds = hold_seconds
+        self.current: dict[str, int] = {}
+        self.peak: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def __call__(self, job, control):
+        with self._lock:
+            self.current[job.kind] = self.current.get(job.kind, 0) + 1
+            self.peak[job.kind] = max(self.peak.get(job.kind, 0), self.current[job.kind])
+        time.sleep(self.hold_seconds)
+        with self._lock:
+            self.current[job.kind] -= 1
+        return {"kind": job.kind}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_worker(api, tmp_path: Path, handlers: dict, limits: dict | None = None, clock=None, **overrides) -> Worker:
+    limits = limits or dict.fromkeys(handlers, 1)
+    config = loop_config(tmp_path, limits, **overrides)
+    if clock is None:
+        return Worker(api, api, HandlerRegistry(handlers), config)
+    return Worker(api, api, HandlerRegistry(handlers), config, clock)
+
+
+def calls_for(api: FakeApi, name: str, job) -> list:
+    return [call for call in api.named(name) if call.args[0] == job.id]
+
+
+def holder_of(api: FakeApi, job) -> str:
+    return calls_for(api, "renew_job", job)[0].args[1]
+
+
+def test_each_kind_runs_at_most_its_limit_and_claims_only_free_slots(tmp_path):
+    jobs = [make_job("crawl") for _ in range(5)] + [make_job("send") for _ in range(3)]
+    api = FakeApi(jobs)
+    probe = ConcurrencyProbe(hold_seconds=0.15)
+    worker = make_worker(api, tmp_path, {"crawl": probe, "send": probe}, {"crawl": 2, "send": 1})
+    with RunningWorker(worker):
+        wait_until(lambda: len(api.named("complete_job")) == 8)
+    assert probe.peak == {"crawl": 2, "send": 1}
+    for call in api.named("claim_jobs"):
+        kinds, n = call.args[0], call.args[1]
+        assert len(kinds) == 1
+        assert 1 <= n <= {"crawl": 2, "send": 1}[kinds[0]]
+
+
+def test_every_claim_uses_its_own_holder_name_for_all_job_calls(tmp_path):
+    first, second = make_job(), make_job()
+    api = FakeApi([first, second])
+    seen: dict = {}
+
+    def handler(job, control):
+        seen[job.id] = control.worker
+        time.sleep(0.15)
+        return {}
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: len(api.named("complete_job")) == 2)
+    holders = [call.args[2] for call in api.named("claim_jobs")]
+    assert len(set(holders)) == len(holders)
+    assert all(holder.startswith("test-worker:") for holder in holders)
+    for job in (first, second):
+        holder = calls_for(api, "complete_job", job)[0].args[1]
+        assert holder in holders
+        assert seen[job.id] == holder
+        assert {call.args[1] for call in calls_for(api, "renew_job", job)} == {holder}
+    assert seen[first.id] != seen[second.id]
+
+
+def test_a_freed_slot_is_claimed_again_without_waiting_for_the_poll(tmp_path):
+    api = FakeApi([make_job() for _ in range(3)])
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, poll_seconds=5)
+    with RunningWorker(worker):
+        wait_until(lambda: len(api.named("complete_job")) == 3, timeout=2)
+
+
+def test_the_lease_is_renewed_for_the_whole_run_with_a_request_timeout(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: time.sleep(0.4) or {"ok": True}})
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("complete_job"))
+        renewals_at_completion = len(calls_for(api, "renew_job", job))
+        time.sleep(0.2)
+    assert renewals_at_completion >= 3
+    assert len(calls_for(api, "renew_job", job)) == renewals_at_completion
+    assert all(call.args[2:] == (30, 0.025) for call in calls_for(api, "renew_job", job))
+
+
+def test_a_lost_lease_cancels_the_handler_and_discards_its_result(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.renew_errors[job.id] = [LeaseLost("lease_lost")]
+    seen_cancel = threading.Event()
+
+    def handler(job, control):
+        if control.cancelled.wait(2):
+            seen_cancel.set()
+        return {"late": True}
+
+    worker = make_worker(api, tmp_path, {"crawl": handler})
+    with RunningWorker(worker):
+        wait_until(lambda: not worker.running()["crawl"] and seen_cancel.is_set())
+    assert api.named("complete_job") == []
+    assert api.named("fail_job") == []
+    assert len(calls_for(api, "renew_job", job)) == 1
+
+
+def test_a_lost_job_still_running_keeps_its_slot(tmp_path):
+    lost, waiting = make_job(), make_job()
+    api = FakeApi([lost])
+    api.renew_errors[lost.id] = [LeaseLost("lease_lost")]
+    release = threading.Event()
+
+    def handler(job, control):
+        release.wait(5)
+        return {}
+
+    worker = make_worker(api, tmp_path, {"crawl": handler})
+    with RunningWorker(worker):
+        wait_until(lambda: calls_for(api, "renew_job", lost))
+        api.queue.append(waiting)
+        time.sleep(0.2)
+        assert worker.running() == {"crawl": 1}
+        assert api.queue == [waiting]
+        release.set()
+        wait_until(lambda: not api.queue)
+
+
+def test_the_lease_expires_locally_even_when_renewal_hangs(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.renew_delay = 2
+    lost_at: list[float] = []
+
+    def handler(job, control):
+        started = time.monotonic()
+        if control.cancelled.wait(3):
+            lost_at.append(time.monotonic() - started)
+        return {}
+
+    worker = make_worker(api, tmp_path, {"crawl": handler}, lease_seconds=0.3, renew_interval=0.1)
+    with RunningWorker(worker):
+        wait_until(lambda: lost_at, timeout=3)
+    assert lost_at[0] < 1.5
+    assert api.named("complete_job") == []
+
+
+def test_renewal_errors_until_the_deadline_lose_the_lease_and_show_in_health(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.renew_errors[job.id] = [ApiUnavailable("http_503") for _ in range(100)]
+    cancelled = threading.Event()
+
+    def handler(job, control):
+        if control.cancelled.wait(3):
+            cancelled.set()
+        return {"late": True}
+
+    worker = make_worker(api, tmp_path, {"crawl": handler}, lease_seconds=0.3)
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("renew_job"))
+        wait_until(lambda: worker.health()[1]["last_api_error"] == "http_503")
+        wait_until(cancelled.is_set, timeout=3)
+    assert api.named("complete_job") == []
+
+
+def test_a_completed_job_does_not_report_a_lost_lease_later(tmp_path, caplog):
+    api = FakeApi([make_job()])
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, lease_seconds=0.2)):
+        wait_until(lambda: api.named("complete_job"))
+        time.sleep(0.4)
+    assert "lost its lease" not in caplog.text
+
+
+@pytest.mark.parametrize("retry", [True, False])
+def test_a_job_failure_is_reported_with_its_reason_and_retry_flag(tmp_path, retry):
+    job = make_job()
+    api = FakeApi([job])
+
+    def handler(job, control):
+        raise JobFailure("registry_result_empty", retry=retry)
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    call = api.named("fail_job")[0]
+    assert call.args[0] == job.id
+    assert call.args[2:] == ("registry_result_empty", retry)
+    assert api.named("complete_job") == []
+
+
+def test_a_job_failure_reason_is_redacted_and_capped(tmp_path):
+    api = FakeApi([make_job()])
+    api.redactor.add("mailbox-token")
+
+    def handler(job, control):
+        raise JobFailure("gmail refused mailbox-token " + "y" * 1000, retry=False)
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    reason = api.named("fail_job")[0].args[2]
+    assert reason.startswith("gmail refused ***")
+    assert len(reason) == MAX_FAILURE_LENGTH
+
+
+def test_an_unexpected_error_fails_with_retry_and_a_short_redacted_message(tmp_path):
+    api = FakeApi([make_job()])
+    api.redactor.add("s3cret-token")
+
+    def handler(job, control):
+        raise ValueError("bad response for s3cret-token " + "x" * 1000)
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    _, _, message, retry = api.named("fail_job")[0].args
+    assert retry is True
+    assert message.startswith("ValueError: bad response for ***")
+    assert len(message) == MAX_FAILURE_LENGTH
+
+
+def test_an_error_without_a_message_reports_its_type(tmp_path):
+    api = FakeApi([make_job()])
+
+    def handler(job, control):
+        raise KeyError
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2] == "KeyError"
+
+
+def test_lease_lost_while_completing_is_dropped(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.report_errors[job.id] = [LeaseLost("lease_lost")]
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {"n": 1}})):
+        wait_until(lambda: api.named("complete_job"))
+        time.sleep(0.1)
+    assert len(api.named("complete_job")) == 1
+    assert api.named("fail_job") == []
+
+
+def test_a_transient_error_while_completing_is_retried(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.report_errors[job.id] = [ApiUnavailable("network_error"), ApiUnavailable("http_502")]
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {"n": 1}})):
+        wait_until(lambda: len(api.named("complete_job")) == 3)
+    assert api.named("fail_job") == []
+
+
+def test_reporting_gives_up_after_one_lease_and_stops_renewing(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.report_errors[job.id] = [ApiUnavailable("http_503") for _ in range(1000)]
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, lease_seconds=0.4)
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("complete_job"))
+        wait_until(lambda: not worker.running()["crawl"], timeout=3)
+        renewals = len(calls_for(api, "renew_job", job))
+        attempts = len(api.named("complete_job"))
+        time.sleep(0.3)
+        assert len(calls_for(api, "renew_job", job)) == renewals
+        assert len(api.named("complete_job")) == attempts
+    assert attempts >= 3
+
+
+def test_a_refused_result_fails_the_job_without_retry(tmp_path):
+    job = make_job("enrich")
+    api = FakeApi([job])
+    api.report_errors[job.id] = [Invalid("field_not_writable", "industry")]
+    with RunningWorker(make_worker(api, tmp_path, {"enrich": lambda job, control: {"values": {"industry": "x"}}})):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == ("field_not_writable: industry", False)
+
+
+def test_an_unmapped_rejection_is_not_a_permanent_failure(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.report_errors[job.id] = [Rejected("23505", "duplicate key")]
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}})):
+        wait_until(lambda: api.named("complete_job"))
+        time.sleep(0.1)
+    assert api.named("fail_job") == []
+
+
+def test_each_job_gets_its_own_work_dir_that_is_removed_afterwards(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    seen: list[Path] = []
+
+    def handler(job, control):
+        (control.work_dir / "pages.jsonl.gz").write_bytes(b"data")
+        seen.append(control.work_dir)
+        return {}
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("complete_job"))
+    assert seen[0].parent == tmp_path
+    assert seen[0].name.startswith(str(job.id))
+    wait_until(lambda: not seen[0].exists())
+
+
+def test_a_job_without_a_handler_is_failed_with_retry(tmp_path):
+    job = make_job("send")
+    api = FakeApi([job])
+    worker = Worker(api, api, HandlerRegistry({}), loop_config(tmp_path, {"send": 1}))
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == ("LookupError: no handler for job kind 'send'", True)
+
+
+def test_a_job_whose_work_dir_cannot_be_made_is_failed_with_retry(tmp_path, monkeypatch):
+    api = FakeApi([make_job()])
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("outreach_worker.runs.tempfile.mkdtemp", refuse)
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}})):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == ("OSError: disk full", True)
+
+
+def test_shutdown_signals_stopping_then_cancels_and_releases_after_the_grace_period(tmp_path):
+    stubborn, cooperative, quick = make_job("crawl"), make_job("send"), make_job("sync")
+    api = FakeApi([stubborn, cooperative, quick])
+    release = threading.Event()
+    cancelled_during_grace: list[bool] = []
+
+    def ignores_everything(job, control):
+        release.wait(5)
+        return {"late": True}
+
+    def cancels(job, control):
+        control.cancelled.wait(5)
+        control.raise_if_cancelled()
+
+    def finishes_on_stopping(job, control):
+        control.stopping.wait(5)
+        cancelled_during_grace.append(control.cancelled.is_set())
+        return {"finished": True}
+
+    handlers = {"crawl": ignores_everything, "send": cancels, "sync": finishes_on_stopping}
+    worker = make_worker(api, tmp_path, handlers, shutdown_grace_seconds=0.3)
+    running = RunningWorker(worker)
+    running.__enter__()
+    wait_until(lambda: sum(worker.running().values()) == 3)
+    claims_before_stop = len(api.named("claim_jobs"))
+    running.stop()
+    release.set()
+    time.sleep(0.1)
+    assert cancelled_during_grace == [False]
+    assert calls_for(api, "complete_job", quick)[0].args[2] == {"finished": True}
+    assert calls_for(api, "release_job", stubborn)[0].args[1] == holder_of(api, stubborn)
+    assert calls_for(api, "release_job", cooperative)
+    assert api.named("fail_job") == []
+    assert calls_for(api, "complete_job", stubborn) == []
+    assert len(api.named("claim_jobs")) == claims_before_stop
+
+
+def test_shutdown_falls_back_to_fail_job_when_release_is_unavailable(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.release_errors[job.id] = [Rejected("PGRST202", "Could not find the function")]
+    release = threading.Event()
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: release.wait(5)}, shutdown_grace_seconds=0.1)
+    running = RunningWorker(worker)
+    running.__enter__()
+    wait_until(lambda: worker.running()["crawl"] == 1)
+    running.stop()
+    release.set()
+    assert calls_for(api, "fail_job", job)[0].args[2:] == (WORKER_SHUTDOWN, True)
+
+
+def test_a_lost_lease_at_release_is_dropped(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.release_errors[job.id] = [LeaseLost("lease_lost")]
+    release = threading.Event()
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: release.wait(5)}, shutdown_grace_seconds=0.1)
+    running = RunningWorker(worker)
+    running.__enter__()
+    wait_until(lambda: worker.running()["crawl"] == 1)
+    running.stop()
+    release.set()
+    assert len(api.named("release_job")) == 1
+    assert api.named("fail_job") == []
+
+
+def test_the_loop_always_releases_running_jobs_when_it_crashes(tmp_path, monkeypatch):
+    job = make_job()
+    api = FakeApi([job])
+    release = threading.Event()
+    worker = make_worker(
+        api, tmp_path, {"crawl": lambda job, control: release.wait(5)}, {"crawl": 2}, shutdown_grace_seconds=0.1
+    )
+    crashed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            worker.run()
+        except RuntimeError as error:
+            crashed.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    wait_until(lambda: worker.running()["crawl"] == 1)
+
+    def broken_claim(*args):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(api, "claim_jobs", broken_claim)
+    thread.join(5)
+    release.set()
+    assert crashed
+    assert calls_for(api, "release_job", job)
+
+
+def test_a_handler_that_cancels_itself_fails_with_retry(tmp_path):
+    api = FakeApi([make_job()])
+
+    def handler(job, control):
+        raise JobCancelled()
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == ("job_cancelled", True)
+
+
+def test_uploads_are_refused_once_cancelled(tmp_path):
+    api = FakeApi()
+    control = JobControl(api, "holder", tmp_path)
+    control.upload("crawls", "ws/job/pages.jsonl.gz", tmp_path / "x", "application/gzip")
+    control.cancelled.set()
+    with pytest.raises(JobCancelled):
+        control.upload("crawls", "ws/job/pages.jsonl.gz", tmp_path / "x", "application/gzip")
+    assert len(api.named("upload")) == 1
+
+
+def test_claim_errors_back_off_and_show_in_health(tmp_path):
+    api = FakeApi()
+    api.claim_errors["crawl"] = [ApiUnavailable("http_503") for _ in range(4)]
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, claim_backoff=Backoff(0.05, 0.4))
+    with RunningWorker(worker):
+        wait_until(lambda: len(api.named("claim_jobs")) >= 3)
+        healthy, body = worker.health()
+        assert not healthy
+        assert body["last_api_error"] == "http_503"
+        assert body["api_failures"] >= 2
+        wait_until(lambda: worker.health()[0], timeout=3)
+    times = [call.at for call in api.named("claim_jobs")]
+    gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
+    assert gaps[3] > 2 * gaps[0]
+
+
+def test_a_contract_violation_in_claims_backs_off_like_other_api_errors(tmp_path):
+    api = FakeApi()
+    api.claim_errors["crawl"] = [ContractViolation("invalid_claimed_jobs", "1 validation errors")]
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}})
+    with RunningWorker(worker):
+        wait_until(lambda: len(api.named("claim_jobs")) >= 2)
+        wait_until(lambda: worker.health()[0])
+
+
+def test_one_kinds_claim_failure_does_not_starve_the_others(tmp_path):
+    send = make_job("send")
+    api = FakeApi([send])
+    api.claim_errors["crawl"] = [ApiUnavailable("http_503") for _ in range(1000)]
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}, "send": lambda job, control: {}})
+    with RunningWorker(worker):
+        wait_until(lambda: calls_for(api, "complete_job", send))
+        assert worker.health()[1]["last_api_error"] == "http_503"
+
+
+def test_backoff_doubles_up_to_its_cap():
+    backoff = Backoff(1, 8)
+    assert [backoff.delay(n) for n in range(6)] == [0, 1, 2, 4, 8, 8]
+    assert backoff.delay(10_000) == 8
+
+
+def test_health_needs_login_and_a_recent_successful_claim(tmp_path):
+    api = FakeApi()
+    clock = Clock()
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}}, {"crawl": 2}, clock, poll_seconds=5)
+    assert worker.health()[0] is False
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("claim_jobs"))
+        wait_until(lambda: worker.health()[0])
+        body = worker.health()[1]
+        assert body["running"] == {"crawl": 0}
+        assert body["limits"] == {"crawl": 2}
+        assert body["last_poll_at"]
+        clock.now += 3 * 5 + 1
+        assert worker.health()[0] is False
+        api.logged_in = False
+        clock.now -= 3 * 5 + 1
+        assert worker.health()[0] is False
+    assert worker.health()[1]["stopping"] is True
+
+
+def test_when_all_slots_are_busy_a_renewal_counts_as_contact(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    api = FakeApi([make_job()])
+    clock = Clock()
+    release = threading.Event()
+    worker = make_worker(
+        api, tmp_path, {"crawl": lambda job, control: release.wait(5) and {}}, {"crawl": 1}, clock, poll_seconds=5
+    )
+    with RunningWorker(worker):
+        wait_until(lambda: worker.running()["crawl"] == 1)
+        renewals = len(api.named("renew_job"))
+        clock.now += 3 * 5 + 1
+        wait_until(lambda: len(api.named("renew_job")) > renewals)
+        wait_until(lambda: worker.health()[0])
+        release.set()
