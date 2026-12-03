@@ -183,7 +183,7 @@ contract of each kind is `pm/supabase_schema/JOBS.md`.
 | `intel_framework/config.py` | Profile models, merge (objects merge, lists replace), validation (`ConfigError`) |
 | `intel_framework/signals.py` | Signal definitions (`contains`, `contains_any`, `pattern`; `html` or `text`; `fails_run`) |
 | `intel_framework/crawler.py`, `urls.py`, `parsing.py` | Frontier, URL filtering, page parsing and classification |
-| `intel_framework/fetching.py`, `browser.py` | httpx and Playwright fetches; every Playwright fetch runs in its own killable process |
+| `intel_framework/fetching.py`, `browser.py` | httpx and Playwright fetches; every Playwright fetch and screenshot runs in its own killable process with a deadline of 15 s (browser start) + `request_timeout` + 3 s |
 | `intel_framework/network.py` | Network policy: resolve, refuse non-public addresses (incl. IPv6 forms embedding IPv4), connect to a checked address |
 | `intel_framework/guard_proxy.py`, `proxy_wire.py` | The guarding proxy every httpx and Chromium request goes through, and its wire format |
 | `intel_framework/isolation.py` | `run_isolated`: a spawned process in its own session, killed with its process group at a deadline |

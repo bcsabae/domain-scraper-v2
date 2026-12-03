@@ -1,6 +1,7 @@
 import pytest
 
 from intel_framework import CrawlTarget, NetworkPolicy, load_pages, parse_signals, run_crawl, run_deadline_seconds
+from intel_framework.fetching import BROWSER_START_SECONDS, browser_deadline_seconds
 from scrapers.registry import CHECKS
 from tests.pack import pack_signals
 from tests.support import (
@@ -175,6 +176,11 @@ def test_run_deadline_grows_with_pages_and_screenshot_kinds():
     assert deadline(max_pages=40) > deadline(max_pages=20)
     assert deadline(max_pages=20, screenshots=["home", "product"]) > deadline(max_pages=20, screenshots=["home"])
     assert deadline(max_pages=20, request_timeout=20) > deadline(max_pages=20, request_timeout=10)
+
+
+def test_a_browser_fetch_may_take_its_page_timeout_after_a_cold_browser_start():
+    crawl = pack_config({"crawl": {"request_timeout": 10}}).crawl
+    assert browser_deadline_seconds(crawl) - crawl.request_timeout >= BROWSER_START_SECONDS
 
 
 def test_explicit_run_deadline_wins():

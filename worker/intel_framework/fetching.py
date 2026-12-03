@@ -17,6 +17,7 @@ from .proxy_wire import BLOCKED, GUARD_HEADER, UNREACHABLE
 logger = logging.getLogger(__name__)
 
 KILL_BUFFER_SECONDS = 3
+BROWSER_START_SECONDS = 15
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
 
@@ -31,7 +32,7 @@ class Fetched:
 
 
 def browser_deadline_seconds(crawl: CrawlConfig) -> float:
-    return crawl.request_timeout + KILL_BUFFER_SECONDS
+    return BROWSER_START_SECONDS + crawl.request_timeout + KILL_BUFFER_SECONDS
 
 
 def fetch(url: str, crawl: CrawlConfig, policy: NetworkPolicy) -> Fetched:
