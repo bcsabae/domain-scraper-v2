@@ -128,33 +128,6 @@ begin
 end;
 $$;
 
-create function private.retention_days()
-returns table (ingest_submissions integer, finished_jobs integer)
-language sql
-immutable
-set search_path = ''
-as $$ values (30, 90) $$;
-
-create function private.purge_old_records()
-returns integer
-language plpgsql
-set search_path = ''
-as $$
-declare
-  v_submissions integer;
-  v_jobs integer;
-begin
-  delete from core.ingest_submissions
-  where created_at < now() - make_interval(days => (select ingest_submissions from private.retention_days()));
-  get diagnostics v_submissions = row_count;
-  delete from core.jobs
-  where status in ('done', 'failed', 'cancelled', 'dead')
-    and updated_at < now() - make_interval(days => (select finished_jobs from private.retention_days()));
-  get diagnostics v_jobs = row_count;
-  return v_submissions + v_jobs;
-end;
-$$;
-
 create function private.drop_mailbox_secret()
 returns trigger
 language plpgsql

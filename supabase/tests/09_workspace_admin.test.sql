@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(14);
+select plan(13);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('mia@example.test') as mia \gset
@@ -65,9 +65,6 @@ delete from core.sender_identities where id = :'sender';
 delete from core.mail_accounts where id = :'account';
 select is_empty(format($$select 1 from vault.secrets where name = %L$$, :'ws' || ':mailbox:' || :'account'), 'a deleted mailbox takes its token out of Vault');
 
-insert into core.ingest_submissions (workspace_id, payload, created_at) values (:'ws', '{}', now() - interval '40 days');
-insert into core.jobs (workspace_id, kind, status, updated_at) values (:'ws', 'crawl', 'done', now() - interval '100 days');
-select is(private.purge_old_records(), 2, 'old form submissions and finished jobs are purged');
 
 select tests.as_user(:'alice');
 select ok(private.can_join_topic('workspace:' || :'ws'), 'a member may listen to their workspace topic');

@@ -4,7 +4,6 @@ select cron.schedule('schedule-due-steps', '*/5 * * * *', 'select private.schedu
 select cron.schedule('queue-gmail-sync', '*/5 * * * *', 'select private.queue_gmail_sync()');
 select cron.schedule('queue-due-recrawls', '17 3 * * *', 'select private.queue_due_recrawls()');
 select cron.schedule('purge-expired-oauth-states', '7 * * * *', 'select private.purge_expired_oauth_states()');
-select cron.schedule('purge-old-records', '37 2 * * *', 'select private.purge_old_records()');
 
 grant execute on all functions in schema api_v1 to authenticated;
 revoke execute on function
