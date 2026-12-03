@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from outreach_worker.app import EXIT_BAD_SETTINGS, StartupError, health_server, main
+from outreach_worker.app import EXIT_BAD_SETTINGS, EXIT_CRASHED, StartupError, health_server, main
 from outreach_worker.handlers import HandlerRegistry
 from outreach_worker.settings import SettingsError, is_service_key, load_settings
 
@@ -144,3 +144,22 @@ def test_a_health_port_in_use_is_a_startup_error():
         with pytest.raises(StartupError, match="health endpoint cannot listen") as error:
             health_server(settings, HealthlessWorker())
     assert error.value.exit_code == EXIT_BAD_SETTINGS
+
+
+def test_an_unexpected_crash_exits_with_its_own_code_and_a_masked_message(monkeypatch, caplog):
+    class CrashingWorker:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def health(self):
+            return False, {}
+
+        def run(self) -> None:
+            raise RuntimeError(f"exploded near {PASSWORD}")
+
+    monkeypatch.setattr("outreach_worker.app.first_login", lambda api: None)
+    monkeypatch.setattr("outreach_worker.app.Worker", CrashingWorker)
+    registry = HandlerRegistry({"crawl": lambda job, control: {}, "send": lambda job, control: {}})
+    assert main(environment(HEALTH_PORT="0"), registry) == EXIT_CRASHED
+    assert "worker crashed: RuntimeError: exploded near ***" in caplog.text
+    assert PASSWORD not in caplog.text

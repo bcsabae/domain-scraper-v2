@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
-from urllib.parse import quote_plus
 
 import httpx
 import pytest
 import respx
 
+from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.registry import registry_handler
-from outreach_worker.redaction import MASK
 from outreach_worker.settings import SettingsError
 from tests.kind_fakes import HandlerApi, handler_control
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_settings
@@ -98,6 +97,7 @@ def test_reg_lookup_saves_mapped_values_limited_to_writes(tmp_path: Path) -> Non
         "source_url": "https://e-beszamolo.im.gov.hu",
         "tax_no": "14464267-2-07",
         "reg_no": "07-09-015197",
+        "record": REGISTRY_ANSWER,
         "values": EXPECTED_VALUES,
     }
     assert result == {"source": "registry", "fields": sorted(EXPECTED_VALUES)}
@@ -187,13 +187,36 @@ def test_timeout_retries(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_fresh_cache_is_saved_without_calling_the_registry(tmp_path: Path) -> None:
+def test_cached_raw_record_is_mapped_per_job_and_saved_without_a_record(tmp_path: Path) -> None:
     route = respx.get(LOOKUP_URL)
-    cache = {"country": "HU", "reg_no": "07-09-015197", "values": EXPECTED_VALUES | {"brand_name": "Astro"}}
-    result, api = run(registry_job(cache=cache), tmp_path)
+    company = {"name": "Astromedic", "country": "HU", "tax_no": "14464267-2-07"}
+    result, api = run(registry_job(company=company, writes=["ceo_name", "employees"], cache=REGISTRY_ANSWER), tmp_path)
     assert not route.called
-    assert saved_data(api) == cache | {"values": EXPECTED_VALUES}
-    assert result["source"] == "cache"
+    assert saved_data(api) == {
+        "country": "HU",
+        "source_url": "https://e-beszamolo.im.gov.hu",
+        "tax_no": "14464267-2-07",
+        "reg_no": "07-09-015197",
+        "values": {"ceo_name": "Kovács Béla", "employees": 6},
+    }
+    assert result == {"source": "cache", "fields": ["ceo_name", "employees"]}
+
+
+@respx.mock
+def test_a_refused_save_fails_without_retry(tmp_path: Path) -> None:
+    respx.get(LOOKUP_URL).mock(return_value=httpx.Response(200, json=REGISTRY_ANSWER))
+    api = HandlerApi(rpc_results={"save_registry_result": Invalid("field_not_writable", "revenue")})
+    with pytest.raises(JobFailure) as raised:
+        registry_handler(provider_settings())(registry_job(), handler_control(api, tmp_path))
+    assert (raised.value.reason, raised.value.retry) == ("field_not_writable: revenue", False)
+
+
+def test_a_provider_of_another_enricher_kind_is_refused(tmp_path: Path) -> None:
+    context = {"enricher": enricher("ai_prompt", PACK_CONFIG, PACK_WRITES), "company": COMPANY}
+    job = make_job("registry", context=context)
+    failure, api = failure_of(job, tmp_path)
+    assert (failure.reason, failure.retry) == ("provider_kind_mismatch: hu_beszamolo serves registry", False)
+    assert api.calls == []
 
 
 def test_company_without_numbers_fails(tmp_path: Path) -> None:
@@ -213,17 +236,17 @@ def test_missing_enricher_fails(tmp_path: Path) -> None:
     assert (failure.reason, failure.retry) == ("enricher_not_found", False)
 
 
-@respx.mock
-def test_failure_text_never_carries_the_password(tmp_path: Path) -> None:
-    password = PROVIDER_ENVIRONMENT["BESZAMOLO_PASSWORD"]
-    respx.get(LOOKUP_URL).mock(side_effect=RuntimeError(f"proxy said {quote_plus(password)} / {password}"))
-    failure, _ = failure_of(registry_job(), tmp_path)
-    assert password not in failure.reason
-    assert quote_plus(password) not in failure.reason
-    assert failure.reason == f"RuntimeError: proxy said {MASK} / {MASK}"
-    assert failure.retry is True
-
-
 def test_factory_needs_the_registry_settings() -> None:
     with pytest.raises(SettingsError, match="BESZAMOLO_URL, BESZAMOLO_PASSWORD"):
         registry_handler(provider_settings(BESZAMOLO_URL="", BESZAMOLO_PASSWORD=""))
+    with pytest.raises(SettingsError, match="BESZAMOLO_PASSWORD, BESZAMOLO_URL, BESZAMOLO_USER"):
+        registry_handler(provider_settings(BESZAMOLO_URL="", BESZAMOLO_USER="", BESZAMOLO_PASSWORD=""))
+
+
+@respx.mock
+def test_a_cached_record_without_mapped_values_is_looked_up_again(tmp_path: Path) -> None:
+    route = respx.get(LOOKUP_URL).mock(return_value=httpx.Response(200, json=REGISTRY_ANSWER))
+    result, api = run(registry_job(cache={"country": "HU", "values": {"legal_name": "Old"}}), tmp_path)
+    assert route.called
+    assert saved_data(api)["record"] == REGISTRY_ANSWER
+    assert result["source"] == "registry"

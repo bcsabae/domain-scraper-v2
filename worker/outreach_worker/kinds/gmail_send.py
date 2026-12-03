@@ -3,50 +3,18 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import Field, ValidationError
-
 from ..handlers import JobControl, JobFailure
-from ..models import ContractModel, Job
+from ..models import Job
 from ..settings import Settings
-from .mail_format import headers_of, internal_time, outgoing_mime, raw_message
+from .job_context import context_part
+from .mail_format import OutgoingMessage, Sender, internal_time, our_message_id, outgoing_mime, raw_message
+from .providers import gmail
 from .providers.gmail import GmailAccess, GmailNotFound, Mailbox, mail_account_of
-from .providers.masking import masked_failures
+from .values import present
 
 CREATE_DRAFT = "create_draft"
 SEND = "send"
 ACTIONS = frozenset({CREATE_DRAFT, SEND})
-MESSAGE_ID_HEADER = "Message-ID"
-
-
-class OutgoingMessage(ContractModel):
-    id: str
-    to_email: str = Field(min_length=3)
-    subject: str = ""
-    body: str = ""
-    provider_draft_id: str | None = None
-    thread_id: str | None = None
-    in_reply_to: str | None = None
-
-
-class Sender(ContractModel):
-    id: str
-    email: str = Field(min_length=3)
-    display_name: str | None = None
-    signature_html: str | None = None
-
-
-class SendContext(ContractModel):
-    message: OutgoingMessage
-    sender: Sender
-
-
-def send_context(job: Job) -> SendContext:
-    if not job.context.get("message"):
-        raise JobFailure("message_not_found", retry=False)
-    try:
-        return SendContext.model_validate(job.context)
-    except ValidationError as error:
-        raise JobFailure(f"invalid_send_context: {error.error_count()} errors", retry=False) from None
 
 
 def send_action(job: Job) -> str:
@@ -56,69 +24,70 @@ def send_action(job: Job) -> str:
     return action
 
 
-def raw_of(context: SendContext) -> str:
-    message, sender = context.message, context.sender
-    email = outgoing_mime(
-        sender.email,
-        sender.display_name,
-        message.to_email,
-        message.subject,
-        message.body,
-        sender.signature_html,
-        message.in_reply_to,
+def outgoing_body(message: OutgoingMessage, sender: Sender) -> dict[str, Any]:
+    raw = raw_message(outgoing_mime(message, sender))
+    return {"raw": raw, "threadId": message.thread_id} if message.thread_id else {"raw": raw}
+
+
+def create_draft(mailbox: Mailbox, message: OutgoingMessage, sender: Sender) -> dict[str, Any]:
+    rfc822_message_id = our_message_id(message, sender)
+    draft = mailbox.existing_draft(rfc822_message_id) or mailbox.request(
+        "POST", "drafts", json={"message": outgoing_body(message, sender)}
     )
-    return raw_message(email)
+    return present(
+        {
+            "provider_draft_id": draft.get("id"),
+            "rfc822_message_id": rfc822_message_id,
+            "thread_id": (draft.get("message") or {}).get("threadId") or message.thread_id,
+        }
+    )
 
 
-def outgoing_body(raw: str, thread_id: str | None) -> dict[str, Any]:
-    return {"raw": raw, "threadId": thread_id} if thread_id else {"raw": raw}
-
-
-def message_details(mailbox: Mailbox, message_id: str) -> dict[str, Any]:
+def sent_through_draft(mailbox: Mailbox, draft_id: str, rfc822_message_id: str) -> dict[str, Any]:
     try:
-        return mailbox.request(
-            "GET", f"messages/{message_id}", params={"format": "metadata", "metadataHeaders": MESSAGE_ID_HEADER}
-        )
-    except (JobFailure, GmailNotFound):
-        return {}
-
-
-def delivered(mailbox: Mailbox, sent: dict[str, Any]) -> dict[str, Any]:
-    details = message_details(mailbox, sent["id"])
-    result = {
-        "provider_message_id": sent["id"],
-        "rfc822_message_id": headers_of(details).get("message-id"),
-        "thread_id": sent.get("threadId") or details.get("threadId"),
-        "sent_at": internal_time(details) if details.get("internalDate") else datetime.now(UTC).isoformat(),
-    }
-    return {key: value for key, value in result.items() if value}
-
-
-def create_draft(mailbox: Mailbox, context: SendContext) -> dict[str, Any]:
-    body = {"message": outgoing_body(raw_of(context), context.message.thread_id)}
-    draft = mailbox.request("POST", "drafts", json=body)
-    draft_message = draft.get("message") or {}
-    details = message_details(mailbox, draft_message["id"]) if draft_message.get("id") else {}
-    result = {
-        "provider_draft_id": draft.get("id"),
-        "rfc822_message_id": headers_of(details).get("message-id"),
-        "thread_id": draft_message.get("threadId"),
-    }
-    return {key: value for key, value in result.items() if value}
-
-
-def send_now(mailbox: Mailbox, context: SendContext) -> dict[str, Any]:
-    draft_id = context.message.provider_draft_id
-    if draft_id:
-        try:
-            sent = mailbox.request("POST", "drafts/send", json={"id": draft_id})
-        except GmailNotFound:
+        return mailbox.request("POST", "drafts/send", json={"id": draft_id})
+    except GmailNotFound:
+        already_sent = mailbox.sent_message_id(rfc822_message_id)
+        if already_sent is None:
             raise JobFailure("draft_not_found", retry=False) from None
+        return {"id": already_sent}
+
+
+def sent_once(mailbox: Mailbox, message: OutgoingMessage, sender: Sender, rfc822_message_id: str) -> dict[str, Any]:
+    already_sent = mailbox.sent_message_id(rfc822_message_id)
+    if already_sent is not None:
+        return {"id": already_sent}
+    return mailbox.request("POST", "messages/send", json=outgoing_body(message, sender))
+
+
+def result_never_failing_after_send(mailbox: Mailbox, sent: dict[str, Any], rfc822_message_id: str) -> dict[str, Any]:
+    known = {
+        "provider_message_id": sent["id"],
+        "rfc822_message_id": rfc822_message_id,
+        "thread_id": sent.get("threadId"),
+    }
+    try:
+        details = mailbox.request("GET", f"messages/{sent['id']}", params={"format": "metadata"})
+    except (JobFailure, GmailNotFound):
+        return present(known) | {"sent_at": datetime.now(UTC).isoformat(), "details_unavailable": True}
+    return present(
+        known
+        | {
+            "thread_id": known["thread_id"] or details.get("threadId"),
+            "sent_at": internal_time(details) or datetime.now(UTC).isoformat(),
+        }
+    )
+
+
+def send_message(mailbox: Mailbox, message: OutgoingMessage, sender: Sender) -> dict[str, Any]:
+    rfc822_message_id = our_message_id(message, sender)
+    if message.provider_draft_id:
+        sent = sent_through_draft(mailbox, message.provider_draft_id, rfc822_message_id)
     else:
-        sent = mailbox.request("POST", "messages/send", json=outgoing_body(raw_of(context), context.message.thread_id))
+        sent = sent_once(mailbox, message, sender, rfc822_message_id)
     if not sent.get("id"):
-        raise JobFailure("gmail_invalid_response: no message id", retry=False)
-    return delivered(mailbox, sent)
+        raise JobFailure("gmail_invalid_response: no message id", retry=True)
+    return result_never_failing_after_send(mailbox, sent, rfc822_message_id)
 
 
 class SendHandler:
@@ -127,15 +96,15 @@ class SendHandler:
 
     def __call__(self, job: Job, control: JobControl) -> dict[str, Any]:
         action = send_action(job)
-        context = send_context(job)
+        message = context_part(job, "message", OutgoingMessage, "message")
+        sender = context_part(job, "sender", Sender, "sender")
         account = mail_account_of(job)
-        with masked_failures(self._access.mask.redactor()) as redactor:
-            mailbox = self._access.open(account, control, redactor)
-            control.raise_if_cancelled()
-            if action == CREATE_DRAFT:
-                return create_draft(mailbox, context)
-            return send_now(mailbox, context)
+        mailbox = self._access.open(account, control)
+        control.raise_if_cancelled()
+        if action == CREATE_DRAFT:
+            return create_draft(mailbox, message, sender)
+        return send_message(mailbox, message, sender)
 
 
 def send_handler(settings: Settings) -> SendHandler:
-    return SendHandler(GmailAccess.from_settings(settings))
+    return SendHandler(gmail.PLUGIN.built(settings))

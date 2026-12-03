@@ -22,6 +22,7 @@ from tests.stack import (
     Stack,
     Workspace,
     build_worker,
+    company_row,
     delete_workspace_objects,
     job_row,
     sql,
@@ -47,20 +48,6 @@ def workspace(stack: Stack) -> Iterator[Workspace]:
             capture_output=True,
         )
         yield created
-
-
-@pytest.fixture(scope="module")
-def owner_api(workspace: Workspace) -> Iterator[ApiClient]:
-    client = workspace.client(workspace.owner)
-    yield client
-    client.close()
-
-
-@pytest.fixture(scope="module")
-def worker_api(workspace: Workspace) -> Iterator[ApiClient]:
-    client = workspace.client(workspace.worker)
-    yield client
-    client.close()
 
 
 @pytest.fixture(autouse=True)
@@ -98,17 +85,13 @@ def all_finished(stack: Stack, workspace: Workspace, kind: str) -> bool:
     return bool(jobs) and all(job["status"] in FINISHED for job in jobs)
 
 
-def company_row(stack: Stack, company_id: uuid.UUID) -> dict:
-    return sql(stack, "select * from core.companies where id = %(id)s", {"id": company_id})[0]
-
-
 def stored_crawl_run(
     owner_api: ApiClient, worker_api: ApiClient, stack: Stack, workspace: Workspace, tmp_path: Path, domain: str
 ) -> tuple[uuid.UUID, list[str]]:
     company_id = add_company(owner_api, domain)
     queued_crawl(owner_api, stack, company_id)
     holder = f"setup:{uuid.uuid4().hex[:8]}"
-    [job] = worker_api.claim_jobs(["crawl"], 1, holder, 60)
+    [job] = worker_api.claim_jobs(["crawl"], 1, holder, 60).jobs
     folder = f"{workspace.id}/{job.id}"
     pages = tmp_path / f"{domain}.jsonl.gz"
     write_pages(fixture_crawl(pack_config()), pages)

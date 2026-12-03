@@ -11,37 +11,55 @@ from email.utils import getaddresses
 from typing import Any
 
 from bs4 import BeautifulSoup
+from pydantic import Field
 
 from ..handlers import JobFailure
+from ..models import ContractModel
 
 SIGNATURE_SEPARATOR = "<br>--<br>"
 PLAIN = "text/plain"
 HTML = "text/html"
+DEFAULT_CHARSET = "utf-8"
+MILLIS_PER_SECOND = 1000
 
 
-def outgoing_mime(
-    sender_email: str,
-    display_name: str | None,
-    to_email: str,
-    subject: str,
-    body: str,
-    signature_html: str | None,
-    in_reply_to: str | None,
-) -> EmailMessage:
+class OutgoingMessage(ContractModel):
+    id: str
+    to_email: str = Field(min_length=3)
+    subject: str = ""
+    body: str = ""
+    provider_draft_id: str | None = None
+    thread_id: str | None = None
+    in_reply_to: str | None = None
+
+
+class Sender(ContractModel):
+    id: str
+    email: str = Field(min_length=3)
+    display_name: str | None = None
+    signature_html: str | None = None
+
+
+def our_message_id(message: OutgoingMessage, sender: Sender) -> str:
+    return f"<{message.id}@{sender.email.rsplit('@', 1)[-1]}>"
+
+
+def outgoing_mime(message: OutgoingMessage, sender: Sender) -> EmailMessage:
     email = EmailMessage()
     try:
-        email["From"] = Address(display_name=display_name or "", addr_spec=sender_email)
-        email["To"] = to_email
-        email["Subject"] = subject
-        if in_reply_to:
-            email["In-Reply-To"] = in_reply_to
-            email["References"] = in_reply_to
+        email["From"] = Address(display_name=sender.display_name or "", addr_spec=sender.email)
+        email["To"] = message.to_email
+        email["Subject"] = message.subject
+        email["Message-ID"] = our_message_id(message, sender)
+        if message.in_reply_to:
+            email["In-Reply-To"] = message.in_reply_to
+            email["References"] = message.in_reply_to
     except (ValueError, IndexError, HeaderParseError):
         raise JobFailure("invalid_message_headers", retry=False) from None
-    email.set_content(body)
-    if signature_html:
-        html_body = html.escape(body, quote=False).replace("\n", "<br>")
-        email.add_alternative(f"<div>{html_body}</div>{SIGNATURE_SEPARATOR}{signature_html}", subtype="html")
+    email.set_content(message.body)
+    if sender.signature_html:
+        html_body = html.escape(message.body, quote=False).replace("\n", "<br>")
+        email.add_alternative(f"<div>{html_body}</div>{SIGNATURE_SEPARATOR}{sender.signature_html}", subtype="html")
     return email
 
 
@@ -61,10 +79,11 @@ def addresses(value: str) -> list[str]:
     return [address.lower() for _, address in getaddresses([value]) if "@" in address]
 
 
-def internal_time(message: dict[str, Any]) -> str:
+def internal_time(message: dict[str, Any]) -> str | None:
     millis = str(message.get("internalDate") or "")
-    moment = datetime.fromtimestamp(int(millis) / 1000, UTC) if millis.isdigit() else datetime.now(UTC)
-    return moment.isoformat()
+    if not millis.isdigit():
+        return None
+    return datetime.fromtimestamp(int(millis) / MILLIS_PER_SECOND, UTC).isoformat()
 
 
 def part_charset(part: dict[str, Any]) -> str:
@@ -74,7 +93,7 @@ def part_charset(part: dict[str, Any]) -> str:
                 key, _, value = parameter.strip().partition("=")
                 if key.lower() == "charset" and value:
                     return value.strip('"')
-    return "utf-8"
+    return DEFAULT_CHARSET
 
 
 def decoded_part(part: dict[str, Any]) -> str:
@@ -86,7 +105,7 @@ def decoded_part(part: dict[str, Any]) -> str:
     try:
         return raw.decode(part_charset(part), errors="replace")
     except LookupError:
-        return raw.decode("utf-8", errors="replace")
+        return raw.decode(DEFAULT_CHARSET, errors="replace")
 
 
 def first_part(part: dict[str, Any], mime_type: str) -> dict[str, Any] | None:

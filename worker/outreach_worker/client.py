@@ -23,9 +23,10 @@ from .errors import (
     Rejected,
 )
 from .models import DeletedObject, Job
+from .ports import Claimed
 from .redaction import Redactor
 from .settings import Settings
-from .transport import json_body, send
+from .transport import NO_DEADLINE, Deadline, json_body, send, unavailable
 
 API_SCHEMA = "api_v1"
 CRAWL_BUCKET = "crawls"
@@ -34,9 +35,9 @@ FORBIDDEN_SQLSTATE = "42501"
 NOT_FOUND_SQLSTATE = "P0002"
 INVALID_SQLSTATE = "22023"
 _RPC_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_JOBS = TypeAdapter(list[Job])
 _TIMESTAMP = TypeAdapter(datetime)
 _STATUS = TypeAdapter(str)
+_ROWS = TypeAdapter(list[dict[str, Any]])
 
 
 _DELETED = TypeAdapter(list[DeletedObject])
@@ -56,6 +57,8 @@ def postgrest_error(response: httpx.Response) -> ApiError:
         return NotFound(message, detail)
     if sqlstate == INVALID_SQLSTATE:
         return Invalid(message, detail)
+    if transient := unavailable(response):
+        return transient
     if response.status_code in (401, 403):
         return Forbidden(message or f"http_{response.status_code}", detail)
     return Rejected(sqlstate or f"http_{response.status_code}", message)
@@ -67,11 +70,36 @@ def storage_error(response: httpx.Response) -> ApiError:
     reported = str(body.get("statusCode") or "")
     status = int(reported) if reported.isdigit() else response.status_code
     detail = str(body.get("message") or body.get("error") or "")
+    if transient := unavailable(response):
+        return transient
     if status in (401, 403):
         return Forbidden("storage_forbidden", detail)
     if status == 404:
         return NotFound("object_not_found", detail)
     return Rejected("storage_rejected", detail)
+
+
+def claimed_from(rows: list[dict[str, Any]]) -> Claimed:
+    jobs: list[Job] = []
+    invalid: list[UUID] = []
+    unreadable = 0
+    for row in rows:
+        try:
+            jobs.append(Job.model_validate(row))
+        except ValidationError:
+            job_id = _readable_id(row)
+            if job_id is None:
+                unreadable += 1
+            else:
+                invalid.append(job_id)
+    return Claimed(jobs=jobs, invalid_ids=invalid, unreadable=unreadable)
+
+
+def _readable_id(row: dict[str, Any]) -> UUID | None:
+    try:
+        return UUID(str(row.get("id")))
+    except ValueError:
+        return None
 
 
 def _parsed(adapter: TypeAdapter, value: Any, code: str) -> Any:
@@ -119,6 +147,9 @@ class ApiClient:
     def redact(self, text: str) -> str:
         return self._redactor.redact(text)
 
+    def mask(self, *values: str | None) -> None:
+        self._redactor.add(*values)
+
     def rpc(self, name: str, args: dict[str, Any], timeout: float | None = None) -> Any:
         if not _RPC_NAME.fullmatch(name):
             raise ValueError(f"invalid rpc name {name!r}")
@@ -126,7 +157,7 @@ class ApiClient:
             "POST",
             f"{self._base_url}/rest/v1/rpc/{name}",
             {"Content-Profile": API_SCHEMA, "Accept-Profile": API_SCHEMA, "x-workspace-id": self._workspace_id},
-            timeout,
+            Deadline.within(timeout),
             json=args,
         )
         if response.is_success:
@@ -139,7 +170,7 @@ class ApiClient:
                 "POST",
                 self._object_url(bucket, object_name),
                 {"Content-Type": content_type, "x-upsert": "true"},
-                None,
+                NO_DEADLINE,
                 rewind=lambda: handle.seek(0),
                 content=handle,
             )
@@ -147,7 +178,7 @@ class ApiClient:
             raise storage_error(response)
 
     def download(self, bucket: str, object_name: str) -> bytes:
-        response = self._authorized("GET", self._object_url(bucket, object_name, "authenticated/"), {}, None)
+        response = self._authorized("GET", self._object_url(bucket, object_name, "authenticated/"), {}, NO_DEADLINE)
         if not response.is_success:
             raise storage_error(response)
         return response.content
@@ -157,7 +188,7 @@ class ApiClient:
             "DELETE",
             f"{self._base_url}/storage/v1/object/{quote(bucket)}",
             {},
-            None,
+            NO_DEADLINE,
             json={"prefixes": list(object_names)},
         )
         if not response.is_success:
@@ -172,11 +203,11 @@ class ApiClient:
         self._redactor.add(value)
         return value
 
-    def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> list[Job]:
+    def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> Claimed:
         rows = self.rpc(
             "claim_jobs", {"p_kinds": list(kinds), "p_n": n, "p_worker": worker, "p_lease_seconds": lease_seconds}
         )
-        return _parsed(_JOBS, rows or [], "invalid_claimed_jobs")
+        return claimed_from(_parsed(_ROWS, rows or [], "invalid_claimed_jobs"))
 
     def renew_job(self, job_id: UUID, worker: str, lease_seconds: int, timeout: float | None = None) -> datetime:
         until = self.rpc(
@@ -191,8 +222,8 @@ class ApiClient:
         status = self.rpc("fail_job", {"p_job_id": str(job_id), "p_worker": worker, "p_error": error, "p_retry": retry})
         return _parsed(_STATUS, status, "invalid_job_status")
 
-    def release_job(self, job_id: UUID, worker: str) -> str:
-        status = self.rpc("release_job", {"p_job_id": str(job_id), "p_worker": worker})
+    def release_job(self, job_id: UUID, worker: str, timeout: float | None = None) -> str:
+        status = self.rpc("release_job", {"p_job_id": str(job_id), "p_worker": worker}, timeout)
         return _parsed(_STATUS, status, "invalid_job_status")
 
     def _object_url(self, bucket: str, object_name: str, access: str = "") -> str:
@@ -203,18 +234,18 @@ class ApiClient:
         method: str,
         url: str,
         headers: dict[str, str],
-        timeout: float | None,
+        deadline: Deadline,
         rewind: Callable[[], object] | None = None,
         **options: Any,
     ) -> httpx.Response:
-        token = self._auth.access_token(timeout)
-        response = send(self._http, method, url, timeout, headers=self._headers(token, headers), **options)
+        token = self._auth.access_token(deadline)
+        response = send(self._http, method, url, deadline, headers=self._headers(token, headers), **options)
         if response.status_code != 401:
             return response
-        token = self._auth.renew_after_rejection(token, timeout)
+        token = self._auth.renew_after_rejection(token, deadline)
         if rewind is not None:
             rewind()
-        return send(self._http, method, url, timeout, headers=self._headers(token, headers), **options)
+        return send(self._http, method, url, deadline, headers=self._headers(token, headers), **options)
 
     def _headers(self, token: str, extra: dict[str, str]) -> dict[str, str]:
         return {"apikey": self._publishable_key, "Authorization": f"Bearer {token}", **extra}

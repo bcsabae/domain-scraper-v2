@@ -15,7 +15,7 @@ import pytest
 
 from outreach_worker.app import EXIT_LOGIN_REJECTED, main
 from outreach_worker.client import CRAWL_BUCKET, ApiClient
-from outreach_worker.errors import Forbidden
+from outreach_worker.errors import Forbidden, LeaseLost
 from outreach_worker.handlers import HandlerRegistry, JobFailure
 from outreach_worker.health import HealthServer
 from outreach_worker.settings import MIN_LEASE_SECONDS
@@ -252,7 +252,7 @@ def test_sigterm_releases_unfinished_jobs_and_exits_cleanly(stack, workspace, ow
 
 def test_storage_writes_only_into_a_running_crawl_jobs_folder(stack, workspace, owner_api, worker_api, tmp_path):
     queue_crawls(owner_api, stack, 2)
-    [job] = worker_api.claim_jobs(["crawl"], 1, "uploader", 60)
+    [job] = worker_api.claim_jobs(["crawl"], 1, "uploader", 60).jobs
     [other] = sql(
         stack, "select id from core.jobs where workspace_id = %(ws)s and status = 'queued'", {"ws": workspace.id}
     )
@@ -347,3 +347,9 @@ def test_a_result_the_database_refuses_fails_the_job_without_retry(stack, worksp
         wait_until(lambda: job_row(stack, job_id)["status"] == "failed", timeout=10)
     row = job_row(stack, job_id)
     assert (row["last_error"], row["attempts"], row["result"]) == ("backfill_result_required", 1, None)
+
+
+def test_renewing_an_unknown_job_is_a_lost_lease(worker_api):
+    with pytest.raises(LeaseLost) as error:
+        worker_api.renew_job(uuid.uuid4(), "nobody:0", 60, 5)
+    assert error.value.code == "job_not_found"

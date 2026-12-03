@@ -12,19 +12,22 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field, ValidationError
+from pydantic import Field
 
 from intel_framework import NetworkPolicy
 from intel_framework.guard_proxy import GuardProxy
 
 from ..handlers import JobControl, JobFailure
 from ..models import ContractModel, Job
+from .job_context import context_part
+from .providers.http_calls import status_failure, unreachable
 from .secrets import read_required_secret
 
+SERVICE = "webhook"
 TIMEOUT_SECONDS = 15
+PROXY_GRACE_SECONDS = 5
 STANDARD_SECRET_PREFIX = "whsec_"
 SIGNATURE_VERSION = "v1"
-RETRIED_STATUSES = frozenset({408, 429})
 HTTP_FORBIDDEN_PREFIX = "403"
 BLOCKED_ADDRESS = "blocked_address"
 
@@ -33,15 +36,6 @@ class Webhook(ContractModel):
     id: str
     url: str = Field(min_length=1)
     secret_ref: str | None = None
-
-
-def webhook_of(job: Job) -> Webhook:
-    if not job.context.get("webhook"):
-        raise JobFailure("webhook_not_found", retry=False)
-    try:
-        return Webhook.model_validate(job.context["webhook"])
-    except ValidationError as error:
-        raise JobFailure(f"invalid_webhook_context: {error.error_count()} errors", retry=False) from None
 
 
 def require_https(url: str) -> str:
@@ -86,13 +80,13 @@ def response_result(status: int) -> dict[str, Any]:
         return {"status": status}
     if 300 <= status < 400:
         raise JobFailure(f"webhook_redirect_not_followed: {status}", retry=False)
-    raise JobFailure(f"webhook_http_{status}", retry=status in RETRIED_STATUSES or status >= 500)
+    raise status_failure(SERVICE, status)
 
 
 def proxy_failure(guard: GuardProxy, url: str, error: httpx.ProxyError) -> JobFailure:
     if str(error).startswith(HTTP_FORBIDDEN_PREFIX):
-        return JobFailure(f"webhook_{guard.verdict_for(url) or BLOCKED_ADDRESS}", retry=False)
-    return JobFailure("webhook_unreachable", retry=True)
+        return JobFailure(f"{SERVICE}_{guard.verdict_for(url) or BLOCKED_ADDRESS}", retry=False)
+    return unreachable(SERVICE, error)
 
 
 class WebhookHandler:
@@ -109,7 +103,7 @@ class WebhookHandler:
         self._clock = clock
 
     def __call__(self, job: Job, control: JobControl) -> dict[str, Any]:
-        webhook = webhook_of(job)
+        webhook = context_part(job, "webhook", Webhook, "webhook")
         url = require_https(webhook.url)
         secret = read_required_secret(control, webhook.secret_ref, "webhook") if webhook.secret_ref else None
         body = request_body(job.payload)
@@ -118,7 +112,7 @@ class WebhookHandler:
         return response_result(self._post(url, body, headers))
 
     def _post(self, url: str, body: bytes, headers: dict[str, str]) -> int:
-        with GuardProxy(self._policy, None, self._timeout) as guard:
+        with GuardProxy(self._policy, None, self._timeout + PROXY_GRACE_SECONDS) as guard:
             try:
                 with (
                     httpx.Client(
@@ -133,7 +127,5 @@ class WebhookHandler:
                     return response.status_code
             except httpx.ProxyError as error:
                 raise proxy_failure(guard, url, error) from None
-            except httpx.TimeoutException:
-                raise JobFailure("webhook_timeout", retry=True) from None
             except httpx.TransportError as error:
-                raise JobFailure(f"webhook_connection_error: {type(error).__name__}", retry=True) from None
+                raise unreachable(SERVICE, error) from None

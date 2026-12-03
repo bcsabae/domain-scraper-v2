@@ -1,30 +1,33 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from google.auth import exceptions as google_errors
 from google.oauth2.credentials import Credentials
-from pydantic import ValidationError
 
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
-from ...redaction import Redactor
-from ...settings import Settings
+from ..job_context import context_part
 from ..secrets import read_required_secret
 from .google_transport import HttpxRequest
-from .http_calls import call, json_of, provider_client, status_failure
-from .masking import SecretMask
+from .http_calls import call, json_object, provider_client, status_failure
+from .plugin import ProviderPlugin
 
+if TYPE_CHECKING:
+    from ...settings import Settings
+
+NAME = "gmail"
+ENVIRONMENT = {"GOOGLE_CLIENT_ID": "google_client_id", "GOOGLE_CLIENT_SECRET": "google_client_secret"}
 SERVICE = "gmail"
-PROVIDER = "gmail"
 API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 TIMEOUT_SECONDS = 60
 REAUTH_REQUIRED = "mailbox_reauth_required"
 INVALID_GRANT = "invalid_grant"
 RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
+SENT_SEARCH = "in:sent"
 
 
 class MailAccount(ContractModel):
@@ -40,14 +43,8 @@ class GmailNotFound(Exception):
 
 
 def mail_account_of(job: Job) -> MailAccount:
-    data = job.context.get("mail_account")
-    if not isinstance(data, dict):
-        raise JobFailure("mail_account_not_found", retry=False)
-    try:
-        account = MailAccount.model_validate(data)
-    except ValidationError as error:
-        raise JobFailure(f"invalid_mail_account_context: {error.error_count()} errors", retry=False) from None
-    if account.provider != PROVIDER:
+    account = context_part(job, "mail_account", MailAccount, "mail_account")
+    if account.provider != NAME:
         raise JobFailure(f"unsupported_mail_provider: {account.provider}", retry=False)
     if not account.secret_ref:
         raise JobFailure("mailbox_not_connected", retry=False)
@@ -89,6 +86,10 @@ def api_failure(response: httpx.Response) -> JobFailure:
     return status_failure(SERVICE, response.status_code)
 
 
+def rfc822_search(rfc822_message_id: str) -> str:
+    return f"rfc822msgid:{rfc822_message_id.strip('<>')}"
+
+
 class Mailbox:
     def __init__(self, client: httpx.Client, access_token: str) -> None:
         self._client = client
@@ -101,10 +102,7 @@ class Mailbox:
             raise GmailNotFound(path)
         if not response.is_success:
             raise api_failure(response)
-        body = json_of(response, SERVICE)
-        if not isinstance(body, dict):
-            raise JobFailure(f"{SERVICE}_invalid_response: not an object", retry=True)
-        return body
+        return json_object(response, SERVICE)
 
     def verified(self, login_email: str) -> Mailbox:
         self.profile = self.request("GET", "profile")
@@ -112,25 +110,32 @@ class Mailbox:
             raise JobFailure("mailbox_account_mismatch", retry=False)
         return self
 
+    def sent_message_id(self, rfc822_message_id: str) -> str | None:
+        query = f"{rfc822_search(rfc822_message_id)} {SENT_SEARCH}"
+        found = self.request("GET", "messages", params={"q": query}).get("messages") or []
+        return found[0].get("id") if found else None
+
+    def existing_draft(self, rfc822_message_id: str) -> dict[str, Any] | None:
+        found = self.request("GET", "drafts", params={"q": rfc822_search(rfc822_message_id)}).get("drafts") or []
+        return found[0] if found else None
+
 
 class GmailAccess:
     def __init__(self, client_id: str, client_secret: str, client: httpx.Client) -> None:
         self._client_id = client_id
         self._client_secret = client_secret
         self._client = client
-        self.mask = SecretMask(client_secret)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> GmailAccess:
-        settings.require("google_client_id", "google_client_secret")
         secret = settings.google_client_secret.get_secret_value()
         return cls(settings.google_client_id, secret, provider_client(TIMEOUT_SECONDS))
 
-    def open(self, account: MailAccount, control: JobControl, redactor: Redactor) -> Mailbox:
+    def open(self, account: MailAccount, control: JobControl) -> Mailbox:
         refresh_token = stored_refresh_token(read_required_secret(control, account.secret_ref, "mailbox_token"))
-        redactor.add(refresh_token)
+        control.mask(refresh_token)
         access_token = self._access_token(refresh_token)
-        redactor.add(access_token)
+        control.mask(access_token)
         return Mailbox(self._client, access_token).verified(account.login_email)
 
     def _access_token(self, refresh_token: str) -> str:
@@ -150,3 +155,6 @@ class GmailAccess:
         if not credentials.token:
             raise JobFailure(f"{SERVICE}_token_refresh_rejected", retry=False)
         return credentials.token
+
+
+PLUGIN = ProviderPlugin(NAME, None, ENVIRONMENT, GmailAccess.from_settings)

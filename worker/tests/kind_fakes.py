@@ -27,6 +27,7 @@ class HandlerApi:
     uploaded: dict[str, tuple[bytes, str]] = field(default_factory=dict)
     on_upload: Callable[[], None] | None = None
     redactor: Redactor = field(default_factory=Redactor)
+    masked: list[str] = field(default_factory=list)
 
     def named(self, name: str) -> list[tuple]:
         return [call for call in self.calls if call[0] == name]
@@ -34,9 +35,16 @@ class HandlerApi:
     def redact(self, text: str) -> str:
         return self.redactor.redact(text)
 
+    def mask(self, *values: str | None) -> None:
+        self.masked.extend(value for value in values if value)
+        self.redactor.add(*values)
+
     def rpc(self, name: str, args: dict[str, Any]) -> Any:
         self.calls.append(("rpc", name, args))
-        return self.rpc_results.get(name)
+        result = self.rpc_results.get(name)
+        if isinstance(result, Exception):
+            raise result
+        return result
 
     def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None:
         self.calls.append(("upload", bucket, object_name, content_type))

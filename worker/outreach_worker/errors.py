@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 LEASE_GONE_CODES = frozenset({"lease_lost", "job_not_running", "job_not_found"})
-MISSING_RPC_CODE = "PGRST202"
 
 
 class ApiError(Exception):

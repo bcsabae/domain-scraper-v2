@@ -15,6 +15,7 @@ from outreach_worker.errors import ApiError
 from outreach_worker.lease import LeaseTiming
 from outreach_worker.loop import LoopConfig, Worker
 from outreach_worker.models import Job
+from outreach_worker.ports import Claimed
 from outreach_worker.redaction import Redactor
 
 
@@ -45,6 +46,10 @@ class FakeApi:
         self.calls: list[Call] = []
         self.claim_errors: dict[str, list[ApiError]] = {}
         self.renew_delay = 0.0
+        self.release_delay = 0.0
+        self.complete_delay = 0.0
+        self.invalid_claims: list[UUID] = []
+        self.unreadable_claims = 0
         self.release_errors: dict[UUID, list[ApiError]] = {}
         self.renew_errors: dict[UUID, list[ApiError]] = {}
         self.report_errors: dict[UUID, list[ApiError]] = {}
@@ -63,7 +68,11 @@ class FakeApi:
     def redact(self, text: str) -> str:
         return self.redactor.redact(text)
 
-    def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> list[Job]:
+    def mask(self, *values: str | None) -> None:
+        self._record("mask", *values)
+        self.redactor.add(*values)
+
+    def claim_jobs(self, kinds: Sequence[str], n: int, worker: str, lease_seconds: int) -> Claimed:
         self._record("claim_jobs", tuple(kinds), n, worker, lease_seconds)
         with self._lock:
             errors = self.claim_errors.get(kinds[0])
@@ -72,7 +81,9 @@ class FakeApi:
             picked = [job for job in self.queue if job.kind in kinds][:n]
             for job in picked:
                 self.queue.remove(job)
-            return picked
+            invalid, self.invalid_claims = self.invalid_claims, []
+            unreadable, self.unreadable_claims = self.unreadable_claims, 0
+            return Claimed(jobs=picked, invalid_ids=invalid, unreadable=unreadable)
 
     def renew_job(self, job_id: UUID, worker: str, lease_seconds: int, timeout: float) -> datetime:
         self._record("renew_job", job_id, worker, lease_seconds, timeout)
@@ -83,6 +94,8 @@ class FakeApi:
 
     def complete_job(self, job_id: UUID, worker: str, result: dict) -> None:
         self._record("complete_job", job_id, worker, result)
+        if self.complete_delay:
+            time.sleep(self.complete_delay)
         self._raise_planned(self.report_errors, job_id)
 
     def fail_job(self, job_id: UUID, worker: str, error: str, retry: bool) -> str:
@@ -90,8 +103,10 @@ class FakeApi:
         self._raise_planned(self.report_errors, job_id)
         return "queued" if retry else "failed"
 
-    def release_job(self, job_id: UUID, worker: str) -> str:
-        self._record("release_job", job_id, worker)
+    def release_job(self, job_id: UUID, worker: str, timeout: float) -> str:
+        self._record("release_job", job_id, worker, timeout)
+        if self.release_delay:
+            time.sleep(self.release_delay)
         self._raise_planned(self.release_errors, job_id)
         return "queued"
 

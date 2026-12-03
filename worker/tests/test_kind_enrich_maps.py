@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import quote_plus
 
 import httpx
 import pytest
@@ -9,7 +8,6 @@ import respx
 
 from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
-from outreach_worker.redaction import MASK
 from tests.kind_fakes import HandlerApi, handler_control
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_settings
 from tests.worker_fakes import make_job
@@ -198,11 +196,7 @@ def test_cancelled_job_stops_paging(tmp_path: Path) -> None:
     assert not route.called
 
 
-@respx.mock
-def test_failure_text_never_carries_the_api_key(tmp_path: Path) -> None:
-    key = PROVIDER_ENVIRONMENT["SERPAPI_KEY"]
-    url = f"{SEARCH_URL}?engine=google_maps&api_key={quote_plus(key)}"
-    respx.get(SEARCH_URL).mock(side_effect=RuntimeError(f"Client error for url '{url}'"))
-    failure = failure_of(maps_job({"query": "csempe"}), tmp_path)
-    assert key not in failure.reason and quote_plus(key) not in failure.reason
-    assert failure.reason.endswith(f"api_key={MASK}'")
+def test_a_provider_of_another_enricher_kind_is_refused(tmp_path: Path) -> None:
+    job = make_job("enrich", payload={"query": "csempe"}, context={"enricher": enricher("ai_prompt", CONFIG, [])})
+    failure = failure_of(job, tmp_path)
+    assert (failure.reason, failure.retry) == ("provider_kind_mismatch: serpapi_maps serves maps", False)

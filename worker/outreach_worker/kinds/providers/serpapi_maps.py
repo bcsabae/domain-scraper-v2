@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -9,12 +9,19 @@ from pydantic import Field
 
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
-from ...settings import Settings
-from ..enricher_context import Enricher, has_value, provider_config
-from .http_calls import call, json_of, provider_client, status_failure
-from .masking import SecretMask
+from ..enricher_context import Enricher, provider_config
+from ..values import has_value, present
+from .http_calls import call, json_object, provider_client, status_failure
+from .plugin import ProviderPlugin
 
+if TYPE_CHECKING:
+    from ...settings import Settings
+
+NAME = "serpapi_maps"
+ENRICHER_KIND = "maps"
+ENVIRONMENT = {"SERPAPI_KEY": "serpapi_key"}
 SERVICE = "serpapi"
+DEFAULT_ZOOM = 13
 SEARCH_URL = "https://serpapi.com/search.json"
 TIMEOUT_SECONDS = 60
 PAGE_SIZE = 20
@@ -40,7 +47,7 @@ PROFILE_HOSTS = {
 
 class MapsConfig(ContractModel):
     max_results: int = Field(default=PAGE_SIZE, ge=1, le=MAX_RESULTS)
-    zoom: int = Field(default=13, ge=3, le=21)
+    zoom: int = Field(default=DEFAULT_ZOOM, ge=3, le=21)
     hl: str | None = None
     country: str | None = None
 
@@ -107,7 +114,7 @@ def company_of_place(place: dict[str, Any], country: str | None) -> dict[str, An
     values = {
         "name": str(place["title"]).strip(),
         "phone": e164_phone(place.get("phone")),
-        "address": place.get("address") if has_value(place.get("address")) else None,
+        "address": place.get("address"),
         "country": country,
     }
     presences = [
@@ -118,18 +125,16 @@ def company_of_place(place: dict[str, Any], country: str | None) -> dict[str, An
         )
         if presence is not None
     ]
-    return {"values": {key: value for key, value in values.items() if value is not None}, "presences": presences}
+    return {"values": present(values), "presences": presences}
 
 
 class MapsSearch:
     def __init__(self, api_key: str, client: httpx.Client) -> None:
         self._api_key = api_key
         self._client = client
-        self.mask = SecretMask(api_key)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> MapsSearch:
-        settings.require("serpapi_key")
         return cls(settings.serpapi_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
 
     def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
@@ -153,10 +158,11 @@ class MapsSearch:
         response = call(self._client, SERVICE, "GET", SEARCH_URL, params=params | {"api_key": self._api_key})
         if not response.is_success:
             raise status_failure(SERVICE, response.status_code)
-        page = json_of(response, SERVICE)
-        if not isinstance(page, dict):
-            raise JobFailure(f"{SERVICE}_invalid_response: not an object", retry=True)
+        page = json_object(response, SERVICE)
         error = page.get("error")
         if error and not page.get("local_results") and not str(error).startswith(NO_RESULTS_ERROR):
             raise JobFailure(f"{SERVICE}_search_failed", retry=False)
         return page
+
+
+PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, ENVIRONMENT, MapsSearch.from_settings)

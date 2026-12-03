@@ -26,15 +26,26 @@ def status_failure(service: str, status: int) -> JobFailure:
     return JobFailure(f"{service}_request_rejected: http {status}", retry=False)
 
 
+def unreachable(service: str, error: Exception) -> JobFailure:
+    return JobFailure(f"{service}_unreachable: {type(error).__name__}", retry=True)
+
+
 def call(client: httpx.Client, service: str, method: str, url: str, **options: Any) -> httpx.Response:
     try:
         return client.request(method, url, **options)
     except httpx.TransportError as error:
-        raise JobFailure(f"{service}_unreachable: {type(error).__name__}", retry=True) from None
+        raise unreachable(service, error) from None
 
 
-def json_of(response: httpx.Response, service: str) -> Any:
+def invalid_response(service: str, detail: str) -> JobFailure:
+    return JobFailure(f"{service}_invalid_response: {detail}", retry=True)
+
+
+def json_object(response: httpx.Response, service: str) -> dict[str, Any]:
     try:
-        return response.json()
+        body = response.json()
     except ValueError:
-        raise JobFailure(f"{service}_invalid_response: not JSON", retry=True) from None
+        raise invalid_response(service, "not JSON") from None
+    if not isinstance(body, dict):
+        raise invalid_response(service, "not an object")
+    return body

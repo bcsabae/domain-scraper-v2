@@ -7,6 +7,7 @@ import httpx
 import pytest
 import respx
 
+from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds.gmail_sync import sync_handler
 from tests.gmail_fakes import API, SECRET_REF, SENDER_EMAIL, STORED_TOKEN, gmail_message, mail_account, mock_login
@@ -189,12 +190,26 @@ def test_cc_counts_as_mail_to_the_identity(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_mailbox_without_identities_saves_nothing(tmp_path: Path) -> None:
-    mock_login(respx.mock)
-    respx.get(f"{API}/messages").mock(return_value=listing([]))
+def test_mailbox_without_identities_completes_with_the_new_cursor(tmp_path: Path) -> None:
+    mock_login(respx.mock, history_id="907000")
+    listing_route = respx.get(f"{API}/messages")
     api = HandlerApi()
-    assert run(sync_job(identities=[]), tmp_path, api)["saved"] == 0
+    result = run(sync_job(cursor="905000", identities=[]), tmp_path, api)
+    assert result == {"messages": 0, "saved": 0, "cursor": "907000", "full_sync": False}
+    assert not listing_route.called
     assert saves(api) == []
+
+
+@respx.mock
+def test_a_refused_save_fails_without_retry(tmp_path: Path) -> None:
+    mock_login(respx.mock)
+    mock_messages(respx.mock)
+    respx.get(f"{API}/messages").mock(return_value=listing(["m-reply"]))
+    api = HandlerApi(secrets={SECRET_REF: STORED_TOKEN})
+    api.rpc_results["save_messages"] = Invalid("provider_message_id_required")
+    with pytest.raises(JobFailure) as raised:
+        sync_handler(provider_settings())(sync_job(identities=IDENTITIES[:1]), handler_control(api, tmp_path))
+    assert (raised.value.reason, raised.value.retry) == ("provider_message_id_required", False)
 
 
 @respx.mock
@@ -224,4 +239,4 @@ def test_mismatched_mailbox_is_refused_before_reading_mail(tmp_path: Path) -> No
 def test_invalid_identities_fail(tmp_path: Path) -> None:
     with pytest.raises(JobFailure) as raised:
         run(sync_job(identities=[{"id": "x"}]), tmp_path, HandlerApi())
-    assert (raised.value.reason, raised.value.retry) == ("invalid_sync_context: 1 errors", False)
+    assert (raised.value.reason, raised.value.retry) == ("invalid_sender_identities_context: 1 errors", False)

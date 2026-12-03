@@ -6,7 +6,8 @@ from contextlib import ExitStack
 
 import pytest
 
-from tests.stack import Stack, StackUnavailable, read_stack
+from outreach_worker.client import ApiClient
+from tests.stack import Stack, StackUnavailable, Workspace, read_stack
 from tests.support import PUBLIC_IP, Answers, fake_getaddrinfo, is_local_address, running_site, shop_routes
 
 
@@ -53,3 +54,17 @@ def stack() -> Stack:
         return read_stack()
     except StackUnavailable as error:
         pytest.fail(str(error), pytrace=False)
+
+
+@pytest.fixture(scope="module")
+def owner_api(workspace: Workspace) -> Iterator[ApiClient]:
+    client = workspace.client(workspace.owner)
+    yield client
+    client.close()
+
+
+@pytest.fixture(scope="module")
+def worker_api(workspace: Workspace) -> Iterator[ApiClient]:
+    client = workspace.client(workspace.worker)
+    yield client
+    client.close()

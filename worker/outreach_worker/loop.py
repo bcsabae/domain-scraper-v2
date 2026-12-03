@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from .backoff import Backoff
 from .errors import ApiError
@@ -26,6 +27,9 @@ HEALTHY_POLL_FACTOR = 3
 MAX_CLAIM_BACKOFF_SECONDS = 60
 MAX_REPORT_BACKOFF_SECONDS = 30
 HOLDER_SUFFIX_BYTES = 4
+SHUTDOWN_RELEASE_SECONDS = 10
+SHUTDOWN_REPORT_JOIN_SECONDS = 5
+INVALID_CLAIMED_JOB = "invalid_claimed_job"
 
 
 def new_holder(worker: str) -> str:
@@ -143,13 +147,18 @@ class Worker:
         holder = new_holder(self._config.worker)
         held_since = self._clock()
         try:
-            jobs = self._queue.claim_jobs([kind], free, holder, self._config.timing.lease_seconds)
+            claimed = self._queue.claim_jobs([kind], free, holder, self._config.timing.lease_seconds)
         except ApiError as error:
             self._heartbeat.failure(error.code)
             log.warning("claiming %s jobs failed (%s)", kind, error.code)
             return False
-        for job in jobs:
+        for job in claimed.jobs:
             self._start(job, holder, held_since)
+        for job_id in claimed.invalid_ids:
+            log.error("claimed job %s does not match the job contract; failing it", job_id)
+            self._fail_claimed(job_id, holder, INVALID_CLAIMED_JOB, False)
+        if claimed.unreadable:
+            log.error("%d claimed %s job(s) without a readable id; their leases will expire", claimed.unreadable, kind)
         return True
 
     def _free_slots(self, running: dict[str, int]) -> dict[str, int]:
@@ -174,15 +183,23 @@ class Worker:
             return
         with self._lock:
             self._runs.add(run)
-        run.start()
+        try:
+            run.start()
+        except Exception as error:
+            with self._lock:
+                self._runs.discard(run)
+            self._fail_unstartable(job, holder, error)
 
     def _fail_unstartable(self, job: Job, holder: str, error: Exception) -> None:
         message = failure_text(describe_exception(error), self._job_api.redact)
         log.error("job %s could not be started: %s", job.id, message)
+        self._fail_claimed(job.id, holder, message, True)
+
+    def _fail_claimed(self, job_id: UUID, holder: str, message: str, retry: bool) -> None:
         try:
-            self._queue.fail_job(job.id, holder, message, True)
+            self._queue.fail_job(job_id, holder, message, retry)
         except ApiError as failure:
-            log.error("job %s: failing it was refused: %s", job.id, failure.code)
+            log.error("job %s: failing it was refused: %s", job_id, failure.code)
 
     def _renewed(self) -> None:
         if not self._free_slots(self.running()):
@@ -201,8 +218,22 @@ class Worker:
         log.info("worker %s stopping; %d job(s) running", self._config.worker, len(runs))
         for run in runs:
             run.request_stop()
-        deadline = self._clock() + self._config.shutdown_grace_seconds
-        for run in runs:
-            if not run.join(max(0.0, deadline - self._clock())):
-                run.release()
+        grace_ends = self._clock() + self._config.shutdown_grace_seconds
+        unfinished = [run for run in runs if not run.join(max(0.0, grace_ends - self._clock()))]
+        self._release_all(unfinished)
+        self._await_reporting(runs)
         log.info("worker %s stopped", self._config.worker)
+
+    def _release_all(self, runs: list[JobRun]) -> None:
+        releases_end = self._clock() + SHUTDOWN_RELEASE_SECONDS
+        threads = [threading.Thread(target=run.release, args=(SHUTDOWN_RELEASE_SECONDS,), daemon=True) for run in runs]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(max(0.0, releases_end - self._clock()))
+
+    def _await_reporting(self, runs: list[JobRun]) -> None:
+        reports_end = self._clock() + SHUTDOWN_REPORT_JOIN_SECONDS
+        for run in runs:
+            if run.reporting:
+                run.join(max(0.0, reports_end - self._clock()))

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import parse_qs, quote
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -11,7 +11,6 @@ import respx
 
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.gmail_send import send_handler
-from outreach_worker.redaction import MASK
 from outreach_worker.settings import SettingsError
 from tests.gmail_fakes import (
     ACCESS_TOKEN,
@@ -32,6 +31,9 @@ from tests.worker_fakes import make_job
 
 SIGNATURE = '<table><tr><td><b>Csaba</b><br><a href="https://agency.example">agency.example</a></td></tr></table>'
 BODY = "Kedves Béla,\n\nláttam a webshopotokat & <kosár> oldalt.\n\nÜdv"
+OUR_MESSAGE_ID = "<msg-1@agency.example>"
+SENT_SEARCH = "rfc822msgid:msg-1@agency.example in:sent"
+DRAFT_SEARCH = "rfc822msgid:msg-1@agency.example"
 
 
 def message(**overrides) -> dict:
@@ -79,15 +81,26 @@ def sent_json(route: respx.Route) -> dict:
     return json.loads(route.calls.last.request.content)
 
 
+def mock_search(router: respx.MockRouter, found: list[str] | None = None) -> respx.Route:
+    messages = [{"id": message_id, "threadId": "t-found"} for message_id in found or []]
+    body = {"messages": messages, "resultSizeEstimate": len(messages)} if messages else {"resultSizeEstimate": 0}
+    return router.get(f"{API}/messages", params={"q": SENT_SEARCH}).mock(return_value=httpx.Response(200, json=body))
+
+
+def mock_drafts(router: respx.MockRouter, drafts: list[dict] | None = None) -> respx.Route:
+    body = {"drafts": drafts, "resultSizeEstimate": len(drafts)} if drafts else {"resultSizeEstimate": 0}
+    return router.get(f"{API}/drafts", params={"q": DRAFT_SEARCH}).mock(return_value=httpx.Response(200, json=body))
+
+
 @respx.mock
 def test_create_draft_refreshes_checks_the_mailbox_and_builds_the_message(tmp_path: Path) -> None:
     token = mock_login(respx.mock)
+    mock_drafts(respx.mock)
     drafts = respx.post(f"{API}/drafts").mock(
         return_value=httpx.Response(
             200, json={"id": "r-123", "message": {"id": "m-123", "threadId": "t-123", "labelIds": ["DRAFT"]}}
         )
     )
-    respx.get(f"{API}/messages/m-123").mock(return_value=metadata_response("m-123"))
     result = run(send_job("create_draft"), tmp_path)
     form = parse_qs(token.calls.last.request.content.decode())
     assert form["grant_type"] == ["refresh_token"]
@@ -100,22 +113,33 @@ def test_create_draft_refreshes_checks_the_mailbox_and_builds_the_message(tmp_pa
     email = decoded_raw(body["message"]["raw"])
     assert email["From"] == f"Csaba Kovács <{SENDER_EMAIL}>"
     assert (email["To"], email["Subject"]) == ("bela@shop.example", "Webshop ötlet")
+    assert email["Message-ID"] == OUR_MESSAGE_ID
     assert email.get_body(("plain",)).get_content().rstrip("\n") == BODY
     html = email.get_body(("html",)).get_content()
     assert html.rstrip("\n") == (
         "<div>Kedves Béla,<br><br>láttam a webshopotokat &amp; &lt;kosár&gt; oldalt.<br><br>Üdv</div>"
         f"<br>--<br>{SIGNATURE}"
     )
-    assert result == {"provider_draft_id": "r-123", "rfc822_message_id": "<m-123@mail.gmail.com>", "thread_id": "t-123"}
+    assert result == {"provider_draft_id": "r-123", "rfc822_message_id": OUR_MESSAGE_ID, "thread_id": "t-123"}
+
+
+@respx.mock
+def test_an_existing_draft_with_our_message_id_is_reused(tmp_path: Path) -> None:
+    mock_login(respx.mock)
+    mock_drafts(respx.mock, [{"id": "r-old", "message": {"id": "m-old", "threadId": "t-old"}}])
+    create = respx.post(f"{API}/drafts")
+    result = run(send_job("create_draft"), tmp_path)
+    assert not create.called
+    assert result == {"provider_draft_id": "r-old", "rfc822_message_id": OUR_MESSAGE_ID, "thread_id": "t-old"}
 
 
 @respx.mock
 def test_message_without_signature_is_plain_text_only(tmp_path: Path) -> None:
     mock_login(respx.mock)
+    mock_drafts(respx.mock)
     drafts = respx.post(f"{API}/drafts").mock(
         return_value=httpx.Response(200, json={"id": "r-1", "message": {"id": "m-1", "threadId": "t-1"}})
     )
-    respx.get(f"{API}/messages/m-1").mock(return_value=metadata_response("m-1"))
     run(send_job("create_draft", signature=None), tmp_path)
     email = decoded_raw(sent_json(drafts)["message"]["raw"])
     assert email.get_content_type() == "text/plain"
@@ -132,48 +156,95 @@ def test_send_uses_the_existing_draft(tmp_path: Path) -> None:
     assert sent_json(send) == {"id": "r-777"}
     assert result == {
         "provider_message_id": "m-777",
-        "rfc822_message_id": "<m-777@mail.gmail.com>",
+        "rfc822_message_id": OUR_MESSAGE_ID,
         "thread_id": "t-777",
         "sent_at": datetime.fromtimestamp(1764755000, UTC).isoformat(),
     }
 
 
 @respx.mock
-def test_send_without_draft_sends_the_raw_message_in_its_thread(tmp_path: Path) -> None:
+def test_a_draft_already_sent_is_found_by_our_message_id(tmp_path: Path) -> None:
     mock_login(respx.mock)
+    respx.post(f"{API}/drafts/send").mock(return_value=httpx.Response(404, json={"error": {"code": 404}}))
+    mock_search(respx.mock, ["m-earlier"])
+    respx.get(f"{API}/messages/m-earlier").mock(return_value=metadata_response("m-earlier"))
+    raw_send = respx.post(f"{API}/messages/send")
+    result = run(send_job("send", message(provider_draft_id="r-gone")), tmp_path)
+    assert (result["provider_message_id"], result["thread_id"]) == ("m-earlier", "thread-sent")
+    assert not raw_send.called
+
+
+@respx.mock
+def test_missing_draft_never_sent_fails_without_sending_again(tmp_path: Path) -> None:
+    mock_login(respx.mock)
+    respx.post(f"{API}/drafts/send").mock(return_value=httpx.Response(404, json={"error": {"code": 404}}))
+    mock_search(respx.mock)
+    raw_send = respx.post(f"{API}/messages/send")
+    failure = failure_of(send_job("send", message(provider_draft_id="r-gone")), tmp_path)
+    assert (failure.reason, failure.retry) == ("draft_not_found", False)
+    assert not raw_send.called
+
+
+@respx.mock
+def test_send_without_draft_sends_the_raw_message_once_in_its_thread(tmp_path: Path) -> None:
+    mock_login(respx.mock)
+    search = mock_search(respx.mock)
     send = respx.post(f"{API}/messages/send").mock(
         return_value=httpx.Response(200, json={"id": "m-900", "threadId": "t-1", "labelIds": ["SENT"]})
     )
     respx.get(f"{API}/messages/m-900").mock(return_value=metadata_response("m-900"))
     values = message(thread_id="t-1", in_reply_to="<orig-1@shop.example>", subject="Re: Webshop ötlet")
     result = run(send_job("send", values), tmp_path)
+    assert search.called
     body = sent_json(send)
     assert body["threadId"] == "t-1"
     email = decoded_raw(body["raw"])
     assert (email["In-Reply-To"], email["References"]) == ("<orig-1@shop.example>", "<orig-1@shop.example>")
-    assert result["provider_message_id"] == "m-900"
+    assert email["Message-ID"] == OUR_MESSAGE_ID
+    assert (result["provider_message_id"], result["rfc822_message_id"]) == ("m-900", OUR_MESSAGE_ID)
+
+
+@respx.mock
+def test_a_retry_after_the_mail_went_out_does_not_send_again(tmp_path: Path) -> None:
+    mock_login(respx.mock)
+    mock_search(respx.mock, ["m-first"])
+    respx.get(f"{API}/messages/m-first").mock(return_value=metadata_response("m-first", "1764755000000"))
+    raw_send = respx.post(f"{API}/messages/send")
+    result = run(send_job("send"), tmp_path)
+    assert not raw_send.called
+    assert result == {
+        "provider_message_id": "m-first",
+        "rfc822_message_id": OUR_MESSAGE_ID,
+        "thread_id": "thread-sent",
+        "sent_at": datetime.fromtimestamp(1764755000, UTC).isoformat(),
+    }
 
 
 @respx.mock
 def test_sent_message_is_reported_even_when_details_cannot_be_read(tmp_path: Path) -> None:
     mock_login(respx.mock)
+    mock_search(respx.mock)
     respx.post(f"{API}/messages/send").mock(return_value=httpx.Response(200, json={"id": "m-5", "threadId": "t-5"}))
     respx.get(f"{API}/messages/m-5").mock(return_value=httpx.Response(503))
     before = datetime.now(UTC)
     result = run(send_job("send"), tmp_path)
-    assert (result["provider_message_id"], result["thread_id"]) == ("m-5", "t-5")
-    assert "rfc822_message_id" not in result
+    assert {key: result[key] for key in ("provider_message_id", "rfc822_message_id", "thread_id")} == {
+        "provider_message_id": "m-5",
+        "rfc822_message_id": OUR_MESSAGE_ID,
+        "thread_id": "t-5",
+    }
+    assert result["details_unavailable"] is True
     assert datetime.fromisoformat(result["sent_at"]) >= before
 
 
 @respx.mock
-def test_missing_draft_fails_without_sending_again(tmp_path: Path) -> None:
+def test_tokens_are_masked_for_the_job(tmp_path: Path) -> None:
     mock_login(respx.mock)
-    respx.post(f"{API}/drafts/send").mock(return_value=httpx.Response(404, json={"error": {"code": 404}}))
-    raw_send = respx.post(f"{API}/messages/send")
-    failure = failure_of(send_job("send", message(provider_draft_id="r-gone")), tmp_path)
-    assert (failure.reason, failure.retry) == ("draft_not_found", False)
-    assert not raw_send.called
+    mock_drafts(respx.mock)
+    respx.post(f"{API}/drafts").mock(return_value=httpx.Response(200, json={"id": "r-1", "message": {"id": "m-1"}}))
+    api = api_with_token()
+    run(send_job("create_draft"), tmp_path, api)
+    assert api.masked == [REFRESH_TOKEN, ACCESS_TOKEN]
 
 
 @respx.mock
@@ -188,9 +259,7 @@ def test_other_google_account_is_refused(tmp_path: Path) -> None:
 @respx.mock
 def test_revoked_grant_needs_reauth(tmp_path: Path) -> None:
     respx.post(TOKEN_URL).mock(
-        return_value=httpx.Response(
-            400, json={"error": "invalid_grant", "error_description": "Token has been revoked."}
-        )
+        return_value=httpx.Response(400, json={"error": "invalid_grant", "error_description": "Token revoked."})
     )
     failure = failure_of(send_job("create_draft"), tmp_path)
     assert (failure.reason, failure.retry) == ("mailbox_reauth_required", False)
@@ -249,21 +318,16 @@ def test_unauthorized_api_call_after_refresh_needs_reauth(tmp_path: Path) -> Non
 @respx.mock
 def test_api_errors(tmp_path: Path, response: httpx.Response, reason: str, retry: bool) -> None:
     mock_login(respx.mock)
+    mock_drafts(respx.mock)
     respx.post(f"{API}/drafts").mock(return_value=response)
     failure = failure_of(send_job("create_draft"), tmp_path)
     assert (failure.reason, failure.retry) == (reason, retry)
 
 
-@pytest.mark.parametrize(
-    ("stored", "reason"),
-    [
-        (json.dumps({"access_token": "only"}), "mailbox_reauth_required"),
-        ("not json", "mailbox_reauth_required"),
-    ],
-)
-def test_stored_token_without_refresh_token_needs_reauth(tmp_path: Path, stored: str, reason: str) -> None:
+@pytest.mark.parametrize("stored", [json.dumps({"access_token": "only"}), "not json"])
+def test_stored_token_without_refresh_token_needs_reauth(tmp_path: Path, stored: str) -> None:
     failure = failure_of(send_job("create_draft"), tmp_path, api_with_token(stored))
-    assert (failure.reason, failure.retry) == (reason, False)
+    assert (failure.reason, failure.retry) == ("mailbox_reauth_required", False)
 
 
 def test_unreadable_secret_fails(tmp_path: Path) -> None:
@@ -288,19 +352,9 @@ def test_unknown_action_and_bad_headers_fail(tmp_path: Path) -> None:
     assert (failure.reason, failure.retry) == ("invalid_send_action: schedule", False)
     with respx.mock:
         mock_login(respx.mock)
+        mock_search(respx.mock)
         failure = failure_of(send_job("send", message(subject="Hi\r\nBcc: all@example.com")), tmp_path)
     assert (failure.reason, failure.retry) == ("invalid_message_headers", False)
-
-
-@respx.mock
-def test_failure_text_never_carries_tokens_or_the_client_secret(tmp_path: Path) -> None:
-    mock_login(respx.mock)
-    secret = PROVIDER_ENVIRONMENT["GOOGLE_CLIENT_SECRET"]
-    respx.post(f"{API}/drafts").mock(
-        side_effect=RuntimeError(f"{ACCESS_TOKEN} {quote(REFRESH_TOKEN, safe='')} {json.dumps(secret)}")
-    )
-    failure = failure_of(send_job("create_draft"), tmp_path)
-    assert failure.reason == f'RuntimeError: {MASK} {MASK} "{MASK}"'
 
 
 def test_factory_needs_the_google_client() -> None:

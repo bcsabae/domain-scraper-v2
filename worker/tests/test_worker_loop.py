@@ -9,11 +9,18 @@ from pathlib import Path
 import pytest
 
 from outreach_worker.backoff import Backoff
-from outreach_worker.errors import ApiUnavailable, ContractViolation, Invalid, LeaseLost, Rejected
+from outreach_worker.errors import (
+    ApiUnavailable,
+    ContractViolation,
+    Forbidden,
+    Invalid,
+    LeaseLost,
+    NotFound,
+    Rejected,
+)
 from outreach_worker.failures import MAX_FAILURE_LENGTH
 from outreach_worker.handlers import HandlerRegistry, JobCancelled, JobControl, JobFailure
-from outreach_worker.loop import Worker
-from outreach_worker.runs import WORKER_SHUTDOWN
+from outreach_worker.loop import INVALID_CLAIMED_JOB, SHUTDOWN_RELEASE_SECONDS, Worker
 from tests.worker_fakes import FakeApi, RunningWorker, loop_config, make_job, wait_until
 
 
@@ -48,6 +55,13 @@ def make_worker(api, tmp_path: Path, handlers: dict, limits: dict | None = None,
     if clock is None:
         return Worker(api, api, HandlerRegistry(handlers), config)
     return Worker(api, api, HandlerRegistry(handlers), config, clock)
+
+
+def raising(error: Exception):
+    def call(*args):
+        raise error
+
+    return call
 
 
 def calls_for(api: FakeApi, name: str, job) -> list:
@@ -302,14 +316,32 @@ def test_a_refused_result_fails_the_job_without_retry(tmp_path):
     assert api.named("fail_job")[0].args[2:] == ("field_not_writable: industry", False)
 
 
-def test_an_unmapped_rejection_is_not_a_permanent_failure(tmp_path):
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        (Rejected("23505", "duplicate key"), "23505: duplicate key"),
+        (Forbidden("forbidden"), "forbidden"),
+        (NotFound("company_not_found"), "company_not_found"),
+    ],
+)
+def test_other_refusals_of_a_result_fail_the_job_with_retry(tmp_path, refusal, reason):
     job = make_job()
     api = FakeApi([job])
-    api.report_errors[job.id] = [Rejected("23505", "duplicate key")]
+    api.report_errors[job.id] = [refusal]
     with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}})):
-        wait_until(lambda: api.named("complete_job"))
-        time.sleep(0.1)
-    assert api.named("fail_job") == []
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == (reason, True)
+
+
+def test_a_blank_job_failure_reason_becomes_handler_failed(tmp_path):
+    api = FakeApi([make_job()])
+
+    def handler(job, control):
+        raise JobFailure("  ", retry=False)
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    assert api.named("fail_job")[0].args[2:] == ("handler_failed", False)
 
 
 def test_each_job_gets_its_own_work_dir_that_is_removed_afterwards(tmp_path):
@@ -385,20 +417,6 @@ def test_shutdown_signals_stopping_then_cancels_and_releases_after_the_grace_per
     assert api.named("fail_job") == []
     assert calls_for(api, "complete_job", stubborn) == []
     assert len(api.named("claim_jobs")) == claims_before_stop
-
-
-def test_shutdown_falls_back_to_fail_job_when_release_is_unavailable(tmp_path):
-    job = make_job()
-    api = FakeApi([job])
-    api.release_errors[job.id] = [Rejected("PGRST202", "Could not find the function")]
-    release = threading.Event()
-    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: release.wait(5)}, shutdown_grace_seconds=0.1)
-    running = RunningWorker(worker)
-    running.__enter__()
-    wait_until(lambda: worker.running()["crawl"] == 1)
-    running.stop()
-    release.set()
-    assert calls_for(api, "fail_job", job)[0].args[2:] == (WORKER_SHUTDOWN, True)
 
 
 def test_a_lost_lease_at_release_is_dropped(tmp_path):
@@ -552,3 +570,123 @@ def test_when_all_slots_are_busy_a_renewal_counts_as_contact(tmp_path, caplog):
         wait_until(lambda: len(api.named("renew_job")) > renewals)
         wait_until(lambda: worker.health()[0])
         release.set()
+
+
+def test_shutdown_releases_all_stuck_jobs_in_parallel_with_a_bounded_timeout(tmp_path):
+    jobs = [make_job() for _ in range(3)]
+    api = FakeApi(jobs)
+    api.release_delay = 0.4
+    release = threading.Event()
+    worker = make_worker(
+        api, tmp_path, {"crawl": lambda job, control: release.wait(5)}, {"crawl": 3}, shutdown_grace_seconds=0.1
+    )
+    running = RunningWorker(worker)
+    running.__enter__()
+    wait_until(lambda: worker.running()["crawl"] == 3)
+    started = time.monotonic()
+    running.stop()
+    elapsed = time.monotonic() - started
+    release.set()
+    assert len(api.named("release_job")) == 3
+    assert all(call.args[2] == SHUTDOWN_RELEASE_SECONDS for call in api.named("release_job"))
+    assert elapsed < 0.1 + 3 * 0.4
+
+
+def test_a_run_still_reporting_at_shutdown_finishes_its_report(tmp_path):
+    job = make_job()
+    api = FakeApi([job])
+    api.complete_delay = 0.4
+    worker = make_worker(
+        api, tmp_path, {"crawl": lambda job, control: control.stopping.wait(5) and {}}, shutdown_grace_seconds=0.1
+    )
+    running = RunningWorker(worker)
+    running.__enter__()
+    wait_until(lambda: worker.running()["crawl"] == 1)
+    running.stop()
+    assert calls_for(api, "complete_job", job)
+    assert not worker.running()["crawl"]
+    assert api.named("release_job") == []
+
+
+def test_a_job_thread_that_cannot_start_is_failed_and_frees_its_slot(tmp_path, monkeypatch):
+    job = make_job()
+    api = FakeApi([job])
+    real_start = threading.Thread.start
+
+    def refuse_job_threads(thread):
+        if thread.name.startswith("job-"):
+            raise RuntimeError("can't start new thread")
+        real_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", refuse_job_threads)
+    worker = make_worker(api, tmp_path, {"crawl": lambda job, control: {}})
+    with RunningWorker(worker):
+        wait_until(lambda: api.named("fail_job"))
+        assert worker.running() == {"crawl": 0}
+        time.sleep(0.15)
+    assert api.named("fail_job")[0].args[2:] == ("RuntimeError: can't start new thread", True)
+    assert calls_for(api, "renew_job", job) == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_claimed_rows_that_break_the_contract_are_failed_without_retry(tmp_path):
+    valid, broken = make_job(), make_job()
+    api = FakeApi([valid])
+    api.invalid_claims = [broken.id]
+    api.unreadable_claims = 1
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": lambda job, control: {}})):
+        wait_until(lambda: calls_for(api, "complete_job", valid) and calls_for(api, "fail_job", broken))
+    call = calls_for(api, "fail_job", broken)[0]
+    assert call.args[1] == api.named("claim_jobs")[0].args[2]
+    assert call.args[2:] == (INVALID_CLAIMED_JOB, False)
+
+
+def test_handlers_cannot_call_lifecycle_rpcs(tmp_path):
+    api = FakeApi()
+    control = JobControl(api, "holder", tmp_path)
+    for name in ("claim_jobs", "renew_job", "complete_job", "fail_job", "release_job"):
+        with pytest.raises(ValueError, match="may not call"):
+            control.rpc(name, {})
+    control.rpc("save_crawl_run", {"p_job_id": "x"})
+    assert [call.args[0] for call in api.named("rpc")] == ["save_crawl_run"]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        (Invalid("invalid_raw_path", "a/b"), "invalid_raw_path: a/b"),
+        (Invalid("registry_result_empty"), "registry_result_empty"),
+    ],
+)
+def test_a_22023_answer_to_a_handler_rpc_is_a_permanent_job_failure(tmp_path, refusal, reason):
+    api = FakeApi()
+    api.rpc = raising(refusal)
+    control = JobControl(api, "holder", tmp_path)
+    with pytest.raises(JobFailure) as failure:
+        control.rpc("save_crawl_run", {})
+    assert (failure.value.reason, failure.value.retry) == (reason, False)
+
+
+@pytest.mark.parametrize(
+    "error", [LeaseLost("lease_lost"), ApiUnavailable("http_503"), Rejected("23505"), Forbidden("forbidden")]
+)
+def test_other_handler_rpc_errors_pass_through_unchanged(tmp_path, error):
+    api = FakeApi()
+    api.rpc = raising(error)
+    control = JobControl(api, "holder", tmp_path)
+    with pytest.raises(type(error)) as raised:
+        control.rpc("save_messages", {})
+    assert raised.value is error
+
+
+def test_masked_values_are_hidden_in_job_errors(tmp_path):
+    api = FakeApi([make_job()])
+
+    def handler(job, control):
+        control.mask("provider-key-1", None)
+        raise RuntimeError("provider said no to provider-key-1 (provider-key-1 in url: provider%2Dkey-1)")
+
+    with RunningWorker(make_worker(api, tmp_path, {"crawl": handler})):
+        wait_until(lambda: api.named("fail_job"))
+    assert "provider-key-1" not in api.named("fail_job")[0].args[2]
+    assert api.named("mask")[0].args == ("provider-key-1", None)

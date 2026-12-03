@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from .client import ApiClient
 from .errors import ApiUnavailable, LoginRejected
+from .failures import describe_exception, failure_text
 from .handlers import HandlerRegistry
 from .health import HealthServer
 from .kinds import build_registry
@@ -19,6 +20,7 @@ log = logging.getLogger("outreach_worker")
 EXIT_OK = 0
 EXIT_LOGIN_REJECTED = 1
 EXIT_BAD_SETTINGS = 2
+EXIT_CRASHED = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 
@@ -73,6 +75,16 @@ def install_stop_signals(worker: Worker) -> None:
 def serve(settings: Settings, registry: HandlerRegistry) -> None:
     redactor = Redactor()
     redactor.add(*settings.provider_secrets())
+    try:
+        run_worker(settings, registry, redactor)
+    except StartupError:
+        raise
+    except Exception as error:
+        message = failure_text(describe_exception(error), redactor.redact)
+        raise StartupError(f"worker crashed: {message}", EXIT_CRASHED) from None
+
+
+def run_worker(settings: Settings, registry: HandlerRegistry, redactor: Redactor) -> None:
     api = ApiClient.from_settings(settings, redactor)
     try:
         first_login(api)

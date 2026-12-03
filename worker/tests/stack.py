@@ -165,3 +165,7 @@ def build_worker(workspace: Workspace, tmp_path: Path, handlers: dict, limits: d
     )
     api = workspace.client(workspace.worker)
     return Worker(api, api, HandlerRegistry(handlers), config)
+
+
+def company_row(stack: Stack, company_id: uuid.UUID | str) -> dict[str, Any]:
+    return sql(stack, "select * from core.companies where id = %(id)s", {"id": company_id})[0]

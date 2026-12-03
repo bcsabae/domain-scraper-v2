@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote
 
 import httpx
 import pytest
@@ -13,7 +12,6 @@ from intel_framework import CrawlResult, write_pages
 from intel_framework.models import Page
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
-from outreach_worker.redaction import MASK
 from outreach_worker.settings import SettingsError
 from tests.kind_fakes import HandlerApi, handler_control
 from tests.pack import SEED_SQL
@@ -216,16 +214,8 @@ def test_invalid_response_schema_fails_without_retry(tmp_path: Path, stored_page
     assert failure.reason == "invalid_enricher_config: model, response_schema, system_prompt, user_template"
 
 
-@respx.mock
-def test_failure_text_never_carries_the_api_key(tmp_path: Path, stored_pages: bytes) -> None:
-    key = PROVIDER_ENVIRONMENT["LLM_API_KEY"]
-    respx.post(COMPLETIONS_URL).mock(side_effect=RuntimeError(f"rejected {quote(key, safe='')} {json.dumps(key)}"))
-    failure = failure_of(ai_job(), tmp_path, stored_pages)
-    assert failure.reason == f'RuntimeError: rejected {MASK} "{MASK}"'
-
-
 def test_enrich_factory_needs_some_provider_and_complete_llm_settings() -> None:
-    with pytest.raises(SettingsError, match="LLM_BASE_URL and LLM_API_KEY, or SERPAPI_KEY"):
+    with pytest.raises(SettingsError, match="providers: LLM_API_KEY, LLM_BASE_URL, SERPAPI_KEY"):
         enrich_handler(provider_settings(LLM_BASE_URL="", LLM_API_KEY="", SERPAPI_KEY=""))
     with pytest.raises(SettingsError, match="LLM_API_KEY"):
         enrich_handler(provider_settings(LLM_API_KEY=""))

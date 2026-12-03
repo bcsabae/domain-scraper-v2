@@ -2,33 +2,24 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
-
-from ..handlers import JobControl, JobFailure
+from ..handlers import JobControl
 from ..models import ContractModel, Job
 from ..settings import Settings
+from .job_context import optional_context_part
 from .mail_format import addresses, headers_of, internal_time, plain_text
+from .providers import gmail
 from .providers.gmail import GmailAccess, GmailNotFound, Mailbox, mail_account_of
-from .providers.masking import masked_failures
+from .values import present
 
 SYNC_WINDOW_DAYS = 14
 SKIPPED_LABELS = frozenset({"DRAFT", "SPAM", "TRASH"})
 HISTORY_TYPE = "messageAdded"
+KEPT_EVEN_IF_EMPTY = ("subject", "body")
 
 
 class SenderIdentity(ContractModel):
     id: str
     email: str
-
-
-_IDENTITIES = TypeAdapter(list[SenderIdentity])
-
-
-def sender_identities(job: Job) -> list[SenderIdentity]:
-    try:
-        return _IDENTITIES.validate_python(job.context.get("sender_identities") or [])
-    except ValidationError as error:
-        raise JobFailure(f"invalid_sync_context: {error.error_count()} errors", retry=False) from None
 
 
 def paged(mailbox: Mailbox, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -54,13 +45,18 @@ def history_since(mailbox: Mailbox, cursor: str) -> tuple[list[str], str]:
     return ids, str(pages[-1].get("historyId") or cursor)
 
 
-def recent_messages(mailbox: Mailbox) -> tuple[list[str], str]:
+def profile_cursor(mailbox: Mailbox) -> str | None:
+    history_id = mailbox.profile.get("historyId")
+    return str(history_id) if history_id else None
+
+
+def recent_messages(mailbox: Mailbox) -> tuple[list[str], str | None]:
     pages = paged(mailbox, "messages", {"q": f"newer_than:{SYNC_WINDOW_DAYS}d"})
     ids = [message["id"] for page in pages for message in page.get("messages") or [] if message.get("id")]
-    return ids, str(mailbox.profile.get("historyId") or "")
+    return ids, profile_cursor(mailbox)
 
 
-def changed_message_ids(mailbox: Mailbox, cursor: str | None) -> tuple[list[str], str, bool]:
+def changed_message_ids(mailbox: Mailbox, cursor: str | None) -> tuple[list[str], str | None, bool]:
     if cursor:
         try:
             ids, new_cursor = history_since(mailbox, cursor)
@@ -110,7 +106,24 @@ def sync_item(message: dict[str, Any], identity_email: str) -> dict[str, Any] | 
         "subject": headers.get("subject", ""),
         "body": plain_text(message),
     }
-    return {key: value for key, value in item.items() if value or key in ("subject", "body")}
+    return present(item, KEPT_EVEN_IF_EMPTY)
+
+
+def save_identity_messages(
+    job: Job, control: JobControl, identity: SenderIdentity, messages: list[dict[str, Any]], cursor: str | None
+) -> int:
+    items = [item for message in messages if (item := sync_item(message, identity.email))]
+    saved = control.rpc(
+        "save_messages",
+        {
+            "p_job_id": str(job.id),
+            "p_worker": control.worker,
+            "p_sender_identity_id": identity.id,
+            "p_messages": items,
+            "p_cursor": cursor,
+        },
+    )
+    return saved or 0
 
 
 class SyncHandler:
@@ -119,30 +132,18 @@ class SyncHandler:
 
     def __call__(self, job: Job, control: JobControl) -> dict[str, Any]:
         account = mail_account_of(job)
-        identities = sender_identities(job)
-        with masked_failures(self._access.mask.redactor()) as redactor:
-            mailbox = self._access.open(account, control, redactor)
-            ids, cursor, full = changed_message_ids(mailbox, account.sync_cursor)
-            messages = fetched_messages(mailbox, ids, control)
-            saved = 0
-            for position, identity in enumerate(identities):
-                items = [item for message in messages if (item := sync_item(message, identity.email))]
-                last = position == len(identities) - 1
-                saved += (
-                    control.rpc(
-                        "save_messages",
-                        {
-                            "p_job_id": str(job.id),
-                            "p_worker": control.worker,
-                            "p_sender_identity_id": identity.id,
-                            "p_messages": items,
-                            "p_cursor": (cursor or None) if last else None,
-                        },
-                    )
-                    or 0
-                )
-            return {"messages": len(messages), "saved": saved, "cursor": cursor, "full_sync": full}
+        identities = optional_context_part(job, "sender_identities", list[SenderIdentity], "sender_identities") or []
+        mailbox = self._access.open(account, control)
+        if not identities:
+            return {"messages": 0, "saved": 0, "cursor": profile_cursor(mailbox), "full_sync": False}
+        ids, cursor, full = changed_message_ids(mailbox, account.sync_cursor)
+        messages = fetched_messages(mailbox, ids, control)
+        saved = sum(
+            save_identity_messages(job, control, identity, messages, cursor if identity is identities[-1] else None)
+            for identity in identities
+        )
+        return {"messages": len(messages), "saved": saved, "cursor": cursor, "full_sync": full}
 
 
 def sync_handler(settings: Settings) -> SyncHandler:
-    return SyncHandler(GmailAccess.from_settings(settings))
+    return SyncHandler(gmail.PLUGIN.built(settings))

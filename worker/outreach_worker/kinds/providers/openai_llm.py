@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from jsonschema import SchemaError, validators
@@ -9,13 +9,19 @@ from pydantic import Field
 
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
-from ...settings import Settings
 from ..enricher_context import Enricher, provider_config, writable_values
 from ..prompt_inputs import filled_template, prompt_inputs
-from .http_calls import call, json_of, provider_client, status_failure
-from .masking import SecretMask
+from .http_calls import call, json_object, provider_client, status_failure
+from .plugin import ProviderPlugin
 
+if TYPE_CHECKING:
+    from ...settings import Settings
+
+NAME = "openai_compatible_llm"
+ENRICHER_KIND = "ai_prompt"
+ENVIRONMENT = {"LLM_BASE_URL": "llm_base_url", "LLM_API_KEY": "llm_api_key"}
 SERVICE = "llm"
+COMPLETIONS_PATH = "/chat/completions"
 TIMEOUT_SECONDS = 180
 RESPONSE_FORMAT_NAME = "response"
 
@@ -81,14 +87,12 @@ def parsed_output(content: str, validator: Any) -> dict[str, Any]:
 
 class LlmEnricher:
     def __init__(self, base_url: str, api_key: str, client: httpx.Client) -> None:
-        self._url = f"{base_url}/chat/completions"
+        self._url = f"{base_url}{COMPLETIONS_PATH}"
         self._api_key = api_key
         self._client = client
-        self.mask = SecretMask(api_key)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> LlmEnricher:
-        settings.require("llm_base_url", "llm_api_key")
         return cls(settings.llm_base_url, settings.llm_api_key.get_secret_value(), provider_client(TIMEOUT_SECONDS))
 
     def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
@@ -106,5 +110,8 @@ class LlmEnricher:
         )
         if not response.is_success:
             raise status_failure(SERVICE, response.status_code)
-        output = parsed_output(message_content(json_of(response, SERVICE)), validator)
+        output = parsed_output(message_content(json_object(response, SERVICE)), validator)
         return {"values": writable_values(output, enricher.writes)}
+
+
+PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, ENVIRONMENT, LlmEnricher.from_settings)

@@ -38,14 +38,6 @@ ENVIRONMENT_FIELDS = {
     "HEALTH_HOST": "health_host",
     "HEALTH_PORT": "health_port",
     "WORK_DIR": "work_dir",
-    "BESZAMOLO_URL": "beszamolo_url",
-    "BESZAMOLO_USER": "beszamolo_user",
-    "BESZAMOLO_PASSWORD": "beszamolo_password",
-    "LLM_BASE_URL": "llm_base_url",
-    "LLM_API_KEY": "llm_api_key",
-    "SERPAPI_KEY": "serpapi_key",
-    "GOOGLE_CLIENT_ID": "google_client_id",
-    "GOOGLE_CLIENT_SECRET": "google_client_secret",
 }
 
 
@@ -107,16 +99,16 @@ class Settings(BaseModel):
     health_host: str = "127.0.0.1"
     health_port: int = Field(default=8080, ge=0, le=65535)
     work_dir: Path = Field(default_factory=default_work_dir)
-    beszamolo_url: str | None = None
-    beszamolo_user: str | None = None
-    beszamolo_password: SecretStr | None = None
+    registry_url: str | None = None
+    registry_user: str | None = None
+    registry_password: SecretStr | None = None
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None
     serpapi_key: SecretStr | None = None
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
 
-    @field_validator("supabase_url", "beszamolo_url", "llm_base_url")
+    @field_validator("supabase_url", "registry_url", "llm_base_url")
     @classmethod
     def _http_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -179,18 +171,27 @@ class Settings(BaseModel):
         return self.renew_interval() * RENEW_TIMEOUT_SHARE
 
     def require(self, *fields: str) -> None:
-        names = {field: name for name, field in ENVIRONMENT_FIELDS.items()}
+        names = variable_names()
         missing = [names[field] for field in fields if getattr(self, field) is None]
         if missing:
             raise SettingsError(f"missing settings for the registered handlers: {', '.join(missing)}")
 
     def provider_secrets(self) -> list[str]:
-        values = (self.beszamolo_password, self.llm_api_key, self.serpapi_key, self.google_client_secret)
-        return [value.get_secret_value() for value in values if value is not None]
+        return [value.get_secret_value() for value in vars(self).values() if isinstance(value, SecretStr)]
+
+
+def environment_fields() -> dict[str, str]:
+    from .kinds.providers import PROVIDER_ENVIRONMENT
+
+    return ENVIRONMENT_FIELDS | PROVIDER_ENVIRONMENT
+
+
+def variable_names() -> dict[str, str]:
+    return {field: name for name, field in environment_fields().items()}
 
 
 def _describe(error: ValidationError) -> str:
-    names = {field: name for name, field in ENVIRONMENT_FIELDS.items()}
+    names = variable_names()
     lines = []
     for item in error.errors(include_input=False, include_url=False):
         location = item["loc"][0] if item["loc"] else ""
@@ -199,7 +200,8 @@ def _describe(error: ValidationError) -> str:
 
 
 def load_settings(environ: Mapping[str, str]) -> Settings:
-    values = {field: environ[name] for name, field in ENVIRONMENT_FIELDS.items() if environ.get(name, "").strip()}
+    fields = environment_fields()
+    values = {field: environ[name] for name, field in fields.items() if environ.get(name, "").strip()}
     try:
         return Settings.model_validate(values)
     except ValidationError as error:

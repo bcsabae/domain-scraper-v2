@@ -10,6 +10,15 @@ from .config import EngineConfig, PageClassificationConfig
 from .models import Page
 
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
+FILE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "ico", "css", "js", "pdf")
+
+
+def is_email(candidate: str) -> bool:
+    return candidate.rsplit(".", 1)[-1].lower() not in FILE_EXTENSIONS
+
+
+def page_emails(html: str) -> list[str]:
+    return list(dict.fromkeys(email for email in _EMAIL_RE.findall(html) if is_email(email)))
 
 
 def parse_page(url: str, depth: int, html: str, fetched_at: datetime, config: EngineConfig) -> Page:
@@ -23,7 +32,7 @@ def parse_page(url: str, depth: int, html: str, fetched_at: datetime, config: En
         raw_html=html,
         parsed_text=re.sub(r"\s+", " ", soup.get_text(separator=" ")).strip(),
         links=[urljoin(url, anchor["href"].strip()) for anchor in soup.find_all("a", href=True)],
-        emails=list(dict.fromkeys(_EMAIL_RE.findall(html))),
+        emails=page_emails(html),
         fetched_at=fetched_at,
     )
 

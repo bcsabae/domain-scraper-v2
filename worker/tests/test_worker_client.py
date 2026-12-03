@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -21,6 +22,7 @@ from outreach_worker.errors import (
     NotFound,
     Rejected,
 )
+from outreach_worker.ports import Claimed
 from outreach_worker.redaction import Redactor
 
 BASE = "http://supabase.test"
@@ -90,7 +92,7 @@ def mock(clock):
 
 def test_rpc_sends_the_api_headers_and_arguments(api, mock):
     route = mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=[]))
-    assert api.claim_jobs(["crawl"], 2, "box-1", 300) == []
+    assert api.claim_jobs(["crawl"], 2, "box-1", 300) == Claimed()
     request = route.calls.last.request
     assert request.headers["apikey"] == KEY
     assert request.headers["authorization"] == "Bearer access-1"
@@ -187,6 +189,10 @@ def postgrest(status: int, sqlstate: str, message: str, details: str = "") -> ht
         (postgrest(409, "23505", "duplicate key"), Rejected, "23505", "duplicate key"),
         (httpx.Response(400, text="not json"), Rejected, "http_400", ""),
         (httpx.Response(503, text="down"), ApiUnavailable, "http_503", ""),
+        (httpx.Response(429, text="slow down"), ApiUnavailable, "http_429", ""),
+        (postgrest(500, "P0002", "company_not_found"), NotFound, "company_not_found", ""),
+        (postgrest(500, "P0001", "boom"), ApiUnavailable, "http_500", ""),
+        (postgrest(400, "22023", "invalid_claim"), Invalid, "invalid_claim", ""),
     ],
 )
 def test_postgrest_errors_are_typed(api, mock, response, error_type, code, detail):
@@ -225,7 +231,7 @@ def test_a_job_that_is_no_longer_held_is_a_lost_lease(api, mock, response, code,
         "renew_job": lambda: api.renew_job(uuid4(), "box-1", 300),
         "complete_job": lambda: api.complete_job(uuid4(), "box-1", {}),
         "fail_job": lambda: api.fail_job(uuid4(), "box-1", "boom", True),
-        "release_job": lambda: api.release_job(uuid4(), "box-1"),
+        "release_job": lambda: api.release_job(uuid4(), "box-1", 5),
     }
     with pytest.raises(LeaseLost) as error:
         calls[call]()
@@ -252,7 +258,7 @@ def test_claim_jobs_parses_jobs_and_ignores_added_keys(api, mock):
         "added_later": True,
     }
     mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=[row]))
-    [job] = api.claim_jobs(["crawl"], 1, "box-1", 300)
+    [job] = api.claim_jobs(["crawl"], 1, "box-1", 300).jobs
     assert job.id == job_id
     assert job.company_id == company_id
     assert job.locked_until == datetime(2026, 12, 3, 10, tzinfo=UTC)
@@ -266,8 +272,8 @@ def test_renew_complete_and_fail_send_the_worker_and_job(api, mock):
     fail = mock.post(f"{RPC}/fail_job").mock(return_value=httpx.Response(200, json="queued"))
     release = mock.post(f"{RPC}/release_job").mock(return_value=httpx.Response(200, json="queued"))
     assert api.renew_job(job_id, "box-1", 60, timeout=2.5) == datetime(2026, 12, 3, 10, 5, tzinfo=UTC)
-    assert renew.calls.last.request.extensions["timeout"] == {"connect": 2.5, "read": 2.5, "write": 2.5, "pool": 2.5}
-    assert api.release_job(job_id, "box-1") == "queued"
+    assert all(2 < value <= 2.5 for value in renew.calls.last.request.extensions["timeout"].values())
+    assert api.release_job(job_id, "box-1", 5) == "queued"
     assert json.loads(release.calls.last.request.content) == {"p_job_id": str(job_id), "p_worker": "box-1"}
     assert api.complete_job(job_id, "box-1", {"pages": 3}) is None
     assert api.fail_job(job_id, "box-1", "boom", False) == "queued"
@@ -397,7 +403,7 @@ def test_rpc_names_are_checked(api):
 
 
 def test_claimed_rows_that_break_the_contract_are_a_typed_api_error(api, mock):
-    mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=[{"id": "not-a-uuid"}]))
+    mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json={"not": "a list"}))
     with pytest.raises(ContractViolation, match="invalid_claimed_jobs"):
         api.claim_jobs(["crawl"], 1, "box-1", 300)
 
@@ -420,3 +426,67 @@ def test_an_upload_retried_after_401_resends_the_whole_file(api, mock, tmp_path)
     )
     api.upload("crawls", "ws/job/pages.jsonl.gz", path, "application/gzip")
     assert [call.request.read() for call in route.calls] == [b"gzip-bytes", b"gzip-bytes"]
+
+
+def test_a_job_not_found_sent_as_http_500_is_a_lost_lease(api, mock):
+    mock.post(f"{RPC}/renew_job").mock(return_value=postgrest(500, "P0002", "job_not_found"))
+    with pytest.raises(LeaseLost, match="job_not_found"):
+        api.renew_job(uuid4(), "box-1", 300)
+
+
+def test_any_httpx_error_is_transient(api, mock):
+    mock.post(f"{RPC}/claim_jobs").mock(side_effect=httpx.DecodingError("garbled"))
+    with pytest.raises(ApiUnavailable, match="DecodingError"):
+        api.claim_jobs(["crawl"], 1, "box-1", 300)
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 404])
+def test_auth_server_trouble_at_login_is_transient(api, status):
+    with respx.mock() as router:
+        router.post(TOKEN_URL).mock(return_value=httpx.Response(status, json={"error_code": "over_request_rate_limit"}))
+        with pytest.raises(ApiUnavailable):
+            api.login()
+
+
+@pytest.mark.parametrize("status", [400, 401, 403])
+def test_only_credential_answers_reject_the_login(api, status):
+    with respx.mock() as router:
+        router.post(TOKEN_URL).mock(return_value=httpx.Response(status, json={"error_code": "invalid_credentials"}))
+        with pytest.raises(LoginRejected, match="invalid_credentials"):
+            api.login()
+
+
+def test_a_slow_token_refresh_spends_the_same_renewal_deadline(api, clock):
+    def slow_refresh(request):
+        time.sleep(0.15)
+        return token_response("access-2", "refresh-2", clock)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.post(TOKEN_URL).mock(
+            side_effect=[token_response("access-1", "refresh-1", clock), slow_refresh, slow_refresh]
+        )
+        renew = router.post(f"{RPC}/renew_job").mock(return_value=httpx.Response(200, json="2026-12-03T10:05:00+00:00"))
+        api.login()
+        clock.now += 3600
+        with pytest.raises(ApiUnavailable, match="deadline_passed"):
+            api.renew_job(uuid4(), "box-1", 300, timeout=0.1)
+    assert renew.calls.call_count == 0
+
+
+def test_claimed_rows_are_validated_one_by_one(api, mock):
+    good, bad = uuid4(), uuid4()
+    rows = [
+        {"id": str(good), "kind": "crawl", "attempts": 1, "max_attempts": 5, "locked_until": "2026-12-03T10:00:00Z"},
+        {"id": str(bad), "kind": "crawl", "attempts": "many"},
+        {"kind": "crawl"},
+    ]
+    mock.post(f"{RPC}/claim_jobs").mock(return_value=httpx.Response(200, json=rows))
+    claimed = api.claim_jobs(["crawl"], 3, "box-1", 300)
+    assert [job.id for job in claimed.jobs] == [good]
+    assert claimed.invalid_ids == [bad]
+    assert claimed.unreadable == 1
+
+
+def test_masked_values_and_their_encoded_forms_are_redacted(api):
+    api.mask("key with/slash", None)
+    assert api.redact("a key with/slash b key%20with%2Fslash c key+with%2Fslash") == "a *** b *** c ***"

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from intel_framework import ConfigError, CrawlOutcome, NetworkPolicy, load_pages
+from outreach_worker.errors import Invalid
 from outreach_worker.handlers import JobCancelled, JobFailure
 from outreach_worker.kinds import crawl as crawl_kind
 from outreach_worker.kinds.crawl import CrawlHandler
@@ -239,3 +240,22 @@ def test_a_job_cancelled_during_the_uploads_is_never_saved(api, monkeypatch, tmp
         CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), control)
     assert len(api.named("upload")) == 1
     assert api.named("rpc") == []
+
+
+def test_a_retry_after_a_saved_run_completes_from_it_without_crawling(api, monkeypatch, tmp_path):
+    recorder = install(monkeypatch, RecordingCrawl(raw_path=with_raw_file))
+    job = crawl_job("https://mintabutor.hu")
+    saved = {"id": RUN_ID, "status": "done", "stats": {"pages": 7, "failed_pages": [{"url": "x", "depth": 1}]}}
+    job = make_job("crawl", payload=job.payload, context=job.context | {"saved_run": saved})
+    result = CrawlHandler(WORKSPACE_ID)(job, handler_control(api, tmp_path))
+    assert result == {"crawl_run_id": RUN_ID, "status": "done", "pages": 7, "failed_pages": 1, "already_saved": True}
+    assert recorder.calls == []
+    assert api.calls == []
+
+
+def test_a_refused_save_fails_without_retry(monkeypatch, tmp_path):
+    install(monkeypatch, RecordingCrawl())
+    api = HandlerApi(rpc_results={"save_crawl_run": Invalid("invalid_raw_path", "elsewhere/pages.jsonl.gz")})
+    with pytest.raises(JobFailure) as failure:
+        CrawlHandler(WORKSPACE_ID)(crawl_job("https://mintabutor.hu"), handler_control(api, tmp_path))
+    assert (failure.value.reason, failure.value.retry) == ("invalid_raw_path: elsewhere/pages.jsonl.gz", False)

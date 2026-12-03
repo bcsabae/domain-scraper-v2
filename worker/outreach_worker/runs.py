@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .backoff import Backoff
-from .errors import MISSING_RPC_CODE, ApiError, ApiUnavailable, Invalid, LeaseLost, Rejected
+from .errors import ApiError, ApiUnavailable, Invalid, LeaseLost
 from .failures import describe_exception, failure_text
 from .handlers import Handler, JobCancelled, JobControl, JobFailure
 from .lease import LeaseEvents, LeaseKeeper, LeaseTiming
@@ -20,7 +20,6 @@ from .ports import JobApi, QueueApi
 
 log = logging.getLogger(__name__)
 
-WORKER_SHUTDOWN = "worker_shutdown"
 JOB_CANCELLED = "job_cancelled"
 
 
@@ -63,6 +62,7 @@ class JobRun:
         self.control = JobControl(job_api, holder, self._work_dir)
         self._lock = threading.Lock()
         self._settled = False
+        self._reporting = False
         self._lost = threading.Event()
         events = LeaseEvents(lost=self._lose, renewed=hooks.renewed, renew_failed=hooks.renew_failed)
         self._keeper = LeaseKeeper(queue, job.id, holder, settings.timing, held_since, events, clock)
@@ -70,21 +70,31 @@ class JobRun:
 
     def start(self) -> None:
         self._keeper.start()
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            self._cleanup()
+            raise
 
     def request_stop(self) -> None:
         self.control.stopping.set()
 
+    @property
+    def reporting(self) -> bool:
+        return self._reporting and self._thread.is_alive()
+
     def join(self, timeout: float) -> bool:
+        if self._thread.ident is None:
+            return True
         self._thread.join(timeout)
         return not self._thread.is_alive()
 
-    def release(self) -> None:
+    def release(self, timeout: float) -> None:
         if not self._claim_settlement():
             return
         self.control.cancelled.set()
         log.warning("job %s still running after the grace period; releasing it", self.job.id)
-        self._report(self._release_or_fail, resend_when_unavailable=False)
+        self._report(lambda: self._queue.release_job(self.job.id, self.holder, timeout), resend_when_unavailable=False)
         self._cleanup()
 
     def _lose(self, reason: str) -> None:
@@ -96,6 +106,7 @@ class JobRun:
         try:
             report = self._outcome()
             if self._claim_settlement():
+                self._reporting = True
                 self._report(report, resend_when_unavailable=True)
         finally:
             self._cleanup()
@@ -125,17 +136,12 @@ class JobRun:
     def _complete(self, result: dict[str, Any]) -> None:
         try:
             self._queue.complete_job(self.job.id, self.holder, result)
-        except Invalid as refusal:
+        except (LeaseLost, ApiUnavailable):
+            raise
+        except ApiError as refusal:
+            permanent = isinstance(refusal, Invalid)
             log.error("job %s: result refused (%s); failing it", self.job.id, refusal.code)
-            self._fail(failure_text(str(refusal), self._redact), False)
-
-    def _release_or_fail(self) -> None:
-        try:
-            self._queue.release_job(self.job.id, self.holder)
-        except Rejected as error:
-            if error.code != MISSING_RPC_CODE:
-                raise
-            self._fail(WORKER_SHUTDOWN, True)
+            self._fail(failure_text(str(refusal), self._redact), not permanent)
 
     def _claim_settlement(self) -> bool:
         with self._lock:

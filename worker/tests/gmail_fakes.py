@@ -81,13 +81,14 @@ def gmail_message(
     in_reply_to: str | None = None,
     html: bool = False,
     cc: str | None = None,
+    rfc822_message_id: str | None = None,
 ) -> dict[str, Any]:
     headers = [
         {"name": "Delivered-To", "value": SENDER_EMAIL},
         {"name": "From", "value": sender},
         {"name": "To", "value": to},
         {"name": "Subject", "value": subject},
-        {"name": "Message-ID", "value": f"<{message_id}@mail.example>"},
+        {"name": "Message-ID", "value": rfc822_message_id or f"<{message_id}@mail.example>"},
         {"name": "Date", "value": "Wed, 3 Dec 2026 10:20:00 +0100"},
     ]
     if cc:

@@ -1,20 +1,48 @@
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from .errors import ApiUnavailable
 
+DEADLINE_PASSED = "deadline_passed"
 
-def send(http: httpx.Client, method: str, url: str, timeout: float | None, **options: Any) -> httpx.Response:
+
+@dataclass(frozen=True)
+class Deadline:
+    at: float | None
+
+    @classmethod
+    def within(cls, seconds: float | None) -> Deadline:
+        return cls(None if seconds is None else time.monotonic() + seconds)
+
+    def remaining(self) -> float | None:
+        if self.at is None:
+            return None
+        left = self.at - time.monotonic()
+        if left <= 0:
+            raise ApiUnavailable(DEADLINE_PASSED)
+        return left
+
+
+NO_DEADLINE = Deadline(None)
+
+
+def send(http: httpx.Client, method: str, url: str, deadline: Deadline, **options: Any) -> httpx.Response:
+    remaining = deadline.remaining()
     try:
-        response = http.request(method, url, timeout=http.timeout if timeout is None else timeout, **options)
-    except httpx.TransportError as error:
+        return http.request(method, url, timeout=http.timeout if remaining is None else remaining, **options)
+    except httpx.HTTPError as error:
         raise ApiUnavailable("network_error", type(error).__name__) from None
-    if response.status_code >= 500:
-        raise ApiUnavailable(f"http_{response.status_code}")
-    return response
+
+
+def unavailable(response: httpx.Response) -> ApiUnavailable | None:
+    if response.status_code >= 500 or response.status_code == 429:
+        return ApiUnavailable(f"http_{response.status_code}")
+    return None
 
 
 def json_body(response: httpx.Response) -> Any:

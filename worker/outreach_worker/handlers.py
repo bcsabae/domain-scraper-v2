@@ -5,8 +5,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from .errors import Invalid
 from .models import Job
 from .ports import JobApi
+
+LIFECYCLE_RPCS = frozenset({"claim_jobs", "renew_job", "complete_job", "fail_job", "release_job"})
 
 
 class JobFailure(Exception):
@@ -33,7 +36,15 @@ class JobControl:
             raise JobCancelled()
 
     def rpc(self, name: str, args: dict[str, Any]) -> Any:
-        return self._api.rpc(name, args)
+        if name in LIFECYCLE_RPCS:
+            raise ValueError(f"handlers may not call {name}; the job loop owns the job lifecycle")
+        try:
+            return self._api.rpc(name, args)
+        except Invalid as refusal:
+            raise JobFailure(str(refusal), retry=False) from None
+
+    def mask(self, *values: str | None) -> None:
+        self._api.mask(*values)
 
     def upload(self, bucket: str, object_name: str, local_path: Path, content_type: str) -> None:
         self.raise_if_cancelled()

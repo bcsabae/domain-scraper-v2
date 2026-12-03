@@ -9,7 +9,7 @@ import socket
 import pytest
 
 from outreach_worker.handlers import JobFailure
-from outreach_worker.kinds.webhook import WebhookHandler
+from outreach_worker.kinds.webhook import WebhookHandler, signature
 from tests.kind_fakes import (
     HOOK_HOST,
     HandlerApi,
@@ -131,21 +131,30 @@ def test_a_redirect_is_never_followed_and_not_retried(handler, api, hook_port, r
 
 
 @pytest.mark.parametrize(
-    ("status", "retry"),
-    [(400, False), (401, False), (404, False), (410, False), (408, True), (429, True), (500, True), (503, True)],
+    ("status", "reason", "retry"),
+    [
+        (400, "request_rejected", False),
+        (401, "auth_rejected", False),
+        (404, "request_rejected", False),
+        (410, "request_rejected", False),
+        (408, "unavailable", True),
+        (429, "unavailable", True),
+        (500, "unavailable", True),
+        (503, "unavailable", True),
+    ],
 )
-def test_error_statuses_retry_only_when_transient(handler, api, hook_port, responses, tmp_path, status, retry):
+def test_error_statuses_retry_only_when_transient(handler, api, hook_port, responses, tmp_path, status, reason, retry):
     responses["/in"] = HookResponse(status=status)
     with pytest.raises(JobFailure) as failure:
         deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
-    assert (failure.value.reason, failure.value.retry) == (f"webhook_http_{status}", retry)
+    assert (failure.value.reason, failure.value.retry) == (f"webhook_{reason}: http {status}", retry)
 
 
 def test_a_slow_endpoint_times_out_and_retries(handler, api, hook_port, responses, tmp_path):
     responses["/in"] = HookResponse(delay_seconds=3)
     with pytest.raises(JobFailure) as failure:
         deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
-    assert (failure.value.reason, failure.value.retry) == ("webhook_timeout", True)
+    assert (failure.value.reason, failure.value.retry) == ("webhook_unreachable: ReadTimeout", True)
 
 
 def free_port() -> int:
@@ -158,13 +167,13 @@ def test_an_unreachable_endpoint_retries(handler, api, fake_dns, tmp_path):
     fake_dns({HOOK_HOST: fixed(PUBLIC_IP)})
     with pytest.raises(JobFailure) as failure:
         deliver(handler, api, webhook_job(hook_url(free_port())), tmp_path)
-    assert (failure.value.reason, failure.value.retry) == ("webhook_unreachable", True)
+    assert (failure.value.reason, failure.value.retry) == ("webhook_unreachable: ProxyError", True)
 
 
 def test_a_tls_failure_retries(api, hook_port, received, tmp_path):
     with pytest.raises(JobFailure) as failure:
         deliver(WebhookHandler(timeout_seconds=1), api, webhook_job(hook_url(hook_port)), tmp_path)
-    assert (failure.value.reason, failure.value.retry) == ("webhook_connection_error: ConnectError", True)
+    assert (failure.value.reason, failure.value.retry) == ("webhook_unreachable: ConnectError", True)
     assert received == []
 
 
@@ -223,3 +232,10 @@ def test_an_invalid_standard_secret_fails_without_retry(handler, hook_port, rece
         deliver(handler, api, webhook_job(hook_url(hook_port)), tmp_path)
     assert (failure.value.reason, failure.value.retry) == ("webhook_secret_invalid", False)
     assert received == []
+
+
+def test_signature_matches_the_standard_webhooks_test_vector():
+    body = b'{"test": 2432232314}'
+    secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+    expected = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    assert signature(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, body) == expected

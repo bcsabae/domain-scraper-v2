@@ -17,7 +17,7 @@ from outreach_worker.kinds.gmail_sync import sync_handler
 from outreach_worker.kinds.registry import registry_handler
 from tests.gmail_fakes import API, STORED_TOKEN, gmail_message, metadata_response, mock_login
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, provider_settings
-from tests.stack import Stack, StackUnavailable, Workspace, read_stack, sql, throwaway_workspace
+from tests.stack import Stack, Workspace, company_row, sql, throwaway_workspace
 from tests.test_kind_enrich_maps import page, place
 from tests.test_kind_registry import PACK_CONFIG, REGISTRY_ANSWER
 
@@ -27,31 +27,9 @@ LEASE_SECONDS = 120
 
 
 @pytest.fixture(scope="module")
-def stack() -> Stack:
-    try:
-        return read_stack()
-    except StackUnavailable as error:
-        pytest.fail(str(error), pytrace=False)
-
-
-@pytest.fixture(scope="module")
 def workspace(stack: Stack) -> Iterator[Workspace]:
     with throwaway_workspace(stack) as created:
         yield created
-
-
-@pytest.fixture(scope="module")
-def owner_api(workspace: Workspace) -> Iterator[ApiClient]:
-    client = workspace.client(workspace.owner)
-    yield client
-    client.close()
-
-
-@pytest.fixture(scope="module")
-def worker_api(workspace: Workspace) -> Iterator[ApiClient]:
-    client = workspace.client(workspace.worker)
-    yield client
-    client.close()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -69,14 +47,11 @@ def local_stack() -> Iterator[respx.MockRouter]:
 
 def run_one(worker_api: ApiClient, kind: str, handler: Handler, tmp_path: Path) -> dict[str, Any]:
     holder = f"provider-test:{uuid.uuid4().hex[:8]}"
-    [job] = worker_api.claim_jobs([kind], 1, holder, LEASE_SECONDS)
+    [job] = worker_api.claim_jobs([kind], 1, holder, LEASE_SECONDS).jobs
+    tmp_path.mkdir(parents=True, exist_ok=True)
     result = handler(job, JobControl(worker_api, holder, tmp_path))
     worker_api.complete_job(job.id, holder, result)
     return result
-
-
-def company_row(stack: Stack, company_id: str) -> dict[str, Any]:
-    return sql(stack, "select * from core.companies where id = %(id)s", {"id": company_id})[0]
 
 
 def save_enricher(owner_api: ApiClient, values: dict[str, Any]) -> str:
@@ -95,6 +70,7 @@ def test_registry_values_land_on_the_company(
             "config": PACK_CONFIG,
         },
     )
+    sql(stack, "delete from core.registry_cache where country = 'HU' and id_value in ('07-09-015197', '14464267-2-07')")
     company_id = owner_api.rpc(
         "upsert_company", {"p_values": {"name": "Astromedic", "country": "HU", "reg_no": "07-09-015197"}}
     )
@@ -107,7 +83,7 @@ def test_registry_values_land_on_the_company(
     assert company["legal_name"] == REGISTRY_ANSWER["CompanyName"]
     assert (company["attributes"]["ceo_name"], company["attributes"]["employees"]) == ("Kovács Béla", 6)
     [cached] = sql(stack, "select data from core.registry_cache where id_kind = 'reg' and id_value = '07-09-015197'")
-    assert cached["data"]["values"]["employees"] == 6
+    assert cached["data"] == REGISTRY_ANSWER
 
 
 def test_ai_values_land_on_the_company(
@@ -245,6 +221,9 @@ def send_message(
     message_id, enrollment_id = drafted_message(owner_api, mailbox["campaign"], mailbox["contact"])
     owner_api.rpc("send_now", {"p_message_id": message_id})
     mock_login(router, email=mailbox["email"])
+    router.get(f"{API}/messages", params={"q": f"rfc822msgid:{message_id}@agency.example in:sent"}).mock(
+        return_value=httpx.Response(200, json={"resultSizeEstimate": 0})
+    )
     router.post(f"{API}/messages/send").mock(
         return_value=httpx.Response(200, json={"id": "m-out", "threadId": "t-out"})
     )
@@ -265,7 +244,7 @@ def test_send_records_the_message_as_sent(
     message_id, enrollment_id = send_message(owner_api, worker_api, local_stack, mailbox, tmp_path)
     [message] = sql(stack, "select * from core.messages where id = %(id)s", {"id": message_id})
     assert (message["status"], message["provider_message_id"], message["thread_id"]) == ("sent", "m-out", "t-out")
-    assert message["rfc822_message_id"] == "<m-out@mail.gmail.com>"
+    assert message["rfc822_message_id"] == f"<{message_id}@agency.example>"
     [enrollment] = sql(stack, "select next_action_at from core.enrollments where id = %(id)s", {"id": enrollment_id})
     assert enrollment["next_action_at"] is not None
 
@@ -293,12 +272,7 @@ def test_synced_reply_stops_the_sequence_once(
     )
     local_stack.get(f"{API}/messages/m-reply").mock(return_value=httpx.Response(200, json=reply))
     for attempt in range(2):
-        sql(
-            stack,
-            "select private.enqueue_job(%(ws)s, 'sync', %(key)s, "
-            "p_payload => jsonb_build_object('mail_account_id', %(account)s::uuid))",
-            {"ws": workspace.id, "key": f"sync-test-{uuid.uuid4().hex}", "account": mailbox["account"]},
-        )
+        queue_sync(stack, workspace, mailbox["account"])
         run_one(worker_api, "sync", sync_handler(provider_settings()), tmp_path / f"sync-{attempt}")
     replies = sql(
         stack,
@@ -311,3 +285,56 @@ def test_synced_reply_stops_the_sequence_once(
     assert enrollment["next_action_at"] is None
     [account] = sql(stack, "select sync_cursor from core.mail_accounts where id = %(id)s", {"id": mailbox["account"]})
     assert account["sync_cursor"] == "905040"
+
+
+def queue_sync(stack: Stack, workspace: Workspace, account_id: str) -> None:
+    sql(
+        stack,
+        "select private.enqueue_job(%(ws)s, 'sync', %(key)s, "
+        "p_payload => jsonb_build_object('mail_account_id', %(account)s::uuid))",
+        {"ws": workspace.id, "key": f"sync-test-{uuid.uuid4().hex}", "account": account_id},
+    )
+
+
+def test_a_draft_sent_from_gmail_is_recorded_as_sent_by_sync(
+    stack: Stack,
+    owner_api: ApiClient,
+    worker_api: ApiClient,
+    workspace: Workspace,
+    local_stack: respx.MockRouter,
+    tmp_path: Path,
+) -> None:
+    mailbox = outreach_campaign(owner_api, stack, workspace)
+    message_id, _ = drafted_message(owner_api, mailbox["campaign"], mailbox["contact"])
+    owner_api.rpc("approve_message", {"p_message_id": message_id})
+    mock_login(local_stack, email=mailbox["email"])
+    local_stack.get(f"{API}/drafts").mock(return_value=httpx.Response(200, json={"resultSizeEstimate": 0}))
+    local_stack.post(f"{API}/drafts").mock(
+        return_value=httpx.Response(200, json={"id": "r-d1", "message": {"id": "m-d1", "threadId": "t-d1"}})
+    )
+    run_one(worker_api, "send", send_handler(provider_settings()), tmp_path / "draft")
+    our_id = f"<{message_id}@agency.example>"
+    [drafted] = sql(stack, "select * from core.messages where id = %(id)s", {"id": message_id})
+    assert (drafted["status"], drafted["provider_draft_id"], drafted["rfc822_message_id"]) == (
+        "approved",
+        "r-d1",
+        our_id,
+    )
+    sent_from_gmail = gmail_message(
+        "m-d1-sent",
+        mailbox["email"],
+        mailbox["contact"],
+        "Szia",
+        "Szia Béla!",
+        thread_id="t-d1",
+        labels=("SENT",),
+        rfc822_message_id=our_id,
+    )
+    local_stack.get(f"{API}/messages").mock(
+        return_value=httpx.Response(200, json={"messages": [{"id": "m-d1-sent", "threadId": "t-d1"}]})
+    )
+    local_stack.get(f"{API}/messages/m-d1-sent").mock(return_value=httpx.Response(200, json=sent_from_gmail))
+    queue_sync(stack, workspace, mailbox["account"])
+    run_one(worker_api, "sync", sync_handler(provider_settings()), tmp_path / "sync")
+    [sent] = sql(stack, "select * from core.messages where id = %(id)s", {"id": message_id})
+    assert (sent["status"], sent["provider_message_id"], sent["thread_id"]) == ("sent", "m-d1-sent", "t-d1")
