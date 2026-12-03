@@ -90,3 +90,50 @@ set search_path = ''
 begin atomic
   select private.enable_workspace_rls(t), private.track_updated_at(t) from unnest(p_tables) t;
 end;
+
+create function private.entities()
+returns table (entity text, table_name text, subject_column text, mergeable boolean, not_found_code text, merged_code text)
+language sql
+immutable
+set search_path = ''
+as $$
+  values
+    ('company', 'companies', 'company_id', true, 'company_not_found', 'company_merged'),
+    ('contact', 'contacts', 'contact_id', true, 'contact_not_found', 'contact_merged'),
+    ('enrollment', 'enrollments', 'enrollment_id', false, 'enrollment_not_found', null),
+    ('deal', 'deals', 'deal_id', false, 'deal_not_found', null)
+$$;
+
+create function private.is_entity(p_entity text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select exists (select 1 from private.entities() e where e.entity = p_entity) $$;
+
+create function private.field_types()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array['text', 'number', 'boolean', 'date', 'select', 'url'] $$;
+
+create function private.is_http_url(p_value text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select p_value ~ '^https?://\S+$' $$;
+
+create function private.freeze_column()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if to_jsonb(new) -> tg_argv[0] is distinct from to_jsonb(old) -> tg_argv[0] then
+    perform private.invalid(tg_argv[1]);
+  end if;
+  return new;
+end;
+$$;

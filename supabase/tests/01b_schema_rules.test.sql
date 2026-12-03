@@ -1,5 +1,6 @@
 begin;
 \ir _helpers.psql
+select tests.allow_direct_writes();
 select plan(34);
 
 select tests.create_user('alice@example.test') as alice \gset

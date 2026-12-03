@@ -24,26 +24,13 @@ create trigger deals_sales_pipeline
   before insert or update of pipeline_id on core.deals
   for each row execute function private.require_pipeline_kind('sales');
 
-create function private.freeze_kind()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-begin
-  if new.kind <> old.kind then
-    perform private.invalid(tg_argv[0]);
-  end if;
-  return new;
-end;
-$$;
-
 create trigger pipelines_kind_immutable
   before update of kind on core.pipelines
-  for each row execute function private.freeze_kind('pipeline_kind_immutable');
+  for each row execute function private.freeze_column('kind', 'pipeline_kind_immutable');
 
 create trigger segments_kind_immutable
   before update of kind on core.segments
-  for each row execute function private.freeze_kind('segment_kind_immutable');
+  for each row execute function private.freeze_column('kind', 'segment_kind_immutable');
 
 create function private.require_person_owner()
 returns trigger

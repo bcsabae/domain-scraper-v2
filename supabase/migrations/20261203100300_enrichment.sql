@@ -2,10 +2,10 @@ create table core.field_definitions (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references core.workspaces (id) on delete cascade,
   campaign_id uuid,
-  entity text not null check (entity in ('company', 'contact', 'enrollment', 'deal')),
+  entity text not null check (private.is_entity(entity)),
   key core.field_key not null,
   label text not null check (btrim(label) <> ''),
-  type text not null check (type in ('text', 'number', 'boolean', 'date', 'select', 'url')),
+  type text not null check (type = any (private.field_types())),
   options jsonb not null default '{}' check (jsonb_typeof(options) = 'object'),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -16,6 +16,9 @@ create table core.field_definitions (
     or (jsonb_typeof(options -> 'choices') = 'array' and jsonb_array_length(options -> 'choices') > 0)
   )
 );
+
+create unique index field_definitions_entity_key on core.field_definitions (workspace_id, entity, key)
+  where entity <> 'enrollment';
 
 create table core.enrichers (
   id uuid primary key default gen_random_uuid(),

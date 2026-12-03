@@ -78,7 +78,7 @@ create table core.presences (
   unique (workspace_id, kind, identifier_norm),
   foreign key (workspace_id, company_id) references core.companies (workspace_id, id) on delete cascade,
   foreign key (workspace_id, contact_id) references core.contacts (workspace_id, id) on delete cascade,
-  foreign key (workspace_id, company_id, contact_id) references core.contacts (workspace_id, company_id, id) on delete cascade,
+  foreign key (workspace_id, company_id, contact_id) references core.contacts (workspace_id, company_id, id) on delete cascade on update cascade,
   check (num_nonnulls(company_id, contact_id) >= 1)
 );
 

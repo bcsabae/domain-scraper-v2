@@ -73,18 +73,41 @@ as $$
   select tests.act_as('postgres', '{}', '{}')
 $$;
 
-create function tests.company(p_workspace_id uuid, p_name text default null)
-returns uuid
+create function tests.allow_direct_writes()
+returns void
 language sql
 as $$
-  insert into core.companies (workspace_id, name) values (p_workspace_id, p_name) returning id
+  select set_config('crm.projecting', 'on', true)
+$$;
+
+create function tests.company(p_workspace_id uuid, p_name text default null)
+returns uuid
+language plpgsql
+as $$
+declare
+  v_id uuid;
+begin
+  insert into core.companies (workspace_id) values (p_workspace_id) returning id into v_id;
+  if p_name is not null then
+    perform private.write_fact(p_workspace_id, 'company', v_id, 'name', to_jsonb(p_name), 'manual');
+  end if;
+  return v_id;
+end;
 $$;
 
 create function tests.contact(p_workspace_id uuid, p_company_id uuid, p_email text default null)
 returns uuid
-language sql
+language plpgsql
 as $$
-  insert into core.contacts (workspace_id, company_id, email) values (p_workspace_id, p_company_id, p_email) returning id
+declare
+  v_id uuid;
+begin
+  insert into core.contacts (workspace_id, company_id) values (p_workspace_id, p_company_id) returning id into v_id;
+  if p_email is not null then
+    perform private.write_fact(p_workspace_id, 'contact', v_id, 'email', to_jsonb(p_email), 'manual');
+  end if;
+  return v_id;
+end;
 $$;
 
 create function tests.pipeline(p_workspace_id uuid, p_kind text, p_name text default null)
