@@ -32,6 +32,18 @@ scripts/create-workspace.sh you@example.com "My agency" hu-webshop
 
 It asks for a password (12+ characters), creates the login (self sign-up is off), a workspace you own, and installs the `hu-webshop` pack. Sign in with that email and password through Supabase Auth, then call `api_v1` with the header `Accept-Profile: api_v1` (reads) or `Content-Profile: api_v1` (RPCs), e.g. `POST /rest/v1/rpc/upsert_company`. Studio (http://127.0.0.1:54323) shows the data.
 
+## Worker
+
+`worker/` is the job worker (Python, Playwright). Run it in Docker against the local stack:
+
+```bash
+scripts/create-worker.sh <workspace_id> worker@example.test
+cp worker/.env.example worker/.env
+docker compose up -d --build worker
+```
+
+Fill `worker/.env` first (git-ignored). Settings, health check and stop timing: `worker/README.md` (Docker).
+
 ## Where things live
 
 | Topic | Migration |

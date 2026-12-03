@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!crawl_job.py
+!outreach_worker/
+!intel_framework/
+!scrapers/
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
