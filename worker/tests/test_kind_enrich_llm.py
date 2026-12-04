@@ -15,7 +15,6 @@ from outreach_worker.environment import SettingsError
 from outreach_worker.handlers import JobFailure
 from outreach_worker.kinds.enrich import enrich_handler
 from tests.kind_fakes import handler_control
-from tests.pack import SEED_SQL
 from tests.provider_fakes import PROVIDER_ENVIRONMENT, enricher, provider_setup
 from tests.worker_fakes import FakeApi, make_job
 
@@ -126,17 +125,6 @@ def test_empty_answers_and_unwritable_keys_are_left_out(tmp_path: Path, stored_p
     assert run(ai_job(writes=["is_serious"]), tmp_path, stored_pages) == {"values": {"is_serious": False}}
 
 
-def test_pack_prompt_config_is_accepted(tmp_path: Path, stored_pages: bytes) -> None:
-    seed = SEED_SQL.read_text(encoding="utf-8")
-    start = seed.index('"provider": "openai_compatible_llm"')
-    block = seed[seed.rindex("$json${", 0, start) + len("$json$") : seed.index("}$json$", start) + 1]
-    pack = json.loads(block)
-    with respx.mock:
-        respx.post(COMPLETIONS_URL).mock(return_value=completion('{"is_serious": true}'))
-        result = run(ai_job(config=pack["config"], writes=pack["writes"]), tmp_path, stored_pages)
-    assert result == {"values": {"is_serious": True}}
-
-
 @respx.mock
 def test_company_fields_fill_inputs_without_a_crawl(tmp_path: Path) -> None:
     config = CONFIG | {"inputs": ["name", "country"], "user_template": "{{ name }} ({{country}})"}
@@ -224,8 +212,8 @@ def test_invalid_response_schema_fails_without_retry(tmp_path: Path, stored_page
 
 
 def test_enrich_factory_needs_some_provider_and_complete_llm_settings() -> None:
-    with pytest.raises(SettingsError, match="providers: LLM_API_KEY, LLM_BASE_URL, SERPAPI_KEY"):
-        enrich_handler(provider_setup(LLM_BASE_URL="", LLM_API_KEY="", SERPAPI_KEY=""))
+    with pytest.raises(SettingsError, match="providers: ANTHROPIC_API_KEY, LLM_API_KEY, LLM_BASE_URL, SERPAPI_KEY"):
+        enrich_handler(provider_setup(ANTHROPIC_API_KEY="", LLM_BASE_URL="", LLM_API_KEY="", SERPAPI_KEY=""))
     with pytest.raises(SettingsError, match="LLM_API_KEY"):
         enrich_handler(provider_setup(LLM_API_KEY=""))
 

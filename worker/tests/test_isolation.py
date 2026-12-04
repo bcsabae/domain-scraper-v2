@@ -20,6 +20,7 @@ SECRET_VARIABLES = {
     "WORKER_PASSWORD": "hunter2-hunter2",
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_x",
     "LLM_API_KEY": "sk-test",
+    "ANTHROPIC_API_KEY": "sk-ant-test",
     "GOOGLE_CLIENT_SECRET": "client-secret",
     "SERPAPI_KEY": "serp",
 }

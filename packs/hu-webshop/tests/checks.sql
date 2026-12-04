@@ -25,7 +25,7 @@ select ok(
 );
 select results_eq(
   format($$select kind, config ->> 'provider', "trigger" from core.enrichers where workspace_id = %L order by kind$$, :'workspace_id'),
-  $$values ('ai_prompt'::text, 'openai_compatible_llm'::text, 'after_crawl'::text), ('registry', 'hu_beszamolo', 'after_crawl')$$,
+  $$values ('ai_prompt'::text, 'anthropic_claude'::text, 'after_crawl'::text), ('registry', 'hu_beszamolo', 'after_crawl')$$,
   'the AI qualifier and the registry enricher run after a crawl'
 );
 select is(

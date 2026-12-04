@@ -135,8 +135,8 @@ select api_v1.save_enricher($json${
   "trigger": "after_crawl",
   "writes": ["is_serious", "has_webshop", "profile"],
   "config": {
-    "provider": "openai_compatible_llm",
-    "model": "claude-4-6-sonnet",
+    "provider": "anthropic_claude",
+    "model": "claude-opus-5-5",
     "inputs": ["all_urls", "page_content"],
     "system_prompt": "Your task is to read available data about this company and help with lead qualification.\n\nICP are building material and/or wholesale and/or B2B webshop companies, that presumably have an e-commerce platform, an ERP and maybe some logistics software. They should be big enough in operation that they have meaningful order numbers, and can presumably afford some custom software implementation.\n\nYou get access to links that we scraped and maybe some content. Content is auto-scraped, so might contain irrelevant data (e.g. cookie consent text).\n\nYour job is that based on the info, gather these using your best judgement:\n- does this page have a webshop?\n- is this company serious? (that is, big enough for us or micro-operator)\n- what sector does it work in?\n\nFor sectors, mention if it has a store, has b2b store, and what it sells / does. This is a free form field, you can also leave it empty if its not determinable. Examples: \"wholesale windows and doors\", \"residential building material webshop\", \"machine rental\", \"cleaning materials b2b webshop\", \"planning services\".\n\nThe output should be one JSON only, undeterminable fields can be left empty.\n\nExample output:\n{\"is_serious\": true, \"has_webshop\": true, \"profile\": \"warehouse accessories webshop\"}",
     "user_template": "all urls: [{{all_urls}}] other content: [{{page_content}}]",
@@ -147,7 +147,8 @@ select api_v1.save_enricher($json${
         "has_webshop": {"type": "boolean"},
         "profile": {"type": "string"}
       },
-      "required": ["is_serious"]
+      "required": ["is_serious"],
+      "additionalProperties": false
     }
   }
 }$json$::jsonb);

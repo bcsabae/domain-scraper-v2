@@ -1,19 +1,16 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import httpx
-from jsonschema import SchemaError, validators
-from pydantic import Field, SecretStr
+from pydantic import SecretStr
 
 from ...environment import ServiceUrl
-from ...handlers import JobControl, JobFailure
-from ...models import ContractModel, Job
-from ..enricher_context import Enricher, provider_config, writable_values
-from ..prompt_images import screenshot_images
-from ..prompt_inputs import crawl_run_of, filled_template, prompt_inputs
+from ...handlers import JobControl
+from ...models import Job
+from ..enricher_context import Enricher, provider_config
 from .http_calls import call, json_object, provider_client, status_failure
+from .llm_prompt import LlmConfig, Prompt, answered_values, invalid_output
 from .plugin import ProviderPlugin, ProviderSettings
 
 NAME = "openai_compatible_llm"
@@ -23,6 +20,7 @@ SERVICE = "llm"
 COMPLETIONS_PATH = "/chat/completions"
 TIMEOUT_SECONDS = 180
 RESPONSE_FORMAT_NAME = "response"
+JPEG_DATA_URI_PREFIX = "data:image/jpeg;base64,"
 
 
 class LlmSettings(ProviderSettings):
@@ -30,48 +28,26 @@ class LlmSettings(ProviderSettings):
     api_key: SecretStr
 
 
-class LlmConfig(ContractModel):
-    model: str = Field(min_length=1)
-    system_prompt: str = Field(min_length=1)
-    user_template: str = Field(min_length=1)
-    inputs: list[str] = Field(default_factory=list)
-    images: list[str] = Field(default_factory=list)
-    response_schema: dict[str, Any] = Field(min_length=1)
-
-
-def checked_schema(schema: dict[str, Any]) -> Any:
-    validator_class = validators.validator_for(schema)
-    try:
-        validator_class.check_schema(schema)
-    except SchemaError:
-        raise JobFailure("invalid_enricher_config: response_schema", retry=False) from None
-    return validator_class(schema)
-
-
-def user_content(user_message: str, images: list[str]) -> str | list[dict[str, Any]]:
-    if not images:
-        return user_message
-    return [{"type": "text", "text": user_message}] + [
-        {"type": "image_url", "image_url": {"url": image}} for image in images
+def user_content(prompt: Prompt) -> str | list[dict[str, Any]]:
+    if not prompt.images:
+        return prompt.user_message
+    return [{"type": "text", "text": prompt.user_message}] + [
+        {"type": "image_url", "image_url": {"url": JPEG_DATA_URI_PREFIX + image}} for image in prompt.images
     ]
 
 
-def chat_request(config: LlmConfig, user_message: str, images: list[str]) -> dict[str, Any]:
+def chat_request(config: LlmConfig, prompt: Prompt) -> dict[str, Any]:
     return {
         "model": config.model,
         "messages": [
             {"role": "system", "content": config.system_prompt},
-            {"role": "user", "content": user_content(user_message, images)},
+            {"role": "user", "content": user_content(prompt)},
         ],
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": RESPONSE_FORMAT_NAME, "schema": config.response_schema},
         },
     }
-
-
-def invalid_output(detail: str) -> JobFailure:
-    return JobFailure(f"llm_invalid_output: {detail}", retry=True)
 
 
 def message_content(body: Any) -> str:
@@ -82,20 +58,6 @@ def message_content(body: Any) -> str:
     if not isinstance(content, str) or not content.strip():
         raise invalid_output("empty message content")
     return content
-
-
-def parsed_output(content: str, validator: Any) -> dict[str, Any]:
-    try:
-        output = json.loads(content)
-    except ValueError:
-        raise invalid_output("content is not JSON") from None
-    if not isinstance(output, dict):
-        raise invalid_output("content is not a JSON object")
-    error = next(iter(validator.iter_errors(output)), None)
-    if error is not None:
-        location = "/".join(str(part) for part in error.absolute_path) or "root"
-        raise invalid_output(f"schema {error.validator} failed at {location}")
-    return output
 
 
 class LlmEnricher:
@@ -110,22 +72,20 @@ class LlmEnricher:
 
     def __call__(self, job: Job, enricher: Enricher, control: JobControl) -> dict[str, Any]:
         config = provider_config(LlmConfig, enricher)
-        validator = checked_schema(config.response_schema)
-        user_message = filled_template(config.user_template, prompt_inputs(config.inputs, job, control))
-        images = screenshot_images(config.images, crawl_run_of(job), control)
-        control.raise_if_cancelled()
+        return answered_values(config, enricher, job, control, lambda prompt: self._answer(config, prompt))
+
+    def _answer(self, config: LlmConfig, prompt: Prompt) -> str:
         response = call(
             self._client,
             SERVICE,
             "POST",
             self._url,
-            json=chat_request(config, user_message, images),
+            json=chat_request(config, prompt),
             headers={"Authorization": f"Bearer {self._api_key}"},
         )
         if not response.is_success:
             raise status_failure(SERVICE, response.status_code)
-        output = parsed_output(message_content(json_object(response, SERVICE)), validator)
-        return {"values": writable_values(output, enricher.writes)}
+        return message_content(json_object(response, SERVICE))
 
 
 PLUGIN = ProviderPlugin(NAME, ENRICHER_KIND, LlmSettings, ENVIRONMENT, LlmEnricher.from_settings)

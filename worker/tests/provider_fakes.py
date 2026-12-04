@@ -20,6 +20,7 @@ PROVIDER_ENVIRONMENT = {
     "BESZAMOLO_PASSWORD": "registry pass/+&=word",
     "LLM_BASE_URL": "https://llm.internal.test/v1",
     "LLM_API_KEY": "llm-key/+&=secret",
+    "ANTHROPIC_API_KEY": "sk-ant-test/+&=secret",
     "SERPAPI_KEY": "serp key/+&=secret",
     "GOOGLE_CLIENT_ID": "client-id.apps.googleusercontent.com",
     "GOOGLE_CLIENT_SECRET": "google client/+&=secret",

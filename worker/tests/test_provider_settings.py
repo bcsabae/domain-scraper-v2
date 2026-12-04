@@ -13,7 +13,7 @@ from outreach_worker.environment import SettingsError, secret_values
 from outreach_worker.kinds.enrich import EnrichHandler, enrich_handler
 from outreach_worker.kinds.gmail_send import SendHandler, send_handler
 from outreach_worker.kinds.gmail_sync import SyncHandler, sync_handler
-from outreach_worker.kinds.providers import gmail, hu_beszamolo, openai_llm, serpapi_maps
+from outreach_worker.kinds.providers import anthropic_claude, gmail, hu_beszamolo, openai_llm, serpapi_maps
 from outreach_worker.kinds.registry import RegistryHandler, registry_handler
 from outreach_worker.redaction import MASK, Redactor
 from outreach_worker.settings import ENVIRONMENT_FIELDS, Settings, load_settings
@@ -21,7 +21,7 @@ from tests.provider_fakes import BASE_ENVIRONMENT, PROVIDER_ENVIRONMENT, provide
 
 SECRET = 'p@ss word/+&="x"'
 WORKER_ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = (hu_beszamolo.PLUGIN, openai_llm.PLUGIN, serpapi_maps.PLUGIN, gmail.PLUGIN)
+PLUGINS = (hu_beszamolo.PLUGIN, anthropic_claude.PLUGIN, openai_llm.PLUGIN, serpapi_maps.PLUGIN, gmail.PLUGIN)
 
 
 def test_redactor_masks_raw_url_quoted_and_json_escaped_forms() -> None:
@@ -85,7 +85,7 @@ def test_built_providers_register_their_secrets_with_the_redactor() -> None:
     registry_handler(setup)
     enrich_handler(setup)
     send_handler(setup)
-    for name in ("BESZAMOLO_PASSWORD", "LLM_API_KEY", "SERPAPI_KEY", "GOOGLE_CLIENT_SECRET"):
+    for name in ("BESZAMOLO_PASSWORD", "ANTHROPIC_API_KEY", "LLM_API_KEY", "SERPAPI_KEY", "GOOGLE_CLIENT_SECRET"):
         assert setup.redactor.redact(f"x {PROVIDER_ENVIRONMENT[name]} y") == f"x {MASK} y"
     assert setup.redactor.redact(PROVIDER_ENVIRONMENT["BESZAMOLO_USER"]) == PROVIDER_ENVIRONMENT["BESZAMOLO_USER"]
 
@@ -97,11 +97,13 @@ def test_unbuilt_providers_register_nothing() -> None:
 
 
 def test_secrets_are_not_shown_in_provider_settings() -> None:
-    shown = repr(serpapi_maps.PLUGIN.settings_from(PROVIDER_ENVIRONMENT)) + repr(
-        openai_llm.PLUGIN.settings_from(PROVIDER_ENVIRONMENT)
+    shown = "".join(
+        repr(plugin.settings_from(PROVIDER_ENVIRONMENT))
+        for plugin in (serpapi_maps.PLUGIN, openai_llm.PLUGIN, anthropic_claude.PLUGIN)
     )
     assert PROVIDER_ENVIRONMENT["SERPAPI_KEY"] not in shown
     assert PROVIDER_ENVIRONMENT["LLM_API_KEY"] not in shown
+    assert PROVIDER_ENVIRONMENT["ANTHROPIC_API_KEY"] not in shown
 
 
 def test_a_provider_without_any_variable_is_not_configured() -> None:
