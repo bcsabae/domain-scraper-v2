@@ -1,0 +1,8 @@
+{
+  "label": "Lead sources",
+  "position": 7,
+  "link": {
+    "type": "generated-index",
+    "description": "Getting companies in: Maps search, the website form and API imports."
+  }
+}

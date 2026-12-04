@@ -1,0 +1,8 @@
+{
+  "label": "Data model",
+  "position": 5,
+  "link": {
+    "type": "generated-index",
+    "description": "Workspaces and access, companies, contacts and fields, and the do-not-contact list."
+  }
+}
