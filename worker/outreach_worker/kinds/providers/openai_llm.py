@@ -11,7 +11,8 @@ from ...environment import ServiceUrl
 from ...handlers import JobControl, JobFailure
 from ...models import ContractModel, Job
 from ..enricher_context import Enricher, provider_config, writable_values
-from ..prompt_inputs import filled_template, prompt_inputs
+from ..prompt_images import screenshot_images
+from ..prompt_inputs import crawl_run_of, filled_template, prompt_inputs
 from .http_calls import call, json_object, provider_client, status_failure
 from .plugin import ProviderPlugin, ProviderSettings
 
@@ -34,6 +35,7 @@ class LlmConfig(ContractModel):
     system_prompt: str = Field(min_length=1)
     user_template: str = Field(min_length=1)
     inputs: list[str] = Field(default_factory=list)
+    images: list[str] = Field(default_factory=list)
     response_schema: dict[str, Any] = Field(min_length=1)
 
 
@@ -46,12 +48,20 @@ def checked_schema(schema: dict[str, Any]) -> Any:
     return validator_class(schema)
 
 
-def chat_request(config: LlmConfig, user_message: str) -> dict[str, Any]:
+def user_content(user_message: str, images: list[str]) -> str | list[dict[str, Any]]:
+    if not images:
+        return user_message
+    return [{"type": "text", "text": user_message}] + [
+        {"type": "image_url", "image_url": {"url": image}} for image in images
+    ]
+
+
+def chat_request(config: LlmConfig, user_message: str, images: list[str]) -> dict[str, Any]:
     return {
         "model": config.model,
         "messages": [
             {"role": "system", "content": config.system_prompt},
-            {"role": "user", "content": user_message},
+            {"role": "user", "content": user_content(user_message, images)},
         ],
         "response_format": {
             "type": "json_schema",
@@ -102,13 +112,14 @@ class LlmEnricher:
         config = provider_config(LlmConfig, enricher)
         validator = checked_schema(config.response_schema)
         user_message = filled_template(config.user_template, prompt_inputs(config.inputs, job, control))
+        images = screenshot_images(config.images, crawl_run_of(job), control)
         control.raise_if_cancelled()
         response = call(
             self._client,
             SERVICE,
             "POST",
             self._url,
-            json=chat_request(config, user_message),
+            json=chat_request(config, user_message, images),
             headers={"Authorization": f"Bearer {self._api_key}"},
         )
         if not response.is_success:

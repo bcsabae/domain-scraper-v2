@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,12 +66,17 @@ def stored_pages(tmp_path: Path) -> bytes:
     return path.read_bytes()
 
 
-def crawl_run(extracts: dict | None = None) -> dict:
+HOME_SHOT = "ws/crawl-job/home.jpg"
+HOME_JPEG = b"\xff\xd8\xff\xe0home"
+
+
+def crawl_run(extracts: dict | None = None, screenshots: list | None = None) -> dict:
     return {
         "id": "run-1",
         "raw_path": RAW_PATH,
         "extracts": {"page_content": PAGE_CONTENT} if extracts is None else extracts,
         "finished_at": "2026-12-03T10:00:00+00:00",
+        "screenshots": screenshots or [],
     }
 
 
@@ -83,8 +89,8 @@ def ai_job(config=CONFIG, writes=WRITES, run="default", company=None):
     return make_job("enrich", context=context, company_id="5d1c0a52-0000-4000-8000-000000000001")
 
 
-def run(job, tmp_path: Path, stored_pages: bytes = b"") -> dict:
-    api = FakeApi(objects={RAW_PATH: stored_pages})
+def run(job, tmp_path: Path, stored_pages: bytes = b"", objects: dict | None = None) -> dict:
+    api = FakeApi(objects={RAW_PATH: stored_pages} | (objects or {}))
     return enrich_handler(provider_setup())(job, handler_control(api, tmp_path / "work"))
 
 
@@ -229,3 +235,41 @@ def test_provider_without_settings_fails_its_jobs(tmp_path: Path) -> None:
     with pytest.raises(JobFailure) as raised:
         handler(ai_job(), handler_control(FakeApi(), tmp_path))
     assert (raised.value.reason, raised.value.retry) == ("provider_not_configured: openai_compatible_llm", False)
+
+
+SHOTS = [{"url": "https://shop.example/", "kind": "home", "path": HOME_SHOT, "w": 1280, "h": 800}]
+IMAGE_CONFIG = CONFIG | {
+    "inputs": ["name"],
+    "user_template": "Judge {{name}} from its homepage.",
+    "images": ["home", "product"],
+}
+
+
+@respx.mock
+def test_screenshots_are_sent_as_images_after_the_text(tmp_path: Path) -> None:
+    route = respx.post(COMPLETIONS_URL).mock(return_value=completion('{"is_serious": true}'))
+    run(ai_job(config=IMAGE_CONFIG, run=crawl_run(screenshots=SHOTS)), tmp_path, objects={HOME_SHOT: HOME_JPEG})
+    user = json.loads(route.calls.last.request.content)["messages"][1]["content"]
+    assert user == [
+        {"type": "text", "text": "Judge Minta Shop from its homepage."},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(HOME_JPEG).decode()}},
+    ]
+
+
+@respx.mock
+def test_a_crawl_without_the_screenshot_sends_text_only(tmp_path: Path) -> None:
+    route = respx.post(COMPLETIONS_URL).mock(return_value=completion('{"is_serious": true}'))
+    run(ai_job(config=IMAGE_CONFIG, run=crawl_run()), tmp_path)
+    assert (
+        json.loads(route.calls.last.request.content)["messages"][1]["content"] == "Judge Minta Shop from its homepage."
+    )
+
+
+def test_images_need_a_crawl(tmp_path: Path) -> None:
+    failure = failure_of(ai_job(config=IMAGE_CONFIG, run=None), tmp_path)
+    assert (failure.reason, failure.retry) == ("crawl_run_required: images", False)
+
+
+def test_a_listed_screenshot_missing_from_storage_fails_without_retry(tmp_path: Path) -> None:
+    failure = failure_of(ai_job(config=IMAGE_CONFIG, run=crawl_run(screenshots=SHOTS)), tmp_path)
+    assert (failure.reason, failure.retry) == (f"screenshot_not_found: {HOME_SHOT}", False)

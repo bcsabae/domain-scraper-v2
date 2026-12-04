@@ -12,10 +12,16 @@ from ..handlers import JobControl, JobFailure
 from ..models import ContractModel
 
 
+class Screenshot(ContractModel):
+    kind: str
+    path: str
+
+
 class CrawlRunRef(ContractModel):
     id: str | None = None
     raw_path: str | None = None
     extracts: dict[str, Any] | None = None
+    screenshots: list[Screenshot] | None = None
 
 
 def raw_path_of(crawl_run: CrawlRunRef) -> str:
@@ -24,11 +30,15 @@ def raw_path_of(crawl_run: CrawlRunRef) -> str:
     return crawl_run.raw_path
 
 
-def downloaded_pages(control: JobControl, raw_path: str) -> Path:
+def stored_object(control: JobControl, path: str, missing_reason: str) -> bytes:
     try:
-        data = control.download(CRAWL_BUCKET, raw_path)
+        return control.download(CRAWL_BUCKET, path)
     except NotFound:
-        raise JobFailure(f"raw_file_not_found: {raw_path}", retry=False) from None
+        raise JobFailure(f"{missing_reason}: {path}", retry=False) from None
+
+
+def downloaded_pages(control: JobControl, raw_path: str) -> Path:
+    data = stored_object(control, raw_path, "raw_file_not_found")
     local_path = control.work_dir / RAW_FILE_NAME
     local_path.write_bytes(data)
     return local_path

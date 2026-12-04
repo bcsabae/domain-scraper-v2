@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(52);
+select plan(53);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -51,7 +51,7 @@ select throws_ok(format($$select api_v1.complete_job(%L, 'w2')$$, :'crawl_a'), '
 select ok(api_v1.renew_job(:'crawl_a', 'w1', 600) > now() + interval '5 minutes', 'the holder renews its lease');
 select throws_ok(format($$select api_v1.save_crawl_run(%L, 'w1', '{"status": "weird"}')$$, :'crawl_a'), '22023', 'invalid_crawl_status', 'crawl results are validated');
 
-select api_v1.save_crawl_run(:'crawl_a', 'w1', jsonb_build_object('status', 'done', 'signals', '{"Cart": true}'::jsonb, 'facts', '{"engine": "custom"}'::jsonb, 'raw_path', :'ws' || '/' || :'crawl_a' || '/pages.jsonl.gz', 'raw_bytes', 1200)) as run1 \gset
+select api_v1.save_crawl_run(:'crawl_a', 'w1', jsonb_build_object('status', 'done', 'signals', '{"Cart": true}'::jsonb, 'facts', '{"engine": "custom"}'::jsonb, 'raw_path', :'ws' || '/' || :'crawl_a' || '/pages.jsonl.gz', 'raw_bytes', 1200, 'screenshots', jsonb_build_array(jsonb_build_object('url', 'https://a.test/', 'kind', 'home', 'path', :'ws' || '/' || :'crawl_a' || '/home.jpg', 'w', 1280, 'h', 800)))) as run1 \gset
 select is(api_v1.save_crawl_run(:'crawl_a', 'w1', '{"status": "done"}'), :'run1'::uuid, 'saving the same job twice returns the first run');
 select tests.as_admin();
 select results_eq(
@@ -82,6 +82,10 @@ select id as ai_job, context as ai_context from api_v1.claim_jobs(array['enrich'
 select is(
   (:'ai_context'::jsonb) #>> '{crawl_run,raw_path}', :'ws' || '/' || :'crawl_a' || '/pages.jsonl.gz',
   'an AI enricher gets the company''s latest finished crawl (pages and extracts)'
+);
+select is(
+  (:'ai_context'::jsonb) #>> '{crawl_run,screenshots,0,path}', :'ws' || '/' || :'crawl_a' || '/home.jpg',
+  'and its screenshots, so a prompt can include them'
 );
 select api_v1.complete_job(:'ai_job', 'w1', '{"values": {}}');
 
