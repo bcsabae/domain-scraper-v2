@@ -240,10 +240,22 @@ select
     from (
       select distinct on (x.kind) x.kind, x.status, x.last_error, x.updated_at
       from core.jobs x
-      where x.workspace_id = e.workspace_id and x.company_id = e.company_id
+      where x.workspace_id = e.workspace_id and x.company_id = e.company_id and x.kind not in ('enrich', 'registry')
       order by x.kind, x.created_at desc, x.id
     ) j
-  ), '{}') as latest_jobs
+  ), '{}') as latest_jobs,
+  coalesce((
+    select jsonb_object_agg(j.enricher_id, jsonb_build_object(
+      'name', n.name, 'kind', n.kind, 'status', j.status, 'last_error', j.last_error, 'updated_at', j.updated_at
+    ))
+    from (
+      select distinct on (x.enricher_id) x.enricher_id, x.status, x.last_error, x.updated_at
+      from core.jobs x
+      where x.workspace_id = e.workspace_id and x.company_id = e.company_id and x.enricher_id is not null
+      order by x.enricher_id, x.created_at desc, x.id
+    ) j
+    join core.enrichers n on n.workspace_id = e.workspace_id and n.id = j.enricher_id
+  ), '{}') as latest_enrichments
 from core.enrollments e
 join core.stages s on s.workspace_id = e.workspace_id and s.id = e.stage_id
 left join core.companies co on co.workspace_id = e.workspace_id and co.id = e.company_id

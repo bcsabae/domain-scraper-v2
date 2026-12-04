@@ -1,6 +1,6 @@
 begin;
 \ir _helpers.psql
-select plan(21);
+select plan(23);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('worker@example.test') as worker \gset
@@ -88,6 +88,12 @@ select results_eq(
   'a lead in an automatic stage (even a lost one) is sorted again when new data arrives'
 );
 select is((select count(*)::int from api_v1.jobs where kind = 'registry'), 1, 'a done crawl queues the enrichers');
+select results_eq(
+  format($$select e.value ->> 'name', e.value ->> 'kind', e.value ->> 'status', b.latest_jobs ? 'registry'
+           from api_v1.campaign_board b, jsonb_each(b.latest_enrichments) e where b.id = %L$$, :'enr'),
+  $$values ('Registry'::text, 'registry'::text, 'queued'::text, false)$$,
+  'enricher jobs are listed per enricher, by name, not among the job kinds'
+);
 select is((select latest_crawl ->> 'status' from api_v1.company_detail where id = :'co'), 'done', 'the company page shows the same latest crawl as the board');
 
 select api_v1.set_fields('company', :'co', '{"reg_no": null}');
@@ -128,6 +134,26 @@ select is(
 select ok(
   (select company_attributes ? 'crawl_status' from api_v1.campaign_board where id = :'enr_b') is false,
   'crawl_status is computed for rules, never stored as a field'
+);
+
+select tests.as_user(:'alice');
+select api_v1.define_field('company', 'profile', 'Profile', 'text');
+select api_v1.save_enricher('{"kind": "ai_prompt", "name": "AI one", "config": {"provider": "llm"}, "writes": ["profile"]}') as ai_one \gset
+select api_v1.save_enricher('{"kind": "ai_prompt", "name": "AI two", "config": {"provider": "llm"}, "writes": ["profile"]}') as ai_two \gset
+select api_v1.run_enricher(:'ai_one', array[:'co']::uuid[]);
+select api_v1.run_enricher(:'ai_two', array[:'co']::uuid[]);
+select tests.as_user(:'worker');
+select id as ai_job from api_v1.claim_jobs(array['enrich'], 1, 'w1') \gset
+select api_v1.fail_job(:'ai_job', 'w1', 'llm_timeout', false);
+select tests.as_user(:'alice');
+select results_eq(
+  format($$select array_agg(e.value ->> 'name' order by e.value ->> 'name'),
+                  array_agg(e.value ->> 'status' || ':' || coalesce(e.value ->> 'last_error', '') order by e.value ->> 'status'),
+                  bool_and(e.value ->> 'kind' = 'ai_prompt'), bool_or(b.latest_jobs ? 'enrich')
+           from api_v1.campaign_board b, jsonb_each(b.latest_enrichments) e
+           where b.id = %L and e.value ->> 'kind' = 'ai_prompt'$$, :'enr'),
+  $$values (array['AI one', 'AI two'], array['failed:llm_timeout', 'queued:'], true, false)$$,
+  'two AI prompts each keep their own status, so one cannot hide the other''s failure'
 );
 
 select * from finish();

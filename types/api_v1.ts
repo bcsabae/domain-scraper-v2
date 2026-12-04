@@ -10,7 +10,7 @@ export type Database = {
           Views: {
             "campaign_board": {
                   Row: {
-                    "attributes": NonNullable<Json>,"campaign_id": string,"company_attributes": Json | null,"company_id": string | null,"company_name": string | null,"contact_email": string | null,"contact_id": string | null,"contact_name": string | null,"crawl_error": string | null,"crawl_finished_at": string | null,"crawl_status": string | null,"created_at": string,"current_step_id": string | null,"domain": string | null,"id": string,"latest_jobs": Json | null,"next_action_at": string | null,"outcome_reason": string | null,"owner_id": string | null,"source": string | null,"stage_id": string,"stage_is_automatic": boolean,"stage_key": string | null,"stage_kind": string,"stage_label": string,"stage_position": number,"updated_at": string
+                    "attributes": NonNullable<Json>,"campaign_id": string,"company_attributes": Json | null,"company_id": string | null,"company_name": string | null,"contact_email": string | null,"contact_id": string | null,"contact_name": string | null,"crawl_error": string | null,"crawl_finished_at": string | null,"crawl_status": string | null,"created_at": string,"current_step_id": string | null,"domain": string | null,"id": string,"latest_enrichments": Json | null,"latest_jobs": Json | null,"next_action_at": string | null,"outcome_reason": string | null,"owner_id": string | null,"source": string | null,"stage_id": string,"stage_is_automatic": boolean,"stage_key": string | null,"stage_kind": string,"stage_label": string,"stage_position": number,"updated_at": string
                   }
                   ComputedFields: never
                   Relationships: [
