@@ -157,11 +157,14 @@ select api_v1.save_pipeline($json${
   "kind": "outreach",
   "stages": [
     {"key": "new", "label": "New"},
+    {"key": "strong", "label": "Strong", "is_automatic": true},
+    {"key": "needs_check", "label": "Needs check", "is_automatic": true},
     {"key": "qualified", "label": "Qualified"},
     {"key": "contacted", "label": "Contacted"},
     {"key": "replied", "label": "Replied"},
     {"key": "meeting", "label": "Meeting"},
     {"key": "handed_to_sales", "label": "Handed to sales", "kind": "won"},
+    {"key": "dead", "label": "Dead", "kind": "lost", "is_automatic": true},
     {"key": "disqualified", "label": "Disqualified", "kind": "lost"},
     {"key": "alternative_services", "label": "Alternative services", "kind": "lost"}
   ]

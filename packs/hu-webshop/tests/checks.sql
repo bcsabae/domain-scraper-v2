@@ -1,4 +1,4 @@
-select plan(19);
+select plan(20);
 select tests.as_admin();
 
 select is((select count(*)::int from core.signals where workspace_id = :'workspace_id'), 17, 'all 17 signals are installed');
@@ -35,13 +35,18 @@ select is(
 );
 select results_eq(
   format($$select p.kind, count(s.*)::int from core.pipelines p join core.stages s on s.pipeline_id = p.id where p.workspace_id = %L group by p.kind order by p.kind$$, :'workspace_id'),
-  $$values ('outreach'::text, 8), ('sales', 4)$$,
+  $$values ('outreach'::text, 11), ('sales', 4)$$,
   'outreach and sales pipelines are installed'
 );
 select is(
   (select array_agg(key::text order by position) from core.stages s join core.pipelines p on p.id = s.pipeline_id where p.workspace_id = :'workspace_id' and p.kind = 'outreach' and s.kind = 'lost'),
-  array['disqualified', 'alternative_services'],
+  array['dead', 'disqualified', 'alternative_services'],
   'with today''s outcome stages'
+);
+select is(
+  (select array_agg(key::text order by position) from core.stages s join core.pipelines p on p.id = s.pipeline_id where p.workspace_id = :'workspace_id' and p.kind = 'outreach' and s.is_automatic),
+  array['strong', 'needs_check', 'dead'],
+  'with triage stages that qualification rules keep sorting'
 );
 
 select tests.as_user(:'owner_id');
