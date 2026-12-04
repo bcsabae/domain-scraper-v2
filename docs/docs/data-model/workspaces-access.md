@@ -56,7 +56,7 @@ A member is never deleted, only deactivated. A deactivated membership is ignored
 | The header names a workspace the login is not an active member of | The call fails with `not_a_member`. |
 | The header is not a valid UUID | The call fails with `invalid_workspace_header`. |
 
-Views are not limited by the header: a login in several workspaces sees rows of all of them. Filter reads by id, or use one login per workspace if that is simpler. The headers themselves are explained in [Calling the API](../api/calling-the-api.md).
+The same rules apply to reads: every view shows only the selected workspace, so a login in several workspaces sends the header on reads too. The one exception is the `workspaces` view, which lists every workspace of the login so you can choose. A read without the header may return an empty list instead of `workspace_ambiguous` when there are no rows to show, so always send it. Realtime topics and crawl files are addressed by workspace id and stay readable for every workspace the login belongs to. The headers themselves are explained in [Calling the API](../api/calling-the-api.md).
 
 ## Configure it
 
@@ -133,7 +133,7 @@ GET /rest/v1/members?select=user_id,email,role,deactivated_at&order=created_at
 Accept-Profile: api_v1
 ```
 
-`members` has `workspace_id`, `user_id`, `email`, `role`, `deactivated_at` and `created_at`. It shows the members of every workspace you belong to. Use `user_id` when you assign an owner or a task.
+`members` has `workspace_id`, `user_id`, `email`, `role`, `deactivated_at` and `created_at`. It shows the members of the selected workspace only (send `x-workspace-id` when your login is in several). Use `user_id` when you assign an owner or a task.
 
 ### Change settings (owner)
 
@@ -231,7 +231,7 @@ Errors: `forbidden` (not an owner), `company_not_found`, `contact_not_found`.
 ## Good to know
 
 :::tip
-An integrator can use one owner login for several client workspaces and send `x-workspace-id` on every call. Give each client's n8n and worker their own login, each a member of one workspace only, so a misconfigured flow cannot write into the wrong client.
+An integrator can use one owner login for several client workspaces: send `x-workspace-id` on every call, and reads and writes both stay inside that client. Workers still need their own login per workspace (a worker serves one workspace). Separate n8n logins per client are optional; they help mainly by making a flow that forgets the header fail with `workspace_ambiguous` less often, and by letting you deactivate one client's access without touching the others.
 :::
 
 :::warning

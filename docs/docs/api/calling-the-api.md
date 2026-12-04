@@ -7,7 +7,7 @@ description: "Sign in, send the right headers, pick a workspace, read views with
 # Calling the API
 
 :::tip TL;DR
-Sign in through Supabase Auth to get an access token, then call `/rest/v1/<view>` (GET) and `/rest/v1/rpc/<name>` (POST) with `apikey`, `Authorization: Bearer <token>`, the `api_v1` profile header and, if the login belongs to more than one workspace, `x-workspace-id`.
+Sign in through Supabase Auth to get an access token, then call `/rest/v1/<view>` (GET) and `/rest/v1/rpc/<name>` (POST) with `apikey`, `Authorization: Bearer <token>`, the `api_v1` profile header and, if the login belongs to more than one workspace, `x-workspace-id` on every read and write.
 :::
 
 ## When you need this
@@ -76,7 +76,7 @@ supabase-js does all of this for you (`supabase.auth.signInWithPassword({ email,
 | `Accept-Profile` | `api_v1` | Reads (GET) |
 | `Content-Profile` | `api_v1` | RPC calls (POST) |
 | `Content-Type` | `application/json` | RPC calls |
-| `x-workspace-id` | A workspace id | When the login is a member of more than one workspace (see below) |
+| `x-workspace-id` | A workspace id | Reads and RPC calls, when the login is a member of more than one workspace (see below) |
 
 `api_v1` is the only exposed schema, so the profile headers are optional today; send them anyway, so your client keeps working when `api_v2` appears next to it.
 
@@ -101,19 +101,19 @@ curl "http://127.0.0.1:54321/rest/v1/campaigns?select=id,name,status,enrolled_co
 
 ## Choosing the workspace: `x-workspace-id`
 
-Every RPC acts in exactly one workspace. It is chosen like this:
+Every request, a read of a view as well as an RPC, works in exactly one workspace. It is chosen like this:
 
 1. If the request has an `x-workspace-id` header, that workspace, provided the login is an active member of it.
 2. Otherwise, the login's only workspace.
-3. Otherwise (several memberships, no header) the call is refused.
+3. Otherwise (several memberships, no header) the request is refused.
 
 | Error | SQLSTATE | When |
 |---|---|---|
-| `workspace_ambiguous` | 22023 | The login is in more than one workspace and no header was sent |
+| `workspace_ambiguous` | 22023 | The login is in more than one workspace and no header was sent (RPCs and reads) |
 | `not_a_member` | 42501 | The header names a workspace the login is not an active member of (also: a deactivated membership, or no membership at all) |
 | `invalid_workspace_header` | 22023 | The header is not a UUID |
 
-Find your workspaces and your role in each:
+Find your workspaces and your role in each. The `workspaces` view is the one exception to the rule above: it always lists every workspace of the login, so you can call it without the header and then choose:
 
 ```http
 GET /rest/v1/workspaces?select=id,name,role
@@ -127,7 +127,9 @@ Accept-Profile: api_v1
 ```
 
 :::warning
-**One login in several workspaces sees all of them when reading.** The header picks the workspace for **RPCs** only. Views are filtered by membership, not by the header: a login that belongs to two workspaces sees the rows of both in every view, and most views have no `workspace_id` column to tell them apart. The same holds for Realtime (the login may join the `workspace:<id>` topic of every workspace it belongs to) and for Storage (it may read the crawl files of every such workspace). If a UI or flow must not mix clients, give each workspace its own login (one integration user per client, one login per person and workspace).
+**A login in several workspaces must send the header on reads too.** Every view except `workspaces` shows only the selected workspace, so rows of two clients never mix in one answer. Without the header such a login gets `workspace_ambiguous` on a read, but not always: a read that finds no rows at all may simply return an empty list instead of the error. Do not treat an empty answer as proof that the header is right; send it on every call.
+
+Two things are addressed by workspace id rather than by the header, so they stay open for every workspace the login belongs to: Realtime (the login may join the `workspace:<id>` topic of each of its workspaces) and the crawl files in Storage. Subscribe to and download from the workspace you selected.
 :::
 
 ## Reading views

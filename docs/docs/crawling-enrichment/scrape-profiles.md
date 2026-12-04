@@ -163,7 +163,7 @@ A campaign profile only needs the differences. For example, a deeper crawl with 
 | `request_timeout` | Seconds per page fetch | `5` |
 | `run_deadline_seconds` | Hard limit for the whole crawl; when unset it is computed from `max_pages`, timeouts, delays and screenshots | computed |
 | `user_agent` | User-Agent header | `Mozilla/5.0 (compatible; IntelBot/1.0)` |
-| `follow_subdomains` | Meant to also follow other subdomains of the site, but `true` follows links to **any** host (see the warning below). Leave it `false` | `false` |
+| `follow_subdomains` | Also follow links to the company's own subdomains: crawling `example.hu` then also visits `shop.example.hu` and `blog.example.hu`. Links to other websites are never followed, either way | `false` |
 | `strip_query_strings` | Treat `?a=1` and `?a=2` as the same page | `false` |
 | `fetch_strategy` | `httpx` (plain HTTP, fast), `playwright` (real Chromium, runs JavaScript), `auto` (HTTP first, Chromium when it fails) | `auto` |
 | `playwright_browser` | Only `chromium` | `chromium` |
@@ -394,8 +394,8 @@ Recrawls always use the **workspace default** profile, not the campaign's. If a 
 Recrawls also crawl every website that was never crawled, including companies that are in no campaign (imports, Maps results without a campaign). Turning on `recrawl_after_days` in a large workspace can queue thousands of crawls the next night.
 :::
 
-:::warning
-`follow_subdomains: true` does not limit the crawl to subdomains: it lets the crawler follow links to any other website (partners, social networks, CDNs), so the page budget is spent on other companies' sites and their emails and signals end up on this company. Leave it `false`.
+:::tip
+Turn on `follow_subdomains` when a company runs its shop or contact pages on a subdomain (`shop.example.hu`, `webaruhaz.example.hu`). Those pages then share the crawl's `max_pages` budget with the main site, so raise `max_pages` a little. Sites with a big blog or help-center subdomain can fill the budget there; keep it `false` for those.
 :::
 
 :::warning

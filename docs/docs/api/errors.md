@@ -115,9 +115,9 @@ Grouped by area. Codes not listed here exist (the product has well over 100), bu
 
 | Code | Class | Meaning | What to do |
 |---|---|---|---|
-| `workspace_ambiguous` | 22023 | The login belongs to several workspaces and no `x-workspace-id` was sent | Send the header ([Calling the API](./calling-the-api.md)) |
+| `workspace_ambiguous` | 22023 | The login belongs to several workspaces and no `x-workspace-id` was sent; comes from reads (GET on a view) as well as RPCs | Send the header ([Calling the API](./calling-the-api.md)) |
 | `invalid_workspace_header` | 22023 | `x-workspace-id` is not a UUID | Send the workspace id from the `workspaces` view |
-| `not_a_member` | 42501 | Not an active member of that workspace | Check the header and that the membership is not deactivated |
+| `not_a_member` | 42501 | Not an active member of that workspace; comes from reads as well as RPCs | Check the header and that the membership is not deactivated |
 | `forbidden` | 42501 | The role may not call this RPC (owner-only, worker-only, or a worker calling a client RPC) | Use an owner login, or the right RPC |
 | `owner_must_be_active_person` | 22023 | An owner (of a company, lead, deal or task) must be an active `owner` or `member`, not an integration user | Pass a person's user id |
 | `invalid_ingest_key` | 42501 | Website form: the `x-ingest-key` is wrong or rotated (HTTP 403 from the form) | Use the current key ([Website form](../lead-sources/website-form.md)) |

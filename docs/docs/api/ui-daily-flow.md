@@ -37,7 +37,7 @@ GET /rest/v1/workspaces?select=id,name,role,settings
 Accept-Profile: api_v1
 ```
 
-If there is more than one, let the user choose and send `x-workspace-id` on every call from then on. Keep `role`: show owner-only actions only to an `owner` (they are marked **Owner only** in the [RPC list](./overview.md#all-rpcs)). `members` lists the people for owner pickers:
+If there is more than one, let the user choose and send `x-workspace-id` on every call from then on: every view except `workspaces` needs it for a login with several workspaces, just like the RPCs. Keep `role`: show owner-only actions only to an `owner` (they are marked **Owner only** in the [RPC list](./overview.md#all-rpcs)). `members` lists the people for owner pickers:
 
 ```http
 GET /rest/v1/members?select=user_id,email,role&deactivated_at=is.null&role=in.(owner,member)
@@ -430,7 +430,7 @@ Build the lead review on `campaign_board` order: the next lead is the next row o
 :::
 
 :::warning
-A login that belongs to several workspaces reads the rows of all of them (views, Realtime, Storage); `x-workspace-id` only scopes RPCs. See the warning in [Calling the API](./calling-the-api.md#choosing-the-workspace-x-workspace-id).
+A login that belongs to several workspaces must send `x-workspace-id` on reads as well as RPCs; views then show only that workspace. Realtime topics and crawl files stay reachable for every workspace of the login, so subscribe and download for the selected one. See [Calling the API](./calling-the-api.md#choosing-the-workspace-x-workspace-id).
 :::
 
 ## Related
