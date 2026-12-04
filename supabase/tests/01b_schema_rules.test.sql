@@ -1,7 +1,7 @@
 begin;
 \ir _helpers.psql
 select tests.allow_direct_writes();
-select plan(36);
+select plan(37);
 
 select tests.create_user('alice@example.test') as alice \gset
 select tests.create_user('dave@example.test') as dave \gset
@@ -21,8 +21,18 @@ select is_empty(
   'every link between tenant tables includes workspace_id'
 );
 select is_empty(
-  $$select tablename from pg_policies where schemaname = 'core' and qual not like '%readable_workspaces%'$$,
-  'every policy filters by the readable workspaces'
+  $$select tablename from pg_policies where schemaname = 'core' and permissive = 'PERMISSIVE' and qual not like '%readable_workspaces%'$$,
+  'every permissive policy filters by the readable workspaces'
+);
+select is_empty(
+  $$select p.tablename from pg_policies p
+    where p.schemaname = 'core' and p.policyname = 'workspace_read' and p.tablename <> 'workspaces'
+      and not exists (
+        select 1 from pg_policies r
+        where r.schemaname = 'core' and r.tablename = p.tablename and r.permissive = 'RESTRICTIVE'
+          and r.qual like '%selected_workspace%'
+      )$$,
+  'every tenant table limits reads to the selected workspace'
 );
 select is_empty(
   $$select c.relname from pg_class c
