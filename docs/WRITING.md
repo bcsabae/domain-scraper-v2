@@ -19,6 +19,11 @@ Everything a page writer needs. The site setup is done; only write Markdown.
 - Links: relative file links with the `.md` extension, e.g. `[rules](../campaigns/rules.md)`. Never absolute URLs to this site.
 - Diagrams: Mermaid code blocks.
 
+## Every page has
+
+- A **TL;DR** right under the `#` heading: a `:::tip TL;DR` callout of at most 1–2 sentences saying what this is and what the reader does with it.
+- **JSON config examples as code blocks.** Whenever something is configured (campaign settings, scrape profiles, signals, enrichers, rules, templates, webhooks, ...), show a realistic, complete JSON example in a `json` code block, then explain its keys (a table works well). Prefer showing the JSON over describing it in prose.
+
 ## Audience and tone
 
 - Readers are business owners and integrators, not developers of this code. Explain what things mean and which JSON configures them, not how they are implemented.

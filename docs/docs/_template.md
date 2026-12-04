@@ -6,7 +6,9 @@ description: "One sentence shown in link previews and the section index."
 
 # Page title
 
-One or two sentences: what this is and why the reader cares.
+:::tip TL;DR
+At most 1–2 sentences: what this is and what the reader does with it.
+:::
 
 ## When you need this
 
@@ -23,7 +25,7 @@ flowchart LR
 
 ## Configure it
 
-The JSON that controls it, with every key explained.
+A realistic, complete JSON example of the configuration, then every key explained.
 
 ```json
 {
