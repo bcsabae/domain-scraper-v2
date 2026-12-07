@@ -6,14 +6,18 @@ export interface RpcCall {
   readonly body: Record<string, unknown>;
 }
 
-export type RpcHandler = (call: RpcCall) => { status: number; body: unknown };
+export type RpcAnswer = { status: number; body: unknown };
+
+export type RpcHandler = (call: RpcCall) => RpcAnswer | Promise<RpcAnswer>;
+
+export type RestHandler = (url: URL, init?: RequestInit) => { status: number; body: unknown } | undefined;
 
 const json = (status: number, body: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 let instances = 0;
 
-export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status: 204, body: undefined })) {
+export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status: 204, body: undefined }), rest: RestHandler = () => undefined) {
   const calls: RpcCall[] = [];
   const fetchMock: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -31,10 +35,11 @@ export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status:
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       const call = { name: url.pathname.slice('/rest/v1/rpc/'.length), body: JSON.parse(String(init?.body ?? '{}')) };
       calls.push(call);
-      const answer = handler(call);
+      const answer = await handler(call);
       return json(answer.status, answer.body);
     }
-    return json(200, []);
+    const answer = rest(url, init);
+    return answer ? json(answer.status, answer.body) : json(200, []);
   };
   const crm: Crm = createCrm({ url: 'http://api.test', anonKey: 'anon', fetch: fetchMock, realtime: false, storageKey: `test-${++instances}` });
   const session = crm.useSessionStore();
