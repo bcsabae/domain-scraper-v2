@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useAction, useDraft, useSavedNotice, useSequenceSteps, useTemplates } from '@crm/vue';
+import Button from '../../primitives/Button.vue';
+import Input from '../../primitives/Input.vue';
+import StateView from '../../parts/StateView.vue';
+import RowControls from '../parts/RowControls.vue';
+import SaveBar from '../parts/SaveBar.vue';
+import SelectInput from '../parts/SelectInput.vue';
+import { moveItem, removeItem } from '../parts/listEdit';
+import { blankStep, sequenceWarnings, stepProblem, stepsPayload, stepsToDraft } from './sequenceDraft';
+
+const props = defineProps<{ campaignId: string }>();
+
+const steps = useSequenceSteps(() => props.campaignId);
+const templates = useTemplates();
+const { draft, dirty } = useDraft(
+  () => ({ steps: steps.rows.value, versions: templates.rows.value }),
+  (source) => stepsToDraft(source.steps, source.versions),
+  () => props.campaignId,
+);
+const { saved, markSaved } = useSavedNotice(dirty);
+
+const templateOptions = computed(() =>
+  templates.families.value.map((family) => ({ value: family.key, label: family.active ? family.key : `${family.key} (no active version)` })),
+);
+const channelOptions = [
+  { value: 'email', label: 'Email' },
+  { value: 'call', label: 'Call task' },
+];
+const problems = computed(() => draft.value.map(stepProblem));
+const warnings = computed(() => sequenceWarnings(draft.value));
+const hasSavedSteps = computed(() => steps.rows.value.length > 0);
+
+const save = useAction('save_sequence_steps', { onSuccess: markSaved });
+
+function submit() {
+  if (problems.value.some(Boolean)) return;
+  void save.run({ p_campaign_id: props.campaignId, p_steps: stepsPayload(draft.value, templates.families.value) }).catch(() => undefined);
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-4">
+    <StateView :loading="steps.isLoading.value || templates.isLoading.value" :error="steps.error.value ?? templates.error.value" @retry="steps.refetch()">
+      <p v-if="draft.length === 0" class="text-sm text-muted-foreground">No steps yet. Add the first email.</p>
+      <ol class="flex flex-col gap-2">
+        <li v-for="(step, index) in draft" :key="index" class="flex flex-col gap-1 rounded-md border border-border p-3">
+          <div class="flex items-center gap-3 text-sm">
+            <span class="w-14 font-medium">Step {{ index + 1 }}</span>
+            <SelectInput v-model="step.channel" :options="channelOptions" class="w-36" :aria-label="`Channel of step ${index + 1}`" />
+            <template v-if="index > 0">
+              <span class="text-muted-foreground">after</span>
+              <Input v-model="step.delay_days" inputmode="numeric" class="w-16" :aria-label="`Days before step ${index + 1}`" />
+              <span class="text-muted-foreground">days</span>
+            </template>
+            <span v-else class="text-muted-foreground">drafted by hand</span>
+            <SelectInput
+              v-if="step.channel === 'email'"
+              v-model="step.template_key"
+              :options="templateOptions"
+              placeholder="Choose a template…"
+              class="flex-1"
+              :aria-label="`Template of step ${index + 1}`"
+            />
+            <span v-else class="flex-1 text-muted-foreground">Creates a call task.</span>
+            <RowControls
+              :index="index"
+              :count="draft.length"
+              :name="`step ${index + 1}`"
+              @move="(delta) => (draft = moveItem(draft, index, delta))"
+              @remove="draft = removeItem(draft, index)"
+            />
+          </div>
+          <span v-if="problems[index]" class="text-xs text-danger">{{ problems[index] }}</span>
+        </li>
+      </ol>
+      <div class="flex gap-2">
+        <Button size="sm" @click="draft = [...draft, blankStep('email')]">Add email</Button>
+        <Button size="sm" @click="draft = [...draft, blankStep('call')]">Add call</Button>
+      </div>
+      <ul class="flex flex-col gap-1 text-xs text-muted-foreground">
+        <li v-for="warning in warnings" :key="warning">{{ warning }}</li>
+        <li>Delays count from the previous sent message. Drafts always use the active version of the chosen template.</li>
+        <li v-if="hasSavedSteps">Removing or reordering steps while leads are mid-sequence sends them back to the first step; add new steps at the end instead.</li>
+      </ul>
+      <SaveBar
+        label="Save sequence"
+        :pending="save.pending.value"
+        :disabled="!dirty || problems.some(Boolean)"
+        :allowed="save.allowed.value"
+        :saved="saved"
+        :error="save.error.value"
+        @save="submit"
+      />
+    </StateView>
+  </div>
+</template>

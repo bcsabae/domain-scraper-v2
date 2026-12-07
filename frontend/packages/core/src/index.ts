@@ -1,6 +1,7 @@
 export * from './api';
 export * from './catalog';
 export * from './client';
+export * from './configSchemas';
 export * from './errors';
 export * from './jobs';
 export * from './query';

@@ -1,0 +1,136 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { useAction, useCampaign, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
+import Input from '../../primitives/Input.vue';
+import StateView from '../../parts/StateView.vue';
+import FormField from '../parts/FormField.vue';
+import SaveBar from '../parts/SaveBar.vue';
+import SelectInput from '../parts/SelectInput.vue';
+import SenderIdentityPicker from '../pickers/SenderIdentityPicker.vue';
+import { campaignToDraft, campaignValues, fieldOfServerError, validateCampaign, type CampaignErrors, type StageSetting } from './campaignDraft';
+
+const props = defineProps<{ campaignId?: string | null }>();
+const emit = defineEmits<{ saved: [id: string] }>();
+
+const isNew = computed(() => !props.campaignId);
+const campaign = useCampaign(() => props.campaignId);
+const original = computed(() => (isNew.value ? null : campaign.row.value));
+const { draft, dirty } = useDraft(original, campaignToDraft, () => props.campaignId ?? null);
+const { saved, markSaved } = useSavedNotice(dirty);
+
+const pipelines = usePipelines('outreach');
+const stages = useStages(() => draft.value.pipeline_id || null);
+const profiles = useScrapeProfiles();
+
+const pipelineOptions = computed(() => pipelines.rows.value.map((p) => ({ value: p.id, label: p.name })));
+const stageOptions = computed(() => stages.rows.value.filter((s) => s.key).map((s) => ({ value: s.key as string, label: s.label })));
+const profileOptions = computed(() => profiles.rows.value.map((p) => ({ value: p.id, label: p.is_default ? `${p.name} (workspace default)` : p.name })));
+const sendModes = [
+  { value: 'draft_only', label: 'Draft only: approving creates a Gmail draft, follow-ups wait for review' },
+  { value: 'scheduled', label: 'Scheduled: approving schedules the send, follow-ups go out by themselves' },
+];
+const statuses = [
+  { value: 'active', label: 'Active' },
+  { value: 'paused', label: 'Paused' },
+  { value: 'finished', label: 'Finished' },
+];
+const stageSettings: readonly { key: StageSetting; label: string; hint: string }[] = [
+  { key: 'stage_on_sent', label: 'Stage when an email is sent', hint: 'Leads only ever move forward, never out of a won or lost stage.' },
+  { key: 'stage_on_reply', label: 'Stage when the lead replies', hint: 'Set when a reply from the lead is matched.' },
+  { key: 'stage_on_deal', label: 'Stage when a deal is created', hint: 'Set when a deal is created from the lead.' },
+];
+
+const create = useAction('create_campaign');
+const update = useAction('update_campaign');
+const action = computed(() => (isNew.value ? create : update));
+const serverField = computed(() => fieldOfServerError(action.value.error.value, draft.value));
+
+const attempted = ref(false);
+const errors = computed<CampaignErrors>(() => validateCampaign(draft.value));
+const shown = (field: keyof CampaignErrors) => (attempted.value ? (errors.value[field] ?? null) : null) ?? (serverField.value === field ? action.value.error.value?.userMessage ?? null : null);
+
+
+async function save() {
+  attempted.value = true;
+  if (Object.keys(errors.value).length) return;
+  try {
+    if (isNew.value) {
+      const id = await create.run({ p_values: campaignValues(draft.value, null) });
+      markSaved();
+      emit('saved', id);
+    } else {
+      const values = campaignValues(draft.value, original.value);
+      if (Object.keys(values).length) await update.run({ p_id: props.campaignId as string, p_values: values });
+      markSaved();
+      emit('saved', props.campaignId as string);
+    }
+  } catch {
+    return;
+  }
+}
+</script>
+
+<template>
+  <StateView v-if="!isNew" :loading="campaign.isLoading.value" :error="campaign.error.value" @retry="campaign.refetch()" />
+  <form v-if="isNew || campaign.row.value" class="flex flex-col gap-4" novalidate @submit.prevent="save">
+    <FormField label="Name" :error="shown('name')">
+      <Input v-model="draft.name" :invalid="!!shown('name')" />
+    </FormField>
+    <div class="grid grid-cols-2 gap-4">
+      <FormField
+        label="Pipeline"
+        :error="shown('pipeline_id')"
+        :hint="isNew ? 'An outreach pipeline. Its stages are where the leads move.' : 'Switching works only while the campaign has no leads and no rules.'"
+      >
+        <SelectInput v-model="draft.pipeline_id" :options="pipelineOptions" placeholder="Choose a pipeline…" :invalid="!!shown('pipeline_id')" />
+      </FormField>
+      <FormField label="Sender" :error="shown('sender_identity_id')" tag="div">
+        <SenderIdentityPicker v-model="draft.sender_identity_id" aria-label="Sender" :invalid="!!shown('sender_identity_id')" />
+      </FormField>
+      <FormField label="Scrape profile" :error="shown('scrape_profile_id')" hint="Used for the crawls this campaign starts.">
+        <SelectInput v-model="draft.scrape_profile_id" :options="profileOptions" placeholder="Workspace default" />
+      </FormField>
+      <FormField v-if="!isNew" label="Status" :error="shown('status')">
+        <SelectInput v-model="draft.status" :options="statuses" />
+      </FormField>
+    </div>
+    <FormField label="Send mode" :error="shown('default_send_mode')" tag="div">
+      <div class="flex flex-col gap-1" role="radiogroup" aria-label="Send mode">
+        <label v-for="mode in sendModes" :key="mode.value" class="flex items-center gap-2">
+          <input v-model="draft.default_send_mode" type="radio" name="default_send_mode" :value="mode.value" />
+          <span>{{ mode.label }}</span>
+        </label>
+      </div>
+    </FormField>
+    <FormField
+      v-if="draft.default_send_mode === 'scheduled'"
+      label="Send delay in minutes"
+      optional
+      :error="shown('send_delay_minutes')"
+      hint="Time between approval and sending, to allow unscheduling. Empty means 0."
+    >
+      <Input v-model="draft.send_delay_minutes" inputmode="numeric" :invalid="!!shown('send_delay_minutes')" />
+    </FormField>
+    <div class="grid grid-cols-3 gap-4">
+      <FormField v-for="setting in stageSettings" :key="setting.key" :label="setting.label" optional :hint="setting.hint" :error="shown(setting.key)">
+        <SelectInput
+          v-model="draft[setting.key]"
+          :options="stageOptions"
+          :placeholder="draft.pipeline_id ? 'Do not move' : 'Choose a pipeline first'"
+          :disabled="!draft.pipeline_id"
+          :invalid="!!shown(setting.key)"
+        />
+      </FormField>
+    </div>
+    <p class="text-xs text-muted-foreground">Templates and follow-up timing are set in the campaign's sequence.</p>
+    <SaveBar
+      :label="isNew ? 'Create campaign' : 'Save campaign'"
+      :pending="action.pending.value"
+      :disabled="!isNew && !dirty"
+      :allowed="action.allowed.value"
+      :saved="saved"
+      :error="serverField ? null : action.error.value"
+      @save="save"
+    />
+  </form>
+</template>
