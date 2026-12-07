@@ -75,6 +75,10 @@ export class Sandbox {
     return id;
   }
 
+  installPack(pack: string, workspaceId: string, owner: Login): void {
+    execFileSync('packs/install.sh', [pack, workspaceId, owner.id], { cwd: v2Dir, stdio: ['ignore', 'ignore', 'pipe'] });
+  }
+
   member(workspaceId: string, login: Login, role: Role): void {
     sql(`insert into core.members (workspace_id, user_id, role) values (:'workspace_id', :'user_id', :'role');`, {
       workspace_id: workspaceId,
