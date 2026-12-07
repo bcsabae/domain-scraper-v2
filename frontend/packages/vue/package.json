@@ -1,0 +1,14 @@
+{
+  "name": "@crm/vue",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@crm/core": "*",
+    "vue": "3.5.46",
+    "pinia": "4.1.0",
+    "@tanstack/vue-query": "5.108.2"
+  }
+}

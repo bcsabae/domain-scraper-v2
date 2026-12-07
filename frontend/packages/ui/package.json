@@ -1,0 +1,19 @@
+{
+  "name": "@crm/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "dependencies": {
+    "@crm/core": "*",
+    "@crm/vue": "*",
+    "vue": "3.5.46",
+    "reka-ui": "2.11.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.1",
+    "lucide-vue-next": "1.0.0"
+  }
+}

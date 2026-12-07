@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "preserve",
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "types": [],
+    "baseUrl": ".",
+    "paths": {
+      "@crm/api-types": ["../types/api_v1.ts"],
+      "@crm/core": ["packages/core/src/index.ts"],
+      "@crm/vue": ["packages/vue/src/index.ts"],
+      "@crm/ui": ["packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["playground/src/env.d.ts", "packages/*/src/**/*", "packages/*/test/**/*", "playground/src/**/*", "*.config.ts", "packages/*/*.config.ts", "playground/*.config.ts"]
+}
