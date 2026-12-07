@@ -7,8 +7,22 @@ The frontend pavement: ready-made parts every screen is built from. The spec is 
 | Package | What it does | Use it for |
 |---|---|---|
 | `@crm/core` | Talks to the backend: sign-in, workspace header, typed view reads, RPC calls, errors, realtime, jobs. No Vue | Scripts, tests, anything outside Vue |
-| `@crm/vue` | `createCrm` plugin, session store, `useView`, `usePagedView`, `useRow`, `useAction`, `useJob`, `useFieldDefinitions` | Screens and custom components |
+| `@crm/vue` | `createCrm` plugin, session store, `useView`, `usePagedView`, `useRow`, `useAction`, `useRpcRunner`, `useJob`, `useFieldDefinitions`, plus the area composables below | Screens and custom components |
 | `@crm/ui` | Primitives (`Button`, `Input`, `Dialog`, `Badge`) and parts (`ActionButton`, `FieldValue`, `FieldInput`, `FactSource`, `StatusChip`, `StateView`, dialogs) | Building screens |
+
+## Domain parts by area
+
+Each area has its parts in `packages/ui/src/<area>` and its composables in `packages/vue/src/<area>`; the playground has one page per area.
+
+| Area | Main parts | Composables | Playground |
+|---|---|---|---|
+| Leads | `LeadTable` (triage and "in progress" by props: stage filter, columns, presets, bulk actions), `StageTabs`, `StageBadge`, `StagePicker`, `OutcomeActions`, `BulkActionBar`, `PresetPicker`, `ColumnChooser` | `useCampaignBoard`, `useCampaignStages`, `useLeadPresets`, `useBulkAction`, `isTriageStage`, `isInProgressStage` | `/leads` |
+| Review | `ScreenshotPane`, `DecisionCard`, `ContactPicker`, `EnricherRunButton`, `UnsavedChangesDialog` | `useLatestCrawl`, `contactCandidates`, `useKeyboardShortcuts`, `useReviewShortcuts`, `useLeadCursor`, `useUnsavedGuard` | `/review` |
+| Outreach | `MapsSearchForm`, `MessageReview`, `MessageView`, `SendChoices`, `ScheduleForm`, `DraftMessageButton`, `DealBoard`, `CloseDealDialog` | `useMapsSearch`, `useMessageQueue`, `useSendJob`, `useDealBoard` | `/outreach` |
+| Company | `CompanyTimeline`, `ContactList`, `ContactForm`, `CompanyData` | `useCompanyFields`, `useFacts`, `useTimeline` | `/review` |
+| Settings | `CampaignForm`, `OutcomeReasonsEditor`, `StagesEditor`, `RulesEditor` + `ConditionBuilder`, `SequenceEditor`, `TemplateEditor` + `TemplatePreview`, `SenderIdentityPicker`, `SuppressionList`, `JsonEditor` and the config editors (scrape profiles, enrichers, signals with backfill, webhooks, workspace settings) | `settingsViews`, `useCampaignViewKey`, `useDraft`, placeholders | `/settings` |
+
+Campaign UI configuration lives in `campaigns.view`: `presets` (saved lead-table columns and sort) and `outcome_reasons` (reason prompt per stage key; `LeadTable` uses them unless a `stageReasons` prop is passed). Write it only with a fresh read and `{ ...view, <key> }`, never from scratch.
 
 A screen picks the level it needs. Install once with `app.use(createCrm({ url, anonKey, storage: localStorage, workspaceMemory: browserWorkspaceMemory() }))`. Sign-in, the workspace header and realtime refresh are then handled for you.
 
