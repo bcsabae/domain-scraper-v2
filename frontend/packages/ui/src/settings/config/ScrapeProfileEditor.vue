@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { scrapeProfileConfigSchema, scrapeProfileSecretRefsSchema } from '@crm/core';
-import { scrapeProfileToDraft, scrapeProfileValues, useRecordEditor, useScrapeProfiles, useSession } from '@crm/vue';
+import { useScrapeProfileEditor, useSession } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
@@ -10,14 +10,8 @@ import RecordPicker from '../../parts/RecordPicker.vue';
 import SaveBar from '../../parts/SaveBar.vue';
 import { nameClash } from '../nameClash';
 
-const profiles = useScrapeProfiles();
 const session = useSession();
-const { selectedId, selected, draft, dirty, saved, checks, save, submit } = useRecordEditor({
-  rows: profiles.rows,
-  toDraft: (row) => scrapeProfileToDraft(row, profiles.rows.value.length === 0),
-  action: 'save_scrape_profile',
-  toArgs: (values, id) => ({ p_values: scrapeProfileValues(values, id, session.isOwner) }),
-});
+const { records: profiles, selectedId, selected, draft, dirty, saved, checks, save, submit } = useScrapeProfileEditor();
 
 const items = computed(() => profiles.rows.value.map((p) => ({ id: p.id, label: p.is_default ? `${p.name} (default)` : p.name })));
 const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(profiles.rows.value, draft.value.name, selectedId.value, 'profile') : 'Give the profile a name.'));

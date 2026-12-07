@@ -7,16 +7,15 @@ import {
   moveItem,
   removeItem,
   rulesComparable,
-  rulesPayload,
   rulesToDraft,
   toBuilder,
-  useAction,
   useCampaign,
   useDraft,
   useFieldDefinitions,
   usePipelineStages,
   useProblemFlags,
   useQualificationRules,
+  useRulesSave,
   useSavedNotice,
 } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
@@ -64,10 +63,10 @@ const dirty = computed(() => rulesComparable(draft.value) !== baseline.value);
 const { saved, markSaved } = useSavedNotice(dirty);
 const checks = useProblemFlags();
 const missingStage = computed(() => draft.value.some((rule) => !rule.stage_key));
-const save = useAction('save_qualification_rules', { onSuccess: markSaved });
+const save = useRulesSave(() => props.campaignId, { onSuccess: markSaved });
 
 function submit() {
-  void save.trigger({ p_campaign_id: props.campaignId, p_rules: rulesPayload(draft.value) });
+  void save.submit(draft.value);
 }
 </script>
 

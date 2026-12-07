@@ -2,11 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import {
   campaignToDraft,
-  campaignValues,
   fieldOfServerError,
-  useAction,
   useCampaign,
   useCampaignHasLeads,
+  useCampaignSave,
   useDraft,
   usePipelineStages,
   usePipelines,
@@ -66,10 +65,8 @@ const stageSettings: readonly { key: StageSetting; label: string; hint: string }
   { key: 'stage_on_deal', label: 'Stage when a deal is created', hint: 'Set when a deal is created from the lead.' },
 ];
 
-const create = useAction('create_campaign');
-const update = useAction('update_campaign');
-const action = computed(() => (isNew.value ? create : update));
-const serverField = computed(() => fieldOfServerError(action.value.error.value, draft.value));
+const action = useCampaignSave(() => props.campaignId);
+const serverField = computed(() => fieldOfServerError(action.error.value, draft.value));
 
 const attempted = ref(false);
 const errors = computed<CampaignErrors>(() => validateCampaign(draft.value));
@@ -77,25 +74,19 @@ const ownProblem = (field: keyof CampaignErrors) => {
   const problem = attempted.value ? errors.value[field] : undefined;
   return problem ? CAMPAIGN_PROBLEMS[problem] : null;
 };
-const shown = (field: keyof CampaignErrors) => ownProblem(field) ?? (serverField.value === field ? (action.value.error.value?.userMessage ?? null) : null);
+const shown = (field: keyof CampaignErrors) => ownProblem(field) ?? (serverField.value === field ? (action.error.value?.userMessage ?? null) : null);
 
 async function save() {
   attempted.value = true;
   if (Object.keys(errors.value).length) return;
+  let id: string;
   try {
-    if (isNew.value) {
-      const id = await create.run({ p_values: campaignValues(draft.value, null) });
-      markSaved();
-      emit('saved', id);
-    } else {
-      const values = campaignValues(draft.value, original.value);
-      if (Object.keys(values).length) await update.run({ p_id: props.campaignId as string, p_values: values });
-      markSaved();
-      emit('saved', props.campaignId as string);
-    }
+    id = await action.save(draft.value, original.value);
   } catch {
     return;
   }
+  markSaved();
+  emit('saved', id);
 }
 </script>
 

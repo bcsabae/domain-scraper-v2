@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { outcomeReasonsValue, readOutcomeReasons } from '@crm/vue';
+import { outcomeReasonsValue, readOutcomeReasons } from '../../../vue/src/settings/outcomeReasons';
 import { OutcomeReasonsEditor } from '../../src';
 import { ids, renderWith, views } from './fixtures';
 

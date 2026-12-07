@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCrmClient, CrmError, MAX_PAGE_SIZE, pageRange } from '../src';
+import { createCrmClient, CrmError, MAX_PAGE_SIZE } from '../src';
 import { restResource, setClientScope } from '../src/client';
-import { applyAnyOf, applyFilter, encodeCondition, postgrestLiteral } from '../src/query';
+import { applyAnyOf, applyFilter, encodeCondition, pageRange, postgrestLiteral } from '../src/query';
 
 describe('pageRange', () => {
   it('turns a page into an inclusive row range', () => {

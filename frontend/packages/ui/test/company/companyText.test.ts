@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { labeledField, timelineSummary } from '../../src/company/companyText';
+import { timelineSummary } from '../../src/company/companyText';
+import { labeledField } from '../../src/parts/companyFieldLabels';
 
 describe('company texts', () => {
   it('summarises timeline entries without raw job errors', () => {

@@ -1,58 +1,170 @@
-export * from './plugin';
-export * from './keys';
-export * from './refresh';
-export * from './sessionStore';
-export * from './useCrmQuery';
-export * from './useView';
-export * from './useJob';
-export * from './useLatestJobs';
-export * from './combineReads';
-export * from './useAction';
-export * from './useBulkAction';
-export * from './useFields';
-export * from './useDraft';
-export * from './pipeline';
-export * from './campaign/campaignView';
-export * from './campaign/useCampaign';
-export * from './campaign/useCampaignStages';
-export * from './campaign/useStageMove';
-export * from './leads/board';
-export * from './leads/leadStatus';
-export * from './leads/presets';
-export * from './leads/stages';
-export * from './leads/useCampaignBoard';
-export * from './leads/useLeadPresets';
-export * from './review/contactCandidates';
-export * from './review/crawl';
-export * from './review/useEnricherRun';
-export * from './review/useKeyboardShortcuts';
-export * from './review/useLeadCursor';
-export * from './review/useReviewSession';
-export * from './review/useSignedScreenshots';
-export * from './review/useUnsavedGuard';
-export * from './outreach/deals';
-export * from './outreach/messages';
-export * from './outreach/useMapsSearch';
-export * from './company/companyFields';
-export * from './company/facts';
-export * from './company/timeline';
-export * from './company/useCompanyData';
-export * from './settings/placeholders';
-export * from './settings/settingsViews';
-export * from './settings/useFormChecks';
-export * from './settings/useLeadPreview';
-export * from './settings/useRecordDraft';
-export * from './settings/useRecordEditor';
-export * from './settings/listEdit';
-export * from './settings/campaignDraft';
-export * from './settings/outcomeReasons';
-export * from './settings/enricherDraft';
-export * from './settings/scrapeProfileDraft';
-export * from './settings/signalDraft';
-export * from './settings/webhookDraft';
-export * from './settings/workspaceSettingsDraft';
-export * from './settings/sequenceDraft';
-export * from './settings/templateDraft';
-export * from './settings/stagesDraft';
-export * from './settings/rulesDraft';
-export * from './settings/conditionModel';
+export { browserWorkspaceMemory, createCrm, useCrm, useSession, type Crm, type CrmOptions } from './plugin';
+export type { SessionStore } from './sessionStore';
+export { useCrmQuery, type CrmQueryContext, type CrmQueryOptions } from './useCrmQuery';
+export { useCappedView, usePagedView, useRow, useView, type CappedSpec, type PagedSpec, type ViewOptions, type ViewSpec } from './useView';
+export { useJob } from './useJob';
+export { useLatestJobs, type LatestJobsOptions } from './useLatestJobs';
+export { combineReads, type Read } from './combineReads';
+export { useAction, type ActionOptions } from './useAction';
+export { useBulkAction, type BulkFailure, type BulkResult } from './useBulkAction';
+export { fieldChoices, fieldType, useFieldDefinitions, type FieldDefinition, type FieldEntity, type FieldType } from './useFields';
+export { useDraft, type DraftOptions, type Rebase } from './useDraft';
+export { STAGE_KINDS, usePipelineStages, type PipelineStage, type StageKind } from './pipeline';
+
+export { OUTCOME_REASONS_KEY, outcomeReasonsOf, PRESETS_KEY, type OutcomeReason, type OutcomeReasons } from './campaign/campaignView';
+export { useCampaign, useCampaignView } from './campaign/useCampaign';
+export { useCampaignStages } from './campaign/useCampaignStages';
+export { useStageMove, type ReasonRequest, type StageMove, type StageMoveOptions } from './campaign/useStageMove';
+export {
+  DEFAULT_BOARD_SORT,
+  parseSort,
+  toggleSort,
+  type BoardColumn,
+  type BoardFilter,
+  type BoardOrder,
+  type BoardRow,
+} from './campaign/board';
+
+export { crawlState, enrichmentStates, type EnrichmentState, type JobState } from './leads/leadStatus';
+export type { LeadPreset } from './leads/presets';
+export { isInProgressStage, isTriageStage, selectStages, stageKeys, sumCounts, type StageFilter, type StageMatch, type StagePredicate } from './leads/stages';
+export { useCampaignBoard, type CampaignBoardOptions } from './leads/useCampaignBoard';
+export { useLeadPresets } from './leads/useLeadPresets';
+
+export { contactCandidates, type CandidateSources, type ContactCandidate } from './review/contactCandidates';
+export {
+  crawlScreenshots,
+  SITE_LINK_TYPES,
+  siteHome,
+  siteLinks,
+  useLatestCrawl,
+  useSiteLinkRules,
+  type CrawlRun,
+  type CrawlScreenshot,
+  type SiteLink,
+  type SiteLinkRule,
+  type SiteLinkType,
+} from './review/crawl';
+export { useEnricherRun } from './review/useEnricherRun';
+export {
+  DEFAULT_REVIEW_KEYS,
+  useKeyboardShortcuts,
+  useReviewShortcuts,
+  type ReviewAction,
+  type ReviewKeys,
+  type ShortcutHandlers,
+  type ShortcutOptions,
+} from './review/useKeyboardShortcuts';
+export { useLeadCursor, type CursorLead, type LeadCursorOptions } from './review/useLeadCursor';
+export { useReviewSession, type ReviewOutcome, type ReviewOutcomes, type ReviewSessionOptions } from './review/useReviewSession';
+export { useSignedScreenshots } from './review/useSignedScreenshots';
+export { useUnsavedGuard, type UnsavedSource } from './review/useUnsavedGuard';
+
+export { useDealBoard, type DealCard, type DealColumn, type DealStage } from './outreach/deals';
+export {
+  approveMode,
+  MESSAGE_STATES,
+  missingPlaceholders,
+  parseScheduleInput,
+  sendChoices,
+  useMessageQueue,
+  useSendJob,
+  type ApproveKind,
+  type ApproveMode,
+  type MessageRow,
+  type MessageState,
+  type ScheduleInput,
+  type ScheduleProblem,
+  type SendChoice,
+} from './outreach/messages';
+export { isKnown, useMapsSearch, type KnownCompany, type MapsResult, type OtherCampaign } from './outreach/useMapsSearch';
+
+export { BUILT_IN_COMPANY_FIELD_KEYS, useCompanyFields, type ShownField } from './company/companyFields';
+export { useFacts, type FactRow } from './company/facts';
+export { useTimeline, type TimelineRow, type TimelineSubject } from './company/timeline';
+export { useCompanyData } from './company/useCompanyData';
+
+export {
+  useBackfillJobs,
+  useCampaignHasLeads,
+  useCampaigns,
+  useCurrentWorkspace,
+  useEnrichers,
+  usePipelines,
+  useQualificationRules,
+  useScrapeProfiles,
+  useSenderIdentities,
+  useSequenceSteps,
+  useSignals,
+  useSuppressions,
+  useTemplates,
+  useWebhooks,
+  type PipelineKind,
+  type TemplateFamily,
+  type TemplateVersion,
+} from './settings/settingsViews';
+export { fillTemplate, invalidPlaceholders, placeholdersIn, unfilledPlaceholders, type TemplatePart } from './settings/placeholders';
+export { useProblemFlags, useSavedNotice } from './settings/useFormChecks';
+export { useLeadPreview } from './settings/useLeadPreview';
+export { useRecordDraft } from './settings/useRecordDraft';
+export { useRecordEditor, type RecordEditorOptions, type SaveRpc } from './settings/useRecordEditor';
+export {
+  useCampaignSave,
+  useEnricherEditor,
+  useOutcomeReasonsEditor,
+  usePipelineSave,
+  useRulesSave,
+  useScrapeProfileEditor,
+  useSequenceSave,
+  useSignalEditor,
+  useTemplateSave,
+  useWebhookEditor,
+  useWorkspaceSettingsEditor,
+} from './settings/editors';
+export { moveItem, removeItem } from './settings/listEdit';
+export {
+  campaignToDraft,
+  fieldOfServerError,
+  validateCampaign,
+  withoutUnknownStages,
+  type Campaign,
+  type CampaignDraft,
+  type CampaignErrors,
+  type CampaignField,
+  type CampaignProblem,
+  type StageSetting,
+} from './settings/campaignDraft';
+export { blankOutcomeReason, isOutcomeStage, type OutcomeReasonRow } from './settings/outcomeReasons';
+export { signalErrors, type SignalDraft, type SignalProblem } from './settings/signalDraft';
+export { isPublicHttpsUrl, type WebhookDraft } from './settings/webhookDraft';
+export type { EnricherDraft } from './settings/enricherDraft';
+export type { ScrapeProfileDraft } from './settings/scrapeProfileDraft';
+export { blankStep, sequenceWarnings, stepProblem, stepsToDraft, type SequenceWarning, type StepProblem, type StepRow } from './settings/sequenceDraft';
+export { templateToDraft, validateTemplate, type TemplateDraft, type TemplateErrors, type TemplateProblem } from './settings/templateDraft';
+export {
+  blankStage,
+  campaignsUsingKeys,
+  pipelineErrors,
+  pipelineToDraft,
+  pipelineWarnings,
+  removedStageKeys,
+  stageKeyError,
+  type PipelineDraft,
+  type PipelineProblem,
+  type PipelineWarning,
+  type StageKeyProblem,
+  type StageRow,
+} from './settings/stagesDraft';
+export { blankRule, rulesComparable, rulesToDraft, type RuleRow } from './settings/rulesDraft';
+export {
+  blankTest,
+  emptyBuilder,
+  fromBuilder,
+  testProblem,
+  toBuilder,
+  type BuilderState,
+  type MatchMode,
+  type TestProblem,
+  type TestRow,
+  type ValueType,
+} from './settings/conditionModel';

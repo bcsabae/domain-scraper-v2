@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nextTick, ref } from 'vue';
-import { groupTemplates, useDraft, useProblemFlags, useSavedNotice, type TemplateVersion } from '../../src';
+import { useDraft, useProblemFlags, useSavedNotice, type TemplateVersion } from '../../src';
+import { groupTemplates } from '../../src/settings/settingsViews';
 
 const version = (key: string, number: number, active: boolean) => ({ id: `${key}-${number}`, key, version: number, active }) as TemplateVersion;
 

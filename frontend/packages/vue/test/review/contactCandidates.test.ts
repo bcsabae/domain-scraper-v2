@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { contactCandidates, editDistanceAtMostOne, normalizePhone, sameEmail } from '../../src';
+import { contactCandidates } from '../../src';
+import { editDistanceAtMostOne, normalizePhone, sameEmail } from '../../src/review/contactCandidates';
 
 const extracts = {
   contacts: [

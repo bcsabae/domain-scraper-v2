@@ -4,7 +4,7 @@ import { useCompanyData } from '@crm/vue';
 import FactSource from '../parts/FactSource.vue';
 import FieldValue from '../parts/FieldValue.vue';
 import StateView from '../parts/StateView.vue';
-import { labeledField, type LabeledField } from './companyText';
+import { labeledField, type LabeledField } from '../parts/companyFieldLabels';
 
 const props = withDefaults(defineProps<{ companyId: string | null | undefined; fieldKeys?: readonly string[] | null }>(), { fieldKeys: null });
 

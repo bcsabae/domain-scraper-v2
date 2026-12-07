@@ -1,41 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conditionSchema, scrapeProfileConfigSchema, toCrmError, type CrmError } from '@crm/core';
 import { checkJson } from '../../../ui/src/settings/json/jsonCheck';
-import {
-  campaignToDraft,
-  campaignValues,
-  enricherToDraft,
-  enricherValues,
-  fieldOfServerError,
-  outcomeReasonsValue,
-  pipelineToDraft,
-  pipelineValues,
-  rulesPayload,
-  rulesToDraft,
-  scrapeProfileToDraft,
-  scrapeProfileValues,
-  stepsPayload,
-  stepsToDraft,
-  webhookToDraft,
-  webhookValues,
-  workspaceSettingsChange,
-  fillTemplate,
-  useAction,
-  useCampaign,
-  useCampaignView,
-  useEnrichers,
-  useScrapeProfiles,
-  useWebhooks,
-  useCurrentWorkspace,
-  useLeadPreview,
-  usePipelines,
-  useQualificationRules,
-  useSequenceSteps,
-  usePipelineStages,
-  useSuppressions,
-  useTemplates,
-  type Crm,
-} from '../../src';
+import { campaignToDraft, fieldOfServerError, pipelineToDraft, rulesToDraft, stepsToDraft, fillTemplate, useAction, useCampaign, useCampaignView, useEnrichers, useScrapeProfiles, useWebhooks, useCurrentWorkspace, useLeadPreview, usePipelines, useQualificationRules, useSequenceSteps, usePipelineStages, useSuppressions, useTemplates, type Crm } from '../../src';
+import { campaignValues } from '../../src/settings/campaignDraft';
+import { enricherToDraft, enricherValues } from '../../src/settings/enricherDraft';
+import { outcomeReasonsValue } from '../../src/settings/outcomeReasons';
+import { rulesPayload } from '../../src/settings/rulesDraft';
+import { scrapeProfileToDraft, scrapeProfileValues } from '../../src/settings/scrapeProfileDraft';
+import { stepsPayload } from '../../src/settings/sequenceDraft';
+import { pipelineValues } from '../../src/settings/stagesDraft';
+import { webhookToDraft, webhookValues } from '../../src/settings/webhookDraft';
+import { workspaceSettingsChange } from '../../src/settings/workspaceSettingsDraft';
 import { Sandbox, type Login } from '../../../core/test/integration/stack';
 import { signedInCrm, type Mounted } from '../settings/harness';
 

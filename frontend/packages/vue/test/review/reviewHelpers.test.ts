@@ -1,24 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import {
-  approveMode,
-  isKnown,
-  knownCompany,
-  profileLinkRules,
-  companyValue,
-  crawlScreenshots,
-  cursorIndex,
-  dealColumns,
-  factsByField,
-  followUpStepIds,
-  messageStateQuery,
-  missingPlaceholders,
-  otherCampaigns,
-  parseScheduleInput,
-  reviewHandlers,
-  sendChoices,
-  siteHome,
-  siteLinks,
-} from '../../src';
+import { approveMode, isKnown, crawlScreenshots, missingPlaceholders, parseScheduleInput, sendChoices, siteHome, siteLinks } from '../../src';
+import { companyValue } from '../../src/company/companyFields';
+import { factsByField } from '../../src/company/facts';
+import { dealColumns } from '../../src/outreach/deals';
+import { followUpStepIds, messageStateQuery } from '../../src/outreach/messages';
+import { knownCompany, otherCampaigns } from '../../src/outreach/useMapsSearch';
+import { profileLinkRules } from '../../src/review/crawl';
+import { reviewHandlers } from '../../src/review/useKeyboardShortcuts';
+import { cursorIndex } from '../../src/review/useLeadCursor';
 
 const run = {
   screenshots: [

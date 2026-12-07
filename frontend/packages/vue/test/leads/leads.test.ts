@@ -1,24 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ViewRow } from '@crm/core';
-import {
-  boardFilters,
-  boardOrder,
-  crawlState,
-  enrichmentStates,
-  formatSort,
-  isInProgressStage,
-  isTriageStage,
-  parseSort,
-  parseStageCounts,
-  readPresets,
-  selectStages,
-  stageKeys,
-  sumCounts,
-  toggleSort,
-  withoutPreset,
-  withPreset,
-  withStartStage,
-} from '../../src';
+import { crawlState, enrichmentStates, isInProgressStage, isTriageStage, parseSort, selectStages, stageKeys, sumCounts, toggleSort } from '../../src';
+import { boardFilters, boardOrder, formatSort } from '../../src/campaign/board';
+import { parseStageCounts } from '../../src/campaign/useCampaignStages';
+import { readPresets, withoutPreset, withPreset } from '../../src/leads/presets';
+import { withStartStage } from '../../src/pipeline';
 
 const stage = (key: string, position: number, kind: string, isAutomatic = false): ViewRow<'stages'> => ({
   id: key,

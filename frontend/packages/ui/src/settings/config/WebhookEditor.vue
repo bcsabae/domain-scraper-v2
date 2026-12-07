@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { WEBHOOK_EVENTS, webhookFilterSchema, webhookOptionsSchema } from '@crm/core';
-import { isPublicHttpsUrl, useRecordEditor, useSession, useWebhooks, webhookToDraft, webhookValues } from '@crm/vue';
+import { isPublicHttpsUrl, useSession, useWebhookEditor } from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Input from '../../primitives/Input.vue';
 import ActionButton from '../../parts/ActionButton.vue';
@@ -13,14 +13,8 @@ import SaveBar from '../../parts/SaveBar.vue';
 import Select from '../../primitives/Select.vue';
 import { WEBHOOK_URL_PROBLEM } from '../settingsText';
 
-const webhooks = useWebhooks();
 const session = useSession();
-const { selectedId, selected, draft, dirty, saved, checks, save, submit } = useRecordEditor({
-  rows: webhooks.rows,
-  toDraft: webhookToDraft,
-  action: 'save_webhook',
-  toArgs: (values, id) => ({ p_values: webhookValues(values, id, session.isOwner) }),
-});
+const { records: webhooks, selectedId, selected, draft, dirty, saved, checks, save, submit } = useWebhookEditor();
 
 const items = computed(() => webhooks.rows.value.map((w) => ({ id: w.id, label: `${w.event} → ${w.url}` })));
 const eventOptions = WEBHOOK_EVENTS.map((event) => ({ value: event, label: event === 'manual' ? 'manual (sent by hand)' : event }));

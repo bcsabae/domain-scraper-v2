@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { SIGNAL_KINDS, signalValueSchema } from '@crm/core';
-import { signalErrors, signalToDraft, signalValues, useRecordEditor, useSignals } from '@crm/vue';
+import { signalErrors, useSignalEditor } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
@@ -23,13 +23,7 @@ const targetOptions = [
   { value: 'html', label: 'Page source (HTML)' },
 ];
 
-const signals = useSignals();
-const { selectedId, draft, dirty, saved, checks, save, submit } = useRecordEditor({
-  rows: signals.rows,
-  toDraft: signalToDraft,
-  action: 'save_signal',
-  toArgs: (values, id) => ({ p_values: signalValues(values, id) }),
-});
+const { records: signals, selectedId, draft, dirty, saved, checks, save, submit } = useSignalEditor();
 
 const items = computed(() => signals.rows.value.map((s) => ({ id: s.id, label: `${s.name}${s.enabled ? '' : ' (off)'}` })));
 const kindOptions = SIGNAL_KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] ?? kind }));

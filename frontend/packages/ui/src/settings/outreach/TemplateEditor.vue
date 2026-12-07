@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { placeholdersIn, templateToDraft, templateValues, useAction, useDraft, useSavedNotice, useTemplates, validateTemplate, type TemplateErrors } from '@crm/vue';
+import { placeholdersIn, templateToDraft, useDraft, useSavedNotice, useTemplateSave, useTemplates, validateTemplate, type TemplateErrors } from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
@@ -32,7 +32,7 @@ const placeholders = computed(() => placeholdersIn(draft.value.subject, draft.va
 const attempted = ref(false);
 const shown = (field: keyof TemplateErrors) => (attempted.value || dirty.value ? errorText(field) : null);
 
-const save = useAction('save_template');
+const save = useTemplateSave();
 
 function loadVersion(subject: string | null, body: string) {
   draft.value = { ...draft.value, subject: subject ?? '', body };
@@ -42,7 +42,7 @@ function submit() {
   attempted.value = true;
   if (hasErrors.value) return;
   const key = draft.value.key;
-  void save.trigger({ p_values: templateValues(draft.value) }).then((id) => {
+  void save.submit(draft.value).then((id) => {
     if (id === null) return;
     selectedKey.value = key;
     markSaved();

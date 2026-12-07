@@ -1,23 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { canCall, workspaceSettingsSchema, type Json } from '@crm/core';
-import { useAction, useCurrentWorkspace, useDraft, useProblemFlags, useSavedNotice, useSession, workspaceSettingsChange } from '@crm/vue';
+import { workspaceSettingsSchema } from '@crm/core';
+import { useWorkspaceSettingsEditor } from '@crm/vue';
 import StateView from '../../parts/StateView.vue';
-import JsonEditor from '../json/JsonEditor.vue';
 import SaveBar from '../../parts/SaveBar.vue';
+import JsonEditor from '../json/JsonEditor.vue';
 
-const session = useSession();
-const workspace = useCurrentWorkspace();
-const settings = computed<Json>(() => workspace.row.value?.settings ?? {});
-const { draft, dirty } = useDraft(settings, (value) => value, { identity: () => workspace.row.value?.id ?? null });
-const { saved, markSaved } = useSavedNotice(dirty);
-const checks = useProblemFlags();
-const mayEdit = computed(() => canCall('update_workspace_settings', session.role));
-const save = useAction('update_workspace_settings', { onSuccess: markSaved });
-
-function submit() {
-  void save.trigger({ p_values: workspaceSettingsChange(settings.value, draft.value) });
-}
+const { workspace, draft, dirty, saved, checks, save, mayEdit, submit } = useWorkspaceSettingsEditor();
 </script>
 
 <template>

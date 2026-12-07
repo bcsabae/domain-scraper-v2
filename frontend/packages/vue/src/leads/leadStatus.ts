@@ -1,5 +1,5 @@
 import { asObject, isJsonObject, type Json } from '@crm/core';
-import type { BoardRow } from './board';
+import type { BoardRow } from '../campaign/board';
 
 export interface JobState {
   readonly status: string | null;

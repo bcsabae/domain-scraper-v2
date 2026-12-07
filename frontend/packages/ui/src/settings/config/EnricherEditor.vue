@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { ENRICHER_KINDS, ENRICHER_TRIGGERS, enricherConfigSchema, enricherWritesSchema, optionalConditionSchema } from '@crm/core';
-import { enricherToDraft, enricherValues, useEnrichers, useRecordEditor } from '@crm/vue';
+import { useEnricherEditor } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
@@ -19,13 +19,7 @@ const TRIGGER_LABELS: Readonly<Record<string, string>> = {
   schedule: 'On a schedule',
 };
 
-const enrichers = useEnrichers();
-const { selectedId, draft, dirty, saved, checks, save, submit } = useRecordEditor({
-  rows: enrichers.rows,
-  toDraft: enricherToDraft,
-  action: 'save_enricher',
-  toArgs: (values, id) => ({ p_values: enricherValues(values, id) }),
-});
+const { records: enrichers, selectedId, draft, dirty, saved, checks, save, submit } = useEnricherEditor();
 
 const items = computed(() => enrichers.rows.value.map((e) => ({ id: e.id, label: `${e.name}${e.enabled ? '' : ' (off)'}` })));
 const kindOptions = ENRICHER_KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] ?? kind }));

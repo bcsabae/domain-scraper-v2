@@ -6,15 +6,14 @@ import {
   moveItem,
   pipelineErrors,
   pipelineToDraft,
-  pipelineValues,
   pipelineWarnings,
   removedStageKeys,
   removeItem,
   STAGE_KINDS,
   stageKeyError,
-  useAction,
   useCampaigns,
   useDraft,
+  usePipelineSave,
   usePipelineStages,
   usePipelines,
   useSavedNotice,
@@ -66,7 +65,7 @@ const affectedCampaigns = computed(() =>
   campaignsUsingKeys(campaigns.rows.value.filter((c) => c.pipeline_id === pipelineId.value), removed.value),
 );
 
-const save = useAction('save_pipeline', {
+const save = usePipelineSave({
   onSuccess: (id) => {
     pipelineId.value = id;
     markSaved();
@@ -79,7 +78,7 @@ function addStage() {
 
 function submit() {
   if (errors.value.length) return;
-  void save.trigger({ p_values: pipelineValues(draft.value, pipelineId.value) });
+  void save.submit(draft.value, pipelineId.value);
 }
 </script>
 

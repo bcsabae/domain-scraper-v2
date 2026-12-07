@@ -1,5 +1,6 @@
 import type { Json, ViewRow } from '@crm/core';
-import { withStartStage, type BoardRow } from '@crm/vue';
+import { type BoardRow } from '@crm/vue';
+import { withStartStage } from '../../../vue/src/pipeline';
 import type { Answer, ApiCall, Answering } from '../mockCrm';
 
 export const CAMPAIGN_ID = 'camp-1';

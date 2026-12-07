@@ -1,7 +1,8 @@
 import { render } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
 import type { Json } from '@crm/core';
-import { fromBuilder, parseTestValue, testProblem, toBuilder } from '@crm/vue';
+import { fromBuilder, testProblem, toBuilder } from '@crm/vue';
+import { parseTestValue } from '../../../vue/src/settings/conditionModel';
 import { ConditionBuilder } from '../../src';
 
 const STORED: readonly Json[] = [

@@ -7,11 +7,10 @@ import {
   removeItem,
   sequenceWarnings,
   stepProblem,
-  stepsPayload,
   stepsToDraft,
-  useAction,
   useDraft,
   useSavedNotice,
+  useSequenceSave,
   useSequenceSteps,
   useTemplates,
 } from '@crm/vue';
@@ -52,11 +51,11 @@ const problems = computed(() =>
 const warnings = computed(() => sequenceWarnings(draft.value).map((warning) => SEQUENCE_WARNINGS[warning]));
 const hasSavedSteps = computed(() => steps.rows.value.length > 0);
 
-const save = useAction('save_sequence_steps', { onSuccess: markSaved });
+const save = useSequenceSave(() => props.campaignId, { onSuccess: markSaved });
 
 function submit() {
   if (problems.value.some(Boolean)) return;
-  void save.trigger({ p_campaign_id: props.campaignId, p_steps: stepsPayload(draft.value, templates.families.value) });
+  void save.submit(draft.value, templates.families.value);
 }
 </script>
 

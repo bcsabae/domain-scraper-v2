@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fillTemplate, invalidPlaceholders, leadPlaceholderValues, unfilledPlaceholders, placeholdersIn, placeholderText } from '../../src';
+import { fillTemplate, invalidPlaceholders, unfilledPlaceholders, placeholdersIn } from '../../src';
+import { leadPlaceholderValues, placeholderText } from '../../src/settings/placeholders';
 
 describe('placeholders', () => {
   it('finds valid names, spaces allowed, once each', () => {

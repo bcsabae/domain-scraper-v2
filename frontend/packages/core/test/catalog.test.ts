@@ -1,24 +1,24 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { canCall, refreshesForEvent, refreshesForRpc, RPC_CATALOG, RPC_NAMES, VIEW_NAMES, type RpcName } from '../src';
+import { canCall, refreshesForEvent, refreshesForRpc, RPC_CATALOG, WEBHOOK_EVENTS, type RpcName } from '../src';
+import { RPC_NAMES, VIEW_NAMES } from '../src/api';
 
-const DOCUMENTED_EVENTS = [
-  'company.created',
-  'company.merged',
-  'contact.picked',
-  'fields.changed',
-  'enrollment.created',
-  'enrollment.stage_changed',
-  'message.drafted',
-  'message.sent',
-  'message.received',
-  'task.due',
-  'deal.created',
-  'deal.stage_changed',
-  'deal.closed',
-  'crawl.finished',
-  'job.dead',
-  'note',
-];
+const MIGRATIONS = resolve(process.cwd(), '../supabase/migrations');
+const EVENT_NAMES_FUNCTION = /create (?:or replace )?function private\.event_names\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/g;
+
+function serverEventNames(): string[] {
+  const definitions = readdirSync(MIGRATIONS)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+    .flatMap((file) => [...readFileSync(resolve(MIGRATIONS, file), 'utf8').matchAll(EVENT_NAMES_FUNCTION)].map((match) => match[1] ?? ''));
+  const latest = definitions.at(-1);
+  if (!latest) throw new Error('private.event_names() not found in the migrations');
+  return [...latest.matchAll(/'([a-z_.]+)'/g)].map((match) => match[1] as string);
+}
+
+const SERVER_EVENTS = serverEventNames();
+const TIMELINE_TYPES = [...SERVER_EVENTS, 'note'];
 
 describe('the RPC catalog contract', () => {
   it('has exactly one entry per api_v1 RPC', () => {
@@ -66,8 +66,13 @@ describe('who may call what', () => {
 });
 
 describe('realtime refresh', () => {
-  it('maps every documented event to existing views', () => {
-    for (const type of DOCUMENTED_EVENTS) {
+  it('reads the event list from the migrations', () => {
+    expect(SERVER_EVENTS).toContain('enrollment.stage_changed');
+    expect(SERVER_EVENTS.length).toBeGreaterThan(10);
+  });
+
+  it('maps every server event and notes to existing views', () => {
+    for (const type of TIMELINE_TYPES) {
       const views = refreshesForEvent(type);
       expect(views).not.toBe('all');
       for (const view of views as readonly string[]) expect(VIEW_NAMES).toContain(view);
@@ -76,5 +81,11 @@ describe('realtime refresh', () => {
 
   it('refreshes everything on an unknown event', () => {
     expect(refreshesForEvent('something.new')).toBe('all');
+  });
+});
+
+describe('webhook events', () => {
+  it('offers exactly the server events and manual', () => {
+    expect([...WEBHOOK_EVENTS].sort()).toEqual([...SERVER_EVENTS, 'manual'].sort());
   });
 });

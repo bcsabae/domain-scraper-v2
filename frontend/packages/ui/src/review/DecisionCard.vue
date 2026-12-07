@@ -8,7 +8,7 @@ import FactSource from '../parts/FactSource.vue';
 import FieldInput from '../parts/FieldInput.vue';
 import FieldValue from '../parts/FieldValue.vue';
 import StateView from '../parts/StateView.vue';
-import { labeledField } from '../company/companyText';
+import { labeledField } from '../parts/companyFieldLabels';
 import EnricherRunButton from './EnricherRunButton.vue';
 
 type Values = Record<string, Json | undefined>;

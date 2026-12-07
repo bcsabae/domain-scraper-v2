@@ -1,6 +1,6 @@
 import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue';
 import type { Filter, Order, ViewRow } from '@crm/core';
-import { boardOrder } from '../leads/board';
+import { boardOrder } from '../campaign/board';
 import { useCappedView } from '../useView';
 
 export const LEAD_CURSOR_COLUMNS = ['id', 'company_id', 'company_name', 'domain', 'stage_key', 'stage_label'] as const;

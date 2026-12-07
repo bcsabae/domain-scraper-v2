@@ -1,6 +1,6 @@
 import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue';
 import { usePagedView } from '../useView';
-import { boardFilters, boardOrder, type BoardFilter } from './board';
+import { boardFilters, boardOrder, type BoardFilter } from '../campaign/board';
 import { selectStages, stageKeys, type StageFilter } from './stages';
 import { useCampaignStages } from '../campaign/useCampaignStages';
 

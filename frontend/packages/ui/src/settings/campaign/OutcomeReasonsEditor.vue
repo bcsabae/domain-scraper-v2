@@ -1,17 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import {
-  blankOutcomeReason,
-  isOutcomeStage,
-  outcomeReasonsValue,
-  readOutcomeReasons,
-  removeItem,
-  useCampaignView,
-  useDraft,
-  usePipelineStages,
-  useSavedNotice,
-  OUTCOME_REASONS_KEY,
-} from '@crm/vue';
+import { blankOutcomeReason, isOutcomeStage, removeItem, useOutcomeReasonsEditor, usePipelineStages } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import Textarea from '../../primitives/Textarea.vue';
@@ -23,13 +12,9 @@ import Select from '../../primitives/Select.vue';
 
 const props = defineProps<{ campaignId: string }>();
 
-const view = useCampaignView(() => props.campaignId);
+const { view, draft, dirty, saved, submit } = useOutcomeReasonsEditor(() => props.campaignId);
 const pipeline = usePipelineStages(() => view.campaign.value?.pipeline_id ?? null);
 const stages = computed(() => pipeline.stages.value);
-const { draft } = useDraft(() => view.campaign.value?.view ?? null, readOutcomeReasons, { identity: () => props.campaignId });
-const baseline = computed(() => JSON.stringify(outcomeReasonsValue(readOutcomeReasons(view.campaign.value?.view ?? null))));
-const dirty = computed(() => JSON.stringify(outcomeReasonsValue(draft.value)) !== baseline.value);
-const { saved, markSaved } = useSavedNotice(dirty);
 
 const labelOf = (key: string) => stages.value.find((s) => s.key === key)?.label ?? key;
 const addable = computed(() => {
@@ -50,10 +35,6 @@ function add() {
   if (!toAdd.value) return;
   draft.value = [...draft.value, blankOutcomeReason(toAdd.value)];
   toAdd.value = '';
-}
-
-function submit() {
-  view.write(OUTCOME_REASONS_KEY, outcomeReasonsValue(draft.value)).then(markSaved, () => undefined);
 }
 </script>
 

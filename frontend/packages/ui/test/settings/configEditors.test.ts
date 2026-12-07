@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { enricherToDraft, enricherValues, workspaceSettingsChange } from '@crm/vue';
+import { enricherToDraft, enricherValues } from '../../../vue/src/settings/enricherDraft';
+import { workspaceSettingsChange } from '../../../vue/src/settings/workspaceSettingsDraft';
 import { EnricherEditor, ScrapeProfileEditor, SignalEditor, WebhookEditor, WorkspaceSettingsEditor } from '../../src';
 import { editorText, ids, refuse, renderWith, typeInto } from './fixtures';
 
