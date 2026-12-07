@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { useUnsavedGuard } from '@crm/vue';
@@ -146,6 +146,40 @@ describe('DecisionCard', () => {
     await waitFor(() => expect(emitted('saved')).toEqual([[['brand_name', 'revenue']]]));
   });
 
+  it('keeps the card compact: the source is a chip next to the label with value and time in its tooltip, and no value line repeats the input', async () => {
+    const { crm } = await setup();
+    render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: ['brand_name', 'revenue'] }, ...withCrm(crm) });
+    const brand = (await screen.findByLabelText('Brand name')) as HTMLInputElement;
+    const labelRow = screen.getByText('Brand name', { selector: 'label' }).parentElement as HTMLElement;
+    const chip = within(labelRow).getByText('AI');
+    expect(chip.closest('[data-source-chip]')?.getAttribute('title')).toMatch(/^Shopy · .+2026/);
+    expect(screen.queryByText('Shopy')).toBeNull();
+    expect(brand.value).toBe('Shopy');
+    expect(screen.queryByText('1,200')).toBeNull();
+    expect(screen.queryByText('—')).toBeNull();
+  });
+
+  it('puts grouped fields in one row', async () => {
+    const { crm } = await setup();
+    render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: [['brand_name', 'revenue'], 'legal_name'] }, ...withCrm(crm) });
+    const brand = await screen.findByLabelText('Brand name');
+    const row = brand.closest('[data-field]')?.parentElement as HTMLElement;
+    expect(within(row).getByLabelText('Revenue')).toBeTruthy();
+    expect(within(row).queryByLabelText('Legal name')).toBeNull();
+  });
+
+  it('offers a configured fallback value in one click and marks the field as edited', async () => {
+    const { crm } = await setup();
+    const { emitted } = render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: ['brand_name'], fallbacks: { brand_name: 'webshop csapat' } }, ...withCrm(crm) });
+    const brand = (await screen.findByLabelText('Brand name')) as HTMLInputElement;
+    await fireEvent.click(screen.getByRole('button', { name: 'Use webshop csapat for Brand name' }));
+    expect(brand.value).toBe('webshop csapat');
+    expect(brand.closest('[data-field]')?.hasAttribute('data-edited')).toBe(true);
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(emitted('dirty')).toEqual([[true]]));
+  });
+
   it('blocks saving while a value is invalid', async () => {
     const { crm } = await setup();
     render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: ['revenue'] }, ...withCrm(crm) });
@@ -252,6 +286,7 @@ describe('DecisionCard edits', () => {
           h(UnsavedChangesDialog, {
             open: unsaved.open.value,
             saving: unsaved.saving.value,
+            fields: card.value?.changedLabels ?? [],
             onSave: () => unsaved.saveAndContinue(),
             onDiscard: () => unsaved.discardAndContinue(),
             onCancel: () => unsaved.cancel(),
@@ -279,6 +314,7 @@ describe('DecisionCard edits', () => {
     await fireEvent.update(await screen.findByLabelText('Brand name'), 'Edited');
     await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
     expect(await screen.findByText('Save changes first?')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Edited fields' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Brand name']);
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByText('Save changes first?')).toBeNull());
     expect(moved.value).toBe(0);

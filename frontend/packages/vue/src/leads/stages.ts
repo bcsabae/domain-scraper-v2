@@ -1,4 +1,4 @@
-import type { PipelineStage, StageKind } from '../pipeline';
+import { isTriageStage, type PipelineStage, type StageKind } from '../pipeline';
 
 export type StagePredicate = (stage: PipelineStage) => boolean;
 
@@ -10,7 +10,7 @@ export interface StageMatch {
 
 export type StageFilter = StageMatch | StagePredicate;
 
-export const isTriageStage: StagePredicate = (stage) => stage.isStart || stage.is_automatic;
+export { isTriageStage };
 
 export const isInProgressStage: StagePredicate = (stage) => stage.kind === 'open' && !stage.isStart && !stage.is_automatic;
 

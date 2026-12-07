@@ -43,6 +43,7 @@ export { BUILT_IN_LEAD_COLUMNS, DEFAULT_LEAD_COLUMNS, type CustomColumn, type Le
 export { default as ContactPicker } from './review/ContactPicker.vue';
 export { default as DecisionCard } from './review/DecisionCard.vue';
 export { default as EnricherRunButton } from './review/EnricherRunButton.vue';
+export { default as ReviewActionBar } from './review/ReviewActionBar.vue';
 export { default as ScreenshotPane } from './review/ScreenshotPane.vue';
 export { default as UnsavedChangesDialog } from './review/UnsavedChangesDialog.vue';
 

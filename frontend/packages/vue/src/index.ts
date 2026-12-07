@@ -57,7 +57,17 @@ export {
   type ShortcutOptions,
 } from './review/useKeyboardShortcuts';
 export { useLeadCursor, type CursorLead, type LeadCursorOptions } from './review/useLeadCursor';
-export { useReviewSession, type ReviewOutcome, type ReviewOutcomes, type ReviewSessionOptions } from './review/useReviewSession';
+export {
+  REVIEW_OUTCOME_ORDER,
+  useReviewSession,
+  type ContactMissing,
+  type ReviewDecision,
+  type ReviewOutcome,
+  type ReviewOutcomes,
+  type ReviewScope,
+  type ReviewSession,
+  type ReviewSessionOptions,
+} from './review/useReviewSession';
 export { useSignedScreenshots } from './review/useSignedScreenshots';
 export { useUnsavedGuard, type UnsavedSource } from './review/useUnsavedGuard';
 
@@ -82,7 +92,7 @@ export { isKnown, useMapsSearch, type KnownCompany, type MapsResult, type OtherC
 
 export { BUILT_IN_COMPANY_FIELD_KEYS, useCompanyFields, type ShownField } from './company/companyFields';
 export { useFacts, type FactRow } from './company/facts';
-export { useTimeline, type TimelineRow, type TimelineSubject } from './company/timeline';
+export { useTimeline, useTimelineLabels, type TimelineLabels, type TimelineRow, type TimelineSubject } from './company/timeline';
 export { useCompanyData } from './company/useCompanyData';
 
 export {

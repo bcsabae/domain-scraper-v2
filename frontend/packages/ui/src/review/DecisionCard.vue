@@ -1,44 +1,49 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { Json } from '@crm/core';
-import { useAction, useCompanyData, useDraft, type Rebase } from '@crm/vue';
+import { fieldType, useAction, useCompanyData, useDraft, type Rebase } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import ActionError from '../parts/ActionError.vue';
-import FactSource from '../parts/FactSource.vue';
 import FieldInput from '../parts/FieldInput.vue';
-import FieldValue from '../parts/FieldValue.vue';
 import StateView from '../parts/StateView.vue';
-import { labeledField } from '../parts/companyFieldLabels';
+import { labeledField, type LabeledField } from '../parts/companyFieldLabels';
+import { formatFieldValue } from '../parts/fieldFormat';
 import EnricherRunButton from './EnricherRunButton.vue';
+import SourceChip from './SourceChip.vue';
 
 type Values = Record<string, Json | undefined>;
 
 const props = withDefaults(
   defineProps<{
     companyId: string | null | undefined;
-    fieldKeys: readonly string[];
+    fieldKeys: readonly (string | readonly string[])[];
+    fallbacks?: Readonly<Record<string, Json>>;
     title?: string;
     enricherId?: string | null;
     enricherLabel?: string;
   }>(),
-  { title: 'Decision', enricherId: null, enricherLabel: 'Re-run registry' },
+  { fallbacks: () => ({}), title: 'Decision', enricherId: null, enricherLabel: 'Re-run registry' },
 );
 const emit = defineEmits<{ saved: [keys: string[]]; dirty: [dirty: boolean] }>();
 
 const data = useCompanyData(() => props.companyId);
 const save = useAction('set_fields');
 
-const shown = computed(() =>
-  props.fieldKeys.flatMap((key) => {
-    const field = data.fieldsByKey.value.get(key);
-    return field ? [labeledField(field)] : [];
-  }),
+const keys = computed(() => props.fieldKeys.flatMap((entry) => (typeof entry === 'string' ? [entry] : [...entry])));
+
+const known = (key: string): LabeledField[] => {
+  const field = data.fieldsByKey.value.get(key);
+  return field ? [labeledField(field)] : [];
+};
+
+const rows = computed(() =>
+  props.fieldKeys.map((entry) => (typeof entry === 'string' ? [entry] : entry).flatMap(known)).filter((row) => row.length > 0),
 );
 
-const current = computed<Values>(() => (data.company.value ? Object.fromEntries(props.fieldKeys.map((key) => [key, data.value(key)])) : {}));
+const current = computed<Values>(() => (data.company.value ? Object.fromEntries(keys.value.map((key) => [key, data.value(key)])) : {}));
 const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const keepEditedValues: Rebase<Values> = (draft, previous, next) =>
-  Object.fromEntries(props.fieldKeys.map((key) => [key, same(draft[key], previous[key]) ? next[key] : draft[key]]));
+  Object.fromEntries(keys.value.map((key) => [key, same(draft[key], previous[key]) ? next[key] : draft[key]]));
 const { draft, reset: resetDraft } = useDraft(current, (values) => ({ ...values }), { identity: () => data.company.value?.id, rebase: keepEditedValues });
 
 const invalid = ref<Record<string, boolean>>({});
@@ -52,8 +57,21 @@ function clearInputs() {
 watch(() => data.company.value?.id, clearInputs);
 
 const changed = computed(() =>
-  Object.fromEntries(props.fieldKeys.filter((key) => !same(draft.value[key], current.value[key])).map((key) => [key, draft.value[key] ?? null])),
+  Object.fromEntries(keys.value.filter((key) => !same(draft.value[key], current.value[key])).map((key) => [key, draft.value[key] ?? null])),
 );
+const isEdited = (key: string) => key in changed.value;
+const changedLabels = computed(() => rows.value.flat().filter((field) => isEdited(field.key)).map((field) => field.label));
+
+const fallbackOf = (field: LabeledField) => {
+  const fallback = props.fallbacks[field.key];
+  if (fallback === undefined || same(draft.value[field.key], fallback)) return null;
+  return { value: fallback, text: formatFieldValue(fieldType(field), fallback) };
+};
+
+function applyFallback(key: string, value: Json) {
+  draft.value[key] = value;
+  invalid.value[key] = false;
+}
 const hasChanges = computed(() => Object.keys(changed.value).length > 0);
 const hasInvalid = computed(() => Object.values(invalid.value).some(Boolean));
 const isDirty = computed(() => hasChanges.value || hasInvalid.value);
@@ -79,20 +97,31 @@ function reset() {
   save.reset();
 }
 
-defineExpose({ hasChanges, isDirty, submit, reset });
+defineExpose({ hasChanges, isDirty, changedLabels, submit, reset });
 </script>
 
 <template>
-  <section class="flex flex-col gap-4 rounded-md border border-border bg-surface p-4" :aria-label="title">
+  <section class="flex flex-col gap-3 rounded-md border border-border bg-surface p-4" :aria-label="title">
     <header class="flex items-center justify-between gap-2">
       <h3 class="text-base font-semibold">{{ title }}</h3>
       <slot name="header" />
     </header>
     <StateView :loading="data.companyLoading.value" :error="data.error.value" :empty="!data.company.value" empty-text="This company was not found." @retry="data.refetch()">
       <form class="flex flex-col gap-3" @submit.prevent="submit">
-        <div v-for="field in shown" :key="field.key" class="grid grid-cols-[10rem_1fr] items-start gap-x-3 gap-y-1">
-          <label :for="`decision-${field.key}`" class="pt-2 text-sm text-muted-foreground">{{ field.label }}</label>
-          <div class="flex flex-col gap-1">
+        <div v-for="row in rows" :key="row.map((field) => field.key).join()" class="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-3 gap-y-3">
+          <div v-for="field in row" :key="field.key" class="flex min-w-0 flex-col gap-1" data-field :data-edited="isEdited(field.key) || undefined">
+            <div class="flex min-w-0 items-center gap-1.5">
+              <label :for="`decision-${field.key}`" :title="field.label" :class="['truncate text-xs', isEdited(field.key) ? 'font-medium text-primary' : 'text-muted-foreground']">{{ field.label }}</label>
+              <span v-if="isEdited(field.key)" class="size-1.5 shrink-0 rounded-full bg-primary" title="Not saved yet" />
+              <SourceChip v-if="data.latestFact(field.key)" :definition="field" :fact="data.latestFact(field.key)!" />
+              <button
+                v-if="fallbackOf(field)"
+                type="button"
+                class="ml-auto max-w-[60%] truncate text-xs text-primary hover:underline"
+                :aria-label="`Use ${fallbackOf(field)!.text} for ${field.label}`"
+                @click="applyFallback(field.key, fallbackOf(field)!.value)"
+              >Use “{{ fallbackOf(field)!.text }}”</button>
+            </div>
             <FieldInput
               :id="`decision-${field.key}`"
               :key="`${field.key}-${inputGeneration}`"
@@ -100,10 +129,6 @@ defineExpose({ hasChanges, isDirty, submit, reset });
               :definition="field"
               @invalid="invalid[field.key] = $event !== null"
             />
-            <span class="text-xs">
-              <FactSource v-if="data.latestFact(field.key)" :definition="field" :fact="data.latestFact(field.key)!" />
-              <FieldValue v-else :definition="field" :value="current[field.key]" />
-            </span>
           </div>
         </div>
         <slot />

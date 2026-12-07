@@ -6,20 +6,43 @@ import { viewFailure, viewRoutes, withCrm, type ViewAnswer } from '../review/fix
 
 describe('CompanyTimeline', () => {
   const entries = [
-    { id: 't2', type: 'note', payload: { text: 'Called, call back later' }, actor_kind: 'user', created_at: '2026-12-02T10:00:00Z', company_id: 'co-1', enrollment_id: null, deal_id: null },
-    { id: 't1', type: 'enrollment.stage_changed', payload: { from_stage_key: 'new', to_stage_key: 'strong', reason: null }, actor_kind: 'enricher', created_at: '2026-12-01T10:00:00Z', company_id: 'co-1', enrollment_id: 'e1', deal_id: null },
+    { id: 't3', type: 'fields.changed', payload: { entity: 'company', source: 'manual', changes: { brand_name: {} } }, actor_kind: 'user', actor_user_id: 'gone', created_at: '2026-12-03T10:00:00Z', company_id: 'co-1', enrollment_id: null, deal_id: null },
+    { id: 't2', type: 'note', payload: { text: 'Called, call back later' }, actor_kind: 'user', actor_user_id: 'u1', created_at: '2026-12-02T10:00:00Z', company_id: 'co-1', enrollment_id: null, deal_id: null },
+    { id: 't1', type: 'enrollment.stage_changed', payload: { from_stage_key: 'new', to_stage_key: 'strong', reason: null, campaign_id: 'camp-1' }, actor_kind: 'enricher', actor_user_id: null, created_at: '2026-12-01T10:00:00Z', company_id: 'co-1', enrollment_id: 'e1', deal_id: null },
   ];
 
   async function setup(rpc?: RpcHandler, timeline: ViewAnswer = entries) {
-    return mockCrm('member', rpc, viewRoutes({ timeline }));
+    return mockCrm(
+      'member',
+      rpc,
+      viewRoutes({
+        timeline,
+        stages: [
+          { pipeline_id: 'pipe-1', key: 'new', label: 'New lead' },
+          { pipeline_id: 'pipe-1', key: 'strong', label: 'Strong match' },
+        ],
+        campaigns: [{ id: 'camp-1', pipeline_id: 'pipe-1' }],
+        field_definitions: [{ entity: 'company', key: 'brand_name', label: 'Brand name', campaign_id: null }],
+        members: [{ user_id: 'u1', email: 'anna@team.example' }],
+      }),
+    );
   }
 
-  it('shows the history newest first', async () => {
+  it('shows the history newest first under a heading, with stage and field labels and the author', async () => {
     const { crm } = await setup();
     render(CompanyTimeline, { props: { id: 'co-1' }, ...withCrm(crm) });
-    const items = await screen.findAllByRole('listitem');
-    expect(items.map((li) => li.firstElementChild?.textContent)).toEqual(['Called, call back later', 'Moved from new to strong']);
-    expect(within(items[1] as HTMLElement).getByText(/Automatic/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Timeline' })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getAllByRole('listitem').map((li) => li.firstElementChild?.textContent)).toEqual([
+        'Changed Brand name (Edited)',
+        'Called, call back later',
+        'Moved from New lead to Strong match',
+      ]),
+    );
+    const items = screen.getAllByRole('listitem');
+    expect(within(items[0] as HTMLElement).getByText(/^A teammate · /)).toBeTruthy();
+    expect(within(items[1] as HTMLElement).getByText(/^Note · anna@team\.example · /)).toBeTruthy();
+    expect(within(items[2] as HTMLElement).getByText(/^Automatic · /)).toBeTruthy();
   });
 
   it('adds a note to the subject', async () => {
