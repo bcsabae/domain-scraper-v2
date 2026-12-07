@@ -22,6 +22,16 @@ export interface ViewOptions {
   readonly enabled?: MaybeRefOrGetter<boolean>;
 }
 
+interface KeepOptions {
+  readonly keepWhilePaging?: boolean;
+}
+
+function sameRows(spec: unknown): string {
+  if (typeof spec !== 'object' || spec === null) return JSON.stringify(spec);
+  const { page: _page, order: _order, ...rest } = spec as Record<string, unknown>;
+  return JSON.stringify(rest);
+}
+
 function useScope() {
   const crm = useCrm();
   const store = crm.useSessionStore();
@@ -36,7 +46,7 @@ function asCrmError(error: Ref<unknown>) {
 export function useView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
   view: V,
   spec: MaybeRefOrGetter<ViewSpec<V, C>> = {},
-  options: ViewOptions = {},
+  options: ViewOptions & KeepOptions = {},
 ) {
   const { crm, scope } = useScope();
   const query = useQuery({
@@ -44,7 +54,11 @@ export function useView<V extends ViewName, C extends ViewColumn<V> = ViewColumn
     queryFn: () => fetchView<V, C>(crm.client, { ...toValue(spec), view }),
     enabled: computed(() => scope.value !== null && (toValue(options.enabled) ?? true)),
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === scope.value ? keepPreviousData(previous) : undefined,
+      options.keepWhilePaging &&
+      previousQuery?.queryKey[1] === scope.value &&
+      sameRows(previousQuery.queryKey[4]) === sameRows(toValue(spec))
+        ? keepPreviousData(previous)
+        : undefined,
   });
   const page = computed(() => (scope.value === null ? undefined : query.data.value));
   return {
@@ -74,7 +88,10 @@ export function usePagedView<V extends ViewName, C extends ViewColumn<V> = ViewC
   watch([() => JSON.stringify(toValue(spec)), pageSize], () => {
     pageIndex.value = 0;
   });
-  const result = useView<V, C>(view, () => ({ ...toValue(spec), page: { index: pageIndex.value, size: pageSize.value } }), options);
+  const result = useView<V, C>(view, () => ({ ...toValue(spec), page: { index: pageIndex.value, size: pageSize.value } }), {
+    ...options,
+    keepWhilePaging: true,
+  });
   const pageCount = computed(() => (result.total.value === null ? null : Math.max(1, Math.ceil(result.total.value / pageSize.value))));
   const hasNext = computed(() => pageCount.value === null || pageIndex.value + 1 < pageCount.value);
   watch(pageCount, (count) => {

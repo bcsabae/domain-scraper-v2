@@ -10,7 +10,7 @@ export type RpcAnswer = { status: number; body: unknown };
 
 export type RpcHandler = (call: RpcCall) => RpcAnswer | Promise<RpcAnswer>;
 
-export type RestHandler = (url: URL, init?: RequestInit) => { status: number; body: unknown } | undefined;
+export type RestHandler = (url: URL, init?: RequestInit) => RpcAnswer | undefined | Promise<RpcAnswer | undefined>;
 
 export type ViewRows = Readonly<Record<string, readonly Record<string, unknown>[]>>;
 
@@ -46,7 +46,7 @@ export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status:
       const answer = await handler(call);
       return json(answer.status, answer.body);
     }
-    const answer = typeof rest === 'function' ? rest(url, init) : undefined;
+    const answer = typeof rest === 'function' ? await rest(url, init) : undefined;
     return answer ? json(answer.status, answer.body) : answerView(url);
   };
   const crm: Crm = createCrm({ url: 'http://api.test', anonKey: 'anon', fetch: fetchMock, realtime: false, storageKey: `test-${++instances}` });
