@@ -11,6 +11,7 @@ import {
   usePipelines,
   useSavedNotice,
   useScrapeProfiles,
+  useSettingsReport,
   validateCampaign,
   withoutUnknownStages,
   type CampaignErrors,
@@ -76,18 +77,21 @@ const ownProblem = (field: keyof CampaignErrors) => {
 };
 const shown = (field: keyof CampaignErrors) => ownProblem(field) ?? (serverField.value === field ? (action.error.value?.userMessage ?? null) : null);
 
-async function save() {
+async function save(): Promise<boolean> {
   attempted.value = true;
-  if (Object.keys(errors.value).length) return;
+  if (Object.keys(errors.value).length) return false;
   let id: string;
   try {
     id = await action.save(draft.value, original.value);
   } catch {
-    return;
+    return false;
   }
   markSaved();
   emit('saved', id);
+  return true;
 }
+
+useSettingsReport({ dirty, saved, save });
 </script>
 
 <template>

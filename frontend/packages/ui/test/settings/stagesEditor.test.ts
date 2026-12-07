@@ -7,9 +7,12 @@ const input = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const loaded = () => waitFor(() => expect(input('Label of stage 5').value).toBe('Dead'));
 
 describe('StagesEditor', () => {
-  it('lists the stages in order with saved keys locked', async () => {
+  it('hides stage keys until Advanced is on, and then shows saved keys locked', async () => {
     await renderWith(StagesEditor, { props: { pipelineId: ids.outreach } });
     await loaded();
+    expect(screen.queryByLabelText('Key of stage 1')).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Key' })).toBeNull();
+    await fireEvent.click(screen.getByLabelText('Advanced: show stage keys'));
     expect(input('Key of stage 1').value).toBe('new');
     expect(input('Key of stage 1').disabled).toBe(true);
     expect((screen.getByLabelText('Stage 2 is automatic') as HTMLInputElement).checked).toBe(true);
@@ -43,6 +46,15 @@ describe('StagesEditor', () => {
         },
       },
     });
+  });
+
+  it('keeps the key editable for a new stage while Advanced is off', async () => {
+    await renderWith(StagesEditor, { props: { pipelineId: ids.outreach } });
+    await loaded();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add stage' }));
+    expect(screen.getByRole('columnheader', { name: 'Key' })).toBeTruthy();
+    expect(screen.queryByLabelText('Key of stage 1')).toBeNull();
+    expect(input('Key of stage 6').disabled).toBe(false);
   });
 
   it('warns about campaigns whose settings name a removed stage', async () => {

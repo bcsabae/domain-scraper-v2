@@ -12,6 +12,7 @@ import {
   useSavedNotice,
   useSequenceSave,
   useSequenceSteps,
+  useSettingsReport,
   useTemplates,
 } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
@@ -49,40 +50,49 @@ const problems = computed(() =>
   }),
 );
 const warnings = computed(() => sequenceWarnings(draft.value).map((warning) => SEQUENCE_WARNINGS[warning]));
+const STEP_GRID = 'grid grid-cols-[4rem_10rem_13rem_minmax(0,1fr)_auto] items-center gap-3';
 const hasSavedSteps = computed(() => steps.rows.value.length > 0);
 
 const save = useSequenceSave(() => props.campaignId, { onSuccess: markSaved });
 
-function submit() {
-  if (problems.value.some(Boolean)) return;
-  void save.submit(draft.value, templates.families.value);
+async function submit(): Promise<boolean> {
+  if (problems.value.some(Boolean)) return false;
+  return (await save.submit(draft.value, templates.families.value)) !== null;
 }
+
+useSettingsReport({ dirty, saved, save: submit });
 </script>
 
 <template>
   <div class="flex flex-col gap-4">
     <StateView :loading="reads.isLoading.value" :error="reads.error.value" @retry="reads.refetch()">
       <p v-if="draft.length === 0" class="text-sm text-muted-foreground">No steps yet. Add the first email.</p>
+      <div v-if="draft.length" :class="STEP_GRID" class="px-3 text-xs font-medium text-muted-foreground" aria-hidden="true">
+        <span>Step</span>
+        <span>Channel</span>
+        <span>Timing</span>
+        <span>Template</span>
+        <span />
+      </div>
       <ol class="flex flex-col gap-2">
-        <li v-for="(step, index) in draft" :key="index" class="flex flex-col gap-1 rounded-md border border-border p-3">
-          <div class="flex items-center gap-3 text-sm">
-            <span class="w-14 font-medium">Step {{ index + 1 }}</span>
-            <Select v-model="step.channel" :options="channelOptions" class="w-36" :aria-label="`Channel of step ${index + 1}`" />
-            <template v-if="index > 0">
+        <li v-for="(step, index) in draft" :key="index" class="flex flex-col gap-1 rounded-md border border-border p-3" :aria-label="`Step ${index + 1}`">
+          <div :class="STEP_GRID" class="text-sm">
+            <span class="font-medium">Step {{ index + 1 }}</span>
+            <Select v-model="step.channel" :options="channelOptions" :aria-label="`Channel of step ${index + 1}`" />
+            <div v-if="index > 0" class="flex items-center gap-2">
               <span class="text-muted-foreground">after</span>
               <Input v-model="step.delay_days" inputmode="numeric" class="w-16" :aria-label="`Days before step ${index + 1}`" />
               <span class="text-muted-foreground">days</span>
-            </template>
-            <span v-else class="text-muted-foreground">drafted by hand</span>
+            </div>
+            <span v-else class="text-muted-foreground">First, drafted by hand</span>
             <Select
               v-if="step.channel === 'email'"
               v-model="step.template_key"
               :options="templateOptions"
               placeholder="Choose a template…"
-              class="flex-1"
               :aria-label="`Template of step ${index + 1}`"
             />
-            <span v-else class="flex-1 text-muted-foreground">Creates a call task.</span>
+            <span v-else class="text-muted-foreground">Creates a call task.</span>
             <RowControls
               :index="index"
               :count="draft.length"

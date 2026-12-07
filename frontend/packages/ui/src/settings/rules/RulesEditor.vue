@@ -17,6 +17,7 @@ import {
   useQualificationRules,
   useRulesSave,
   useSavedNotice,
+  useSettingsReport,
 } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
@@ -65,9 +66,12 @@ const checks = useProblemFlags();
 const missingStage = computed(() => draft.value.some((rule) => !rule.stage_key));
 const save = useRulesSave(() => props.campaignId, { onSuccess: markSaved });
 
-function submit() {
-  void save.submit(draft.value);
+async function submit(): Promise<boolean> {
+  if (missingStage.value || checks.any.value) return false;
+  return (await save.submit(draft.value)) !== null;
 }
+
+useSettingsReport({ dirty, saved, save: submit });
 </script>
 
 <template>

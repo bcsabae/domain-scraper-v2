@@ -86,3 +86,4 @@ export { type ConditionField } from './settings/rules/conditionFields';
 export { default as RulesEditor } from './settings/rules/RulesEditor.vue';
 export { default as RowControls } from './settings/RowControls.vue';
 export { default as SettingsSection } from './settings/SettingsSection.vue';
+export { default as SettingsUnsavedDialog } from './settings/SettingsUnsavedDialog.vue';

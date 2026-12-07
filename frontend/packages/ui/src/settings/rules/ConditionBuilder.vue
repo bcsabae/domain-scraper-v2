@@ -52,6 +52,11 @@ function fieldChanged(row: TestRow) {
   }
 }
 
+function valuePlaceholder(row: TestRow): string {
+  if (row.op === 'in') return 'a, b, c';
+  return (byKey.value.get(row.field)?.choices ?? []).join(' / ') || 'Value';
+}
+
 const messages = computed(() => problems.value.filter((p): p is string => p !== null));
 
 watch(messages, (next) => emit('problems', next), { immediate: true });
@@ -89,31 +94,28 @@ watch(model, (value) => {
       <option v-for="field in fields" :key="field.key" :value="field.key">{{ field.label }}</option>
     </datalist>
     <div v-for="(row, index) in state.tests" :key="index" class="flex flex-col gap-1">
-      <div class="flex items-center gap-2">
-        <Input v-model="row.field" :list="listId" class="w-48" :aria-label="`${label}: field ${index + 1}`" placeholder="field_key" @update:model-value="fieldChanged(row)" />
-        <Select v-model="row.op" :options="opOptions" class="w-36" :aria-label="`${label}: test ${index + 1}`" />
-        <template v-if="!VALUELESS_OPS.includes(row.op)">
-          <Select
-            v-if="row.type === 'boolean' && row.op !== 'in'"
-            v-model="row.text"
-            :options="[
-              { value: 'true', label: 'Yes' },
-              { value: 'false', label: 'No' },
-            ]"
-            placeholder="Choose…"
-            class="w-32"
-            :aria-label="`${label}: value ${index + 1}`"
-          />
-          <Input
-            v-else
-            v-model="row.text"
-            class="flex-1"
-            :inputmode="row.type === 'number' ? 'decimal' : undefined"
-            :placeholder="row.op === 'in' ? 'a, b, c' : (byKey.get(row.field)?.choices ?? []).join(' / ')"
-            :aria-label="`${label}: value ${index + 1}`"
-            :invalid="!!problems[index]"
-          />
-        </template>
+      <div class="grid grid-cols-[minmax(0,35fr)_minmax(0,20fr)_minmax(0,35fr)_auto] items-center gap-2" role="group" :aria-label="`${label}: test ${index + 1} row`">
+        <Input v-model="row.field" :list="listId" :aria-label="`${label}: field ${index + 1}`" placeholder="Field, such as crawl_status" @update:model-value="fieldChanged(row)" />
+        <Select v-model="row.op" :options="opOptions" :aria-label="`${label}: test ${index + 1}`" />
+        <span v-if="VALUELESS_OPS.includes(row.op)" class="text-muted-foreground">No value needed.</span>
+        <Select
+          v-else-if="row.type === 'boolean' && row.op !== 'in'"
+          v-model="row.text"
+          :options="[
+            { value: 'true', label: 'Yes' },
+            { value: 'false', label: 'No' },
+          ]"
+          placeholder="Choose…"
+          :aria-label="`${label}: value ${index + 1}`"
+        />
+        <Input
+          v-else
+          v-model="row.text"
+          :inputmode="row.type === 'number' ? 'decimal' : undefined"
+          :placeholder="valuePlaceholder(row)"
+          :aria-label="`${label}: value ${index + 1}`"
+          :invalid="!!problems[index]"
+        />
         <RowControls
           :index="index"
           :count="state.tests.length"

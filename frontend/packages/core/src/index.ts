@@ -41,7 +41,13 @@ export {
 } from './configSchemas/condition';
 export { ENRICHER_KINDS, ENRICHER_TRIGGERS, enricherConfigSchema, enricherWritesSchema } from './configSchemas/enricher';
 export type { JsonSchema } from './configSchemas/jsonSchema';
-export { scrapeProfileConfigSchema, scrapeProfileSecretRefsSchema } from './configSchemas/scrapeProfile';
+export {
+  configKeyGroups,
+  SCRAPE_PROFILE_CODE_DEFAULTS,
+  scrapeProfileConfigSchema,
+  scrapeProfileSecretRefsSchema,
+  type ConfigKeyGroup,
+} from './configSchemas/scrapeProfile';
 export { SIGNAL_KINDS, SIGNAL_TARGETS, signalValueSchema, type SignalKind } from './configSchemas/signal';
 export { WEBHOOK_EVENTS, webhookFilterSchema, webhookOptionsSchema } from './configSchemas/webhook';
 export { UNREMOVABLE_WORKSPACE_SETTINGS, workspaceSettingsSchema } from './configSchemas/workspaceSettings';

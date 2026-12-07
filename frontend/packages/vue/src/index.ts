@@ -118,6 +118,7 @@ export {
   type TemplateVersion,
 } from './settings/settingsViews';
 export { fillTemplate, invalidPlaceholders, placeholdersIn, unfilledPlaceholders, type TemplatePart } from './settings/placeholders';
+export { useGuardedChoice, useSettingsReport, useSettingsScope, type SettingsReport } from './settings/settingsScope';
 export { useProblemFlags, useSavedNotice } from './settings/useFormChecks';
 export { useLeadPreview } from './settings/useLeadPreview';
 export { useRecordDraft } from './settings/useRecordDraft';
@@ -152,7 +153,7 @@ export { blankOutcomeReason, isOutcomeStage, type OutcomeReasonRow } from './set
 export { signalErrors, type SignalDraft, type SignalProblem } from './settings/signalDraft';
 export { isPublicHttpsUrl, type WebhookDraft } from './settings/webhookDraft';
 export type { EnricherDraft } from './settings/enricherDraft';
-export type { ScrapeProfileDraft } from './settings/scrapeProfileDraft';
+export { scrapeProfileBase, type ScrapeProfileDraft } from './settings/scrapeProfileDraft';
 export { blankStep, sequenceWarnings, stepProblem, stepsToDraft, type SequenceWarning, type StepProblem, type StepRow } from './settings/sequenceDraft';
 export { templateToDraft, validateTemplate, type TemplateDraft, type TemplateErrors, type TemplateProblem } from './settings/templateDraft';
 export {

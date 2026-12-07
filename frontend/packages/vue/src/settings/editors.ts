@@ -17,6 +17,7 @@ import { pipelineValues, type PipelineDraft } from './stagesDraft';
 import { templateValues, type TemplateDraft } from './templateDraft';
 import { useProblemFlags, useSavedNotice } from './useFormChecks';
 import { useRecordEditor } from './useRecordEditor';
+import { useSettingsReport } from './settingsScope';
 import { webhookToDraft, webhookValues } from './webhookDraft';
 import { workspaceSettingsChange } from './workspaceSettingsDraft';
 
@@ -75,15 +76,18 @@ export function useWorkspaceSettingsEditor() {
   const { draft, dirty } = useDraft(settings, (value) => value, { identity: () => workspace.row.value?.id ?? null });
   const { saved, markSaved } = useSavedNotice(dirty);
   const save = useAction('update_workspace_settings', { onSuccess: markSaved });
+  const checks = useProblemFlags();
+  const submit = () => save.trigger({ p_values: workspaceSettingsChange(settings.value, draft.value) });
+  useSettingsReport({ dirty, saved, save: async () => !checks.any.value && (await submit()) !== null });
   return {
     workspace,
     draft,
     dirty,
     saved,
-    checks: useProblemFlags(),
+    checks,
     save,
     mayEdit: computed(() => canCall('update_workspace_settings', session.role)),
-    submit: () => save.trigger({ p_values: workspaceSettingsChange(settings.value, draft.value) }),
+    submit,
   };
 }
 
@@ -93,13 +97,16 @@ export function useOutcomeReasonsEditor(campaignId: Id) {
   const comparable = (rows: readonly OutcomeReasonRow[]) => JSON.stringify(outcomeReasonsValue(rows));
   const dirty = computed(() => comparable(draft.value) !== comparable(readOutcomeReasons(view.campaign.value?.view ?? null)));
   const { saved, markSaved } = useSavedNotice(dirty);
-  return {
-    view,
-    draft,
-    dirty,
-    saved,
-    submit: () => view.write(OUTCOME_REASONS_KEY, outcomeReasonsValue(draft.value)).then(markSaved, () => undefined),
-  };
+  const submit = () =>
+    view.write(OUTCOME_REASONS_KEY, outcomeReasonsValue(draft.value)).then(
+      () => {
+        markSaved();
+        return true;
+      },
+      () => false,
+    );
+  useSettingsReport({ dirty, saved, save: submit });
+  return { view, draft, dirty, saved, submit };
 }
 
 export function useCampaignSave(campaignId: Id) {

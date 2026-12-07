@@ -1,4 +1,4 @@
-import type { Json, ViewRow } from '@crm/core';
+import { asObject, isJsonObject, SCRAPE_PROFILE_CODE_DEFAULTS, type Json, type ViewRow } from '@crm/core';
 
 export interface ScrapeProfileDraft {
   name: string;
@@ -20,4 +20,19 @@ export function scrapeProfileValues(draft: ScrapeProfileDraft, id: string | null
     config: draft.config,
     ...(mayChangeSecrets && draft.replaceSecrets ? { secret_refs: draft.secret_refs } : {}),
   };
+}
+
+function mergeConfig(base: Json, override: Json): Json {
+  if (!isJsonObject(base) || !isJsonObject(override)) return override;
+  const merged: { [key: string]: Json | undefined } = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const current = merged[key];
+    merged[key] = current !== undefined && value !== undefined ? mergeConfig(current, value) : value;
+  }
+  return merged;
+}
+
+export function scrapeProfileBase(profiles: readonly Pick<ViewRow<'scrape_profiles'>, 'id' | 'is_default' | 'config'>[], editingId: string | null): Json {
+  const workspaceDefault = profiles.find((profile) => profile.is_default && profile.id !== editingId);
+  return mergeConfig({ ...SCRAPE_PROFILE_CODE_DEFAULTS }, asObject(workspaceDefault?.config));
 }

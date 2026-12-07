@@ -3,6 +3,7 @@ import type { RpcArgs, RpcName, RpcResult } from '@crm/core';
 import { useAction } from '../useAction';
 import { useProblemFlags, useSavedNotice } from './useFormChecks';
 import { useRecordDraft } from './useRecordDraft';
+import { useSettingsReport } from './settingsScope';
 
 export type SaveRpc = { [R in RpcName]: RpcResult<R> extends string ? R : never }[RpcName];
 
@@ -23,11 +24,7 @@ export function useRecordEditor<R extends { readonly id: string }, D, A extends 
       notice.markSaved();
     },
   });
-  return {
-    ...record,
-    saved: notice.saved,
-    checks,
-    save,
-    submit: () => save.trigger(options.toArgs(record.draft.value, record.selectedId.value)),
-  };
+  const submit = () => save.trigger(options.toArgs(record.draft.value, record.selectedId.value));
+  useSettingsReport({ dirty: record.dirty, saved: notice.saved, save: async () => !checks.any.value && (await submit()) !== null });
+  return { ...record, saved: notice.saved, checks, save, submit };
 }

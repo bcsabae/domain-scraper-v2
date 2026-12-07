@@ -32,10 +32,29 @@ describe('checkJson', () => {
     const result = checkJson('{"crawl": {"max_pages": 5,, }}', scrapeProfileConfigSchema);
     expect(result.value).toBeUndefined();
     expect(result.problems).toHaveLength(1);
-    expect(result.problems[0]?.message).toBe('This is not valid JSON here.');
-    expect(result.problems[0]?.from).toBeGreaterThan(20);
+    expect(result.problems[0]?.message).toBe("Expected a property name in double quotes at line 1, column 27.");
+    expect(result.problems[0]?.from).toBe(26);
     expect(messages('')).toEqual(['Enter a JSON value.']);
-    expect(messages('{"crawl": ')).toHaveLength(1);
+    expect(messages('{"crawl": ')).toEqual(['Expected a value at line 1, column 11.']);
+  });
+
+  it('says what the JSON parser expected, with line and column', () => {
+    expect(messages('{\n  "crawl": {\n    max_pages: 5\n  }\n}')).toEqual(["Expected a property name or '}' at line 3, column 5."]);
+    expect(messages('{"crawl" {}}')).toEqual(["Expected ':' after the property name at line 1, column 10."]);
+    expect(messages('{"crawl": {} "x": 1}')).toEqual(["Expected ',' or '}' at line 1, column 14."]);
+    expect(messages('{"checks": [1 2]}')).toEqual(["Expected ',' or ']' at line 1, column 15."]);
+    expect(messages('{"checks": [,]}')).toEqual(["Expected a value or ']' at line 1, column 13."]);
+    expect(messages('{"facts": {"a": "b\\q"}}')).toEqual(['Expected a valid escape such as \\n or \\" at line 1, column 19.']);
+    expect(messages('{"facts": {"a": "b}}')).toEqual(['Expected a closing \'"\' at line 1, column 21.']);
+    expect(messages('{} x')).toEqual(['Expected the end of the JSON at line 1, column 4.']);
+    expect(messages('{"crawl": {"stealth_mode": tru}}')).toEqual(['Expected a value at line 1, column 28.']);
+  });
+
+  it('shows the location once in the display text', () => {
+    const [syntax] = checkJson('{"a" 1}', scrapeProfileConfigSchema).problems;
+    expect(syntax?.text).toBe("Expected ':' after the property name at line 1, column 6.");
+    const [schema] = checkJson('{"crawl": {"max_depth": -1}}', scrapeProfileConfigSchema).problems;
+    expect(schema?.text).toBe('Line 1: crawl.max_depth: Must be at least 0.');
   });
 
   it('checks conditions, nested groups included', () => {
