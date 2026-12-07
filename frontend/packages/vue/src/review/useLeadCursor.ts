@@ -56,15 +56,14 @@ export function useLeadCursor(options: LeadCursorOptions) {
     if (id) state.value = { currentId: id, lastIndex: clamped };
   };
 
-  const afterOutcome = (leadId: string) => {
+  const beforeOutcome = (leadId: string) => {
     const position = ids.value.indexOf(leadId);
-    if (position >= 0) {
-      goTo(position + 1);
-      return;
-    }
-    const keep = Math.min(state.value.lastIndex, ids.value.length - 1);
-    const id = ids.value[keep] ?? null;
-    state.value = { currentId: id, lastIndex: Math.max(keep, 0) };
+    const successor = position < 0 ? null : (ids.value[position + 1] ?? ids.value[position - 1] ?? null);
+    return () => {
+      const target = successor ? ids.value.indexOf(successor) : -1;
+      if (target >= 0) goTo(target);
+      else state.value = { currentId: null, lastIndex: Math.max(position, 0) };
+    };
   };
 
   watch(index, (value) => {
@@ -84,6 +83,6 @@ export function useLeadCursor(options: LeadCursorOptions) {
     next: () => goTo(index.value + 1),
     previous: () => goTo(index.value - 1),
     goTo,
-    afterOutcome,
+    beforeOutcome,
   };
 }

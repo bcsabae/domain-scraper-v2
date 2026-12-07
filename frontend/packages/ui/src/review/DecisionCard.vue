@@ -19,7 +19,7 @@ const props = withDefaults(
   }>(),
   { title: 'Decision', enricherId: null, enricherLabel: 'Re-run registry' },
 );
-const emit = defineEmits<{ saved: [keys: string[]] }>();
+const emit = defineEmits<{ saved: [keys: string[]]; dirty: [dirty: boolean] }>();
 
 const company = useRow('company_detail', () => props.companyId);
 const fields = useCompanyFields();
@@ -63,14 +63,18 @@ const changed = computed(() =>
 const hasChanges = computed(() => Object.keys(changed.value).length > 0);
 const hasInvalid = computed(() => Object.values(invalid.value).some(Boolean));
 
-async function submit() {
-  if (!props.companyId || !hasChanges.value || hasInvalid.value) return;
+watch(hasChanges, (dirty) => emit('dirty', dirty));
+
+async function submit(): Promise<boolean> {
+  if (!props.companyId || !hasChanges.value) return true;
+  if (hasInvalid.value) return false;
   const values = changed.value;
   try {
     await save.run({ p_entity: 'company', p_id: props.companyId, p_values: values });
     emit('saved', Object.keys(values));
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -79,6 +83,8 @@ function reset() {
   invalid.value = {};
   save.reset();
 }
+
+defineExpose({ hasChanges, submit, reset });
 
 const loading = computed(() => company.isLoading.value || fields.isLoading.value);
 const error = computed(() => company.error.value ?? fields.error.value ?? facts.error.value);

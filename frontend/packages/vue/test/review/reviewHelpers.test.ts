@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approveMode,
+  isKnown,
+  knownCompany,
+  profileLinkRules,
   companyValue,
   crawlScreenshots,
   cursorIndex,
@@ -112,7 +116,7 @@ describe('message states', () => {
   it('offers send choices by status', () => {
     expect(sendChoices({ status: 'draft', direction: 'out' })).toEqual(['approve', 'gmail_draft', 'send_now', 'schedule', 'mark_sent']);
     expect(sendChoices({ status: 'approved', direction: 'out' })).toEqual(['gmail_draft', 'send_now', 'schedule', 'mark_sent']);
-    expect(sendChoices({ status: 'scheduled', direction: 'out' })).toEqual(['send_now', 'schedule', 'unschedule', 'mark_sent']);
+    expect(sendChoices({ status: 'scheduled', direction: 'out' })).toEqual(['gmail_draft', 'send_now', 'schedule', 'unschedule', 'mark_sent']);
     expect(sendChoices({ status: 'sent', direction: 'out' })).toEqual([]);
     expect(sendChoices({ status: 'received', direction: 'in' })).toEqual([]);
   });
@@ -165,5 +169,35 @@ describe('timeline, deals and maps', () => {
       ),
     ).toEqual([{ campaignId: 'old', campaignName: 'Old one', stageLabel: 'Contacted' }]);
     expect(otherCampaigns(null, 'this')).toEqual([]);
+  });
+});
+
+describe('review fixes', () => {
+  it('builds link rules from the profile page types, falling back per type, skipping bad patterns', () => {
+    const rules = profileLinkRules({ page_classification: { rules: [{ pattern: '/(kapcsolat|contact)', type: 'contact' }, { pattern: '/aszf', type: 'terms' }, { pattern: '([', type: 'terms' }] } });
+    expect(rules.map((r) => r.label)).toEqual(['Contact', 'Imprint', 'Terms']);
+    expect(rules[0]?.pattern.test('/kapcsolat')).toBe(true);
+    expect(rules[1]?.pattern.test('/impressum')).toBe(true);
+    expect(rules[2]?.pattern.test('/ASZF')).toBe(true);
+    expect(profileLinkRules(null).map((r) => r.pattern.source)).toEqual(DEFAULT_SITE_LINK_RULES.map((r) => r.pattern.source));
+  });
+
+  it('names Approve after the campaign send mode', () => {
+    expect(approveMode(null)).toEqual({ label: 'Approve', sends: false, delayMinutes: 0 });
+    expect(approveMode({ default_send_mode: 'draft_only', settings: {} })).toMatchObject({ label: 'Approve: Gmail draft', sends: false });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: {} })).toEqual({ label: 'Approve: send now', sends: true, delayMinutes: 0 });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: { send_delay_minutes: 15 } })).toEqual({ label: 'Approve: send in 15 min', sends: true, delayMinutes: 15 });
+  });
+
+  it('treats companies created before the search, or in other campaigns, as known', () => {
+    const started = '2026-12-07T09:00:00Z';
+    expect(isKnown(knownCompany({ enrollments: [], created_at: '2026-12-01T00:00:00Z' }, 'c', started))).toBe(true);
+    expect(isKnown(knownCompany({ enrollments: [], created_at: '2026-12-07T09:00:01Z' }, 'c', started))).toBe(false);
+    expect(isKnown(knownCompany({ enrollments: [{ campaign_id: 'other' }], created_at: '2026-12-07T09:00:01Z' }, 'c', started))).toBe(true);
+    expect(isKnown(undefined)).toBe(false);
+  });
+
+  it('lists failed and cancelled emails', () => {
+    expect(messageStateQuery('failed', []).filters).toContainEqual({ column: 'status', op: 'in', value: ['failed', 'cancelled'] });
   });
 });

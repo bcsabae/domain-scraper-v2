@@ -1,8 +1,9 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import { MAX_PAGE_SIZE, type Filter, type Order, type ViewRow } from '@crm/core';
 import { usePagedView, useView } from '../useView';
+import { asObject } from './json';
 
-export type MessageState = 'drafts' | 'queued' | 'sent' | 'follow_ups' | 'replies';
+export type MessageState = 'drafts' | 'queued' | 'sent' | 'follow_ups' | 'replies' | 'failed';
 
 export const MESSAGE_STATES: readonly { readonly state: MessageState; readonly label: string }[] = [
   { state: 'drafts', label: 'Drafts' },
@@ -10,6 +11,7 @@ export const MESSAGE_STATES: readonly { readonly state: MessageState; readonly l
   { state: 'queued', label: 'Approved and scheduled' },
   { state: 'sent', label: 'Sent' },
   { state: 'replies', label: 'Replies' },
+  { state: 'failed', label: 'Failed' },
 ];
 
 export const MESSAGE_COLUMNS = [
@@ -63,6 +65,8 @@ export function messageStateQuery(state: MessageState, followUpStepIds: readonly
       return { filters: [outgoing, { column: 'status', op: 'eq', value: 'sent' }], order: [{ column: 'sent_at', ascending: false }] };
     case 'replies':
       return { filters: [{ column: 'direction', op: 'eq', value: 'in' }], order: [{ column: 'created_at', ascending: false }] };
+    case 'failed':
+      return { filters: [outgoing, { column: 'status', op: 'in', value: ['failed', 'cancelled'] }], order: [{ column: 'created_at', ascending: false }] };
   }
 }
 
@@ -121,11 +125,47 @@ export type SendChoice = 'approve' | 'gmail_draft' | 'send_now' | 'schedule' | '
 const CHOICES_BY_STATUS: Readonly<Record<string, readonly SendChoice[]>> = {
   draft: ['approve', 'gmail_draft', 'send_now', 'schedule', 'mark_sent'],
   approved: ['gmail_draft', 'send_now', 'schedule', 'mark_sent'],
-  scheduled: ['send_now', 'schedule', 'unschedule', 'mark_sent'],
+  scheduled: ['gmail_draft', 'send_now', 'schedule', 'unschedule', 'mark_sent'],
 };
 
 export function sendChoices(message: Pick<MessageRow, 'status' | 'direction'>): readonly SendChoice[] {
   return message.direction === 'out' ? (CHOICES_BY_STATUS[message.status] ?? []) : [];
+}
+
+export interface ApproveMode {
+  readonly label: string;
+  readonly sends: boolean;
+  readonly delayMinutes: number;
+}
+
+type CampaignSendMode = Pick<ViewRow<'campaigns'>, 'default_send_mode' | 'settings'>;
+
+export function approveMode(campaign: CampaignSendMode | null | undefined): ApproveMode {
+  if (!campaign) return { label: 'Approve', sends: false, delayMinutes: 0 };
+  if (campaign.default_send_mode !== 'scheduled') return { label: 'Approve: Gmail draft', sends: false, delayMinutes: 0 };
+  const delay = asObject(campaign.settings).send_delay_minutes;
+  const minutes = typeof delay === 'number' && delay > 0 ? delay : 0;
+  return { label: minutes ? `Approve: send in ${minutes} min` : 'Approve: send now', sends: true, delayMinutes: minutes };
+}
+
+export const SEND_JOB_COLUMNS = ['id', 'status', 'last_error', 'updated_at'] as const;
+
+export function useSendJob(messageId: MaybeRefOrGetter<string | null | undefined>, options: { readonly enabled?: MaybeRefOrGetter<boolean> } = {}) {
+  const jobs = useView(
+    'jobs',
+    () => ({
+      columns: SEND_JOB_COLUMNS,
+      filters: [
+        { column: 'kind', op: 'eq', value: 'send' },
+        { column: 'payload->>message_id', op: 'eq', value: toValue(messageId) },
+      ],
+      order: [{ column: 'created_at', ascending: false }],
+      page: { index: 0, size: 1 },
+      count: null,
+    }),
+    { enabled: () => !!toValue(messageId) && (toValue(options.enabled) ?? true) },
+  );
+  return { ...jobs, job: computed(() => jobs.rows.value[0] ?? null) };
 }
 
 export type ScheduleInput = { readonly ok: true; readonly sendAt: string } | { readonly ok: false; readonly reason: string };

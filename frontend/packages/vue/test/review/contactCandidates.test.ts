@@ -10,7 +10,7 @@ const extracts = {
   ],
   generic_contacts: [
     { email: 'info@shop.example', page_url: 'https://shop.example/impresszum' },
-    { email: 'info@shop.exmaple', page_url: 'https://shop.example/' },
+    { email: 'info@sohp.example', page_url: 'https://shop.example/' },
   ],
   'xx.phones': [
     { phone: '+36 30 123 4567', page_url: 'https://shop.example/kapcsolat' },
@@ -53,7 +53,7 @@ describe('contact candidates', () => {
 
   it('merges case, trailing-dot and one-letter domain typos into one entry', () => {
     expect(candidates[0]?.variants).toEqual([]);
-    expect(candidates[1]?.variants).toEqual(['info@shop.exmaple']);
+    expect(candidates[1]?.variants).toEqual(['info@sohp.example']);
     expect(candidates.filter((c) => c.email?.startsWith('kovacs.anna'))).toHaveLength(1);
   });
 
@@ -83,6 +83,11 @@ describe('contact candidates', () => {
   it('does not merge short, different names', () => {
     expect(sameEmail('anna@shop.example', 'anne@shop.example')).toBe(false);
     expect(sameEmail('kovacs.anna@shop.example', 'kovacs.ana@shop.example')).toBe(true);
+  });
+
+  it('merges domain typos only outside the top-level domain', () => {
+    expect(sameEmail('info@shop.hu', 'info@shop.hr')).toBe(false);
+    expect(sameEmail('info@shop.hu', 'info@shpo.hu')).toBe(true);
   });
 
   it('measures one-edit distance', () => {

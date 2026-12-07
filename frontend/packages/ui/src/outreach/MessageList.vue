@@ -17,6 +17,7 @@ const EMPTY_TEXT: Readonly<Record<MessageState, string>> = {
   queued: 'Nothing approved or scheduled.',
   sent: 'Nothing sent yet.',
   replies: 'No replies yet.',
+  failed: 'No failed or cancelled emails.',
 };
 
 watch(queue.rows, (rows) => {

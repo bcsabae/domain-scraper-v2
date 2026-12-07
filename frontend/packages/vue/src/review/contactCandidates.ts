@@ -153,10 +153,21 @@ function localPart(email: string): string {
   return email.slice(0, email.lastIndexOf('@'));
 }
 
+function splitTld(domain: string): [string, string] {
+  const dot = domain.lastIndexOf('.');
+  return dot < 0 ? [domain, ''] : [domain.slice(0, dot), domain.slice(dot + 1)];
+}
+
+function domainTypo(a: string, b: string): boolean {
+  const [nameA, tldA] = splitTld(a);
+  const [nameB, tldB] = splitTld(b);
+  return tldA === tldB && editDistanceAtMostOne(nameA, nameB);
+}
+
 export function sameEmail(a: string, b: string): boolean {
   if (a === b) return true;
   const [localA, localB, domainA, domainB] = [localPart(a), localPart(b), emailDomain(a), emailDomain(b)];
-  if (localA === localB) return editDistanceAtMostOne(domainA, domainB);
+  if (localA === localB) return domainTypo(domainA, domainB);
   return domainA === domainB && Math.min(localA.length, localB.length) >= NEAR_DUPLICATE_MIN_LENGTH && editDistanceAtMostOne(localA, localB);
 }
 

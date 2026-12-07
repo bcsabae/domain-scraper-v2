@@ -72,6 +72,9 @@ describe('MessageReview', () => {
     expect(await within(await screen.findByRole('listbox', { name: 'Messages: queued' })).findByText('Company m3')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Unschedule' })).toBeTruthy();
 
+    await fireEvent.click(screen.getByRole('tab', { name: 'Failed' }));
+    expect(await screen.findByText('No failed or cancelled emails.')).toBeTruthy();
+
     await fireEvent.click(screen.getByRole('tab', { name: 'Replies' }));
     expect(await within(await screen.findByRole('listbox', { name: 'Messages: replies' })).findByText('Company m4')).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Send choices' })).toBeNull());
@@ -90,33 +93,71 @@ describe('MessageReview', () => {
 });
 
 describe('SendChoices', () => {
-  it.each([
-    ['draft', ['Approve', 'Create Gmail draft', 'Send now', 'Schedule…', 'I sent it myself']],
-    ['approved', ['Create Gmail draft', 'Send now', 'Schedule…', 'I sent it myself']],
-    ['scheduled', ['Send now', 'Schedule…', 'Unschedule', 'I sent it myself']],
-  ])('offers the right choices for a %s message', async (status, labels) => {
-    const { crm } = await mockCrm('member');
-    render(SendChoices, { props: { message: { id: 'm1', status, direction: 'out', to_email: 'a@b.example' } }, ...withCrm(crm) });
-    expect(within(screen.getByRole('group', { name: 'Send choices' })).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(labels);
-  });
+  const out = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, status, direction: 'out', to_email: 'a@b.example', campaign_id: null, ...extra });
+  const groupLabels = () => within(screen.getByRole('group', { name: 'Send choices' })).getAllByRole('button').map((b) => b.textContent?.trim());
 
   it.each([
-    ['Approve', 'approve_message'],
-    ['Create Gmail draft', 'create_gmail_draft'],
-  ])('%s calls %s right away', async (label, rpc) => {
-    const { crm, calls } = await mockCrm('member');
-    const { emitted } = render(SendChoices, { props: { message: { id: 'm1', status: 'draft', direction: 'out', to_email: null } }, ...withCrm(crm) });
-    await fireEvent.click(screen.getByRole('button', { name: label }));
-    await waitFor(() => expect(calls).toEqual([{ name: rpc, body: { p_message_id: 'm1' } }]));
+    ['draft', ['Approve', 'Create Gmail draft', 'Send now', 'I sent it myself', 'Schedule…']],
+    ['approved', ['Create Gmail draft', 'Send now', 'I sent it myself', 'Schedule…']],
+    ['scheduled', ['Create Gmail draft', 'Send now', 'Unschedule', 'I sent it myself', 'Schedule…']],
+  ])('offers the right choices for a %s message', async (status, labels) => {
+    const { crm } = await mockCrm('member');
+    render(SendChoices, { props: { message: out('m1', status) }, ...withCrm(crm) });
+    expect(groupLabels()).toEqual(labels);
+    expect(screen.getByText(/edit it in Gmail and send it there/)).toBeTruthy();
+  });
+
+  it('names Approve after a draft-only campaign and approves right away', async () => {
+    const { crm, calls } = await mockCrm('member', undefined, viewRoutes({ campaigns: [{ id: 'camp-1', default_send_mode: 'draft_only', settings: {} }] }));
+    const { emitted } = render(SendChoices, { props: { message: out('m1', 'draft', { campaign_id: 'camp-1' }) }, ...withCrm(crm) });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Approve: Gmail draft' }));
+    await waitFor(() => expect(calls).toEqual([{ name: 'approve_message', body: { p_message_id: 'm1' } }]));
     await waitFor(() => expect(emitted('done')).toHaveLength(1));
+  });
+
+  it('confirms Approve when the campaign sends by itself', async () => {
+    const { crm, calls } = await mockCrm(
+      'member',
+      undefined,
+      viewRoutes({ campaigns: [{ id: 'camp-1', default_send_mode: 'scheduled', settings: { send_delay_minutes: 30 } }] }),
+    );
+    render(SendChoices, { props: { message: out('m1', 'draft', { campaign_id: 'camp-1' }) }, ...withCrm(crm) });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Approve: send in 30 min' }));
+    expect(await screen.findByText('It goes out to a@b.example in 30 minutes. You can unschedule it until then.')).toBeTruthy();
+    expect(calls).toEqual([]);
+    const confirm = screen.getAllByRole('button', { name: 'Approve: send in 30 min' });
+    await fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
+    await waitFor(() => expect(calls).toEqual([{ name: 'approve_message', body: { p_message_id: 'm1' } }]));
+  });
+
+  it('creates a Gmail draft right away', async () => {
+    const { crm, calls } = await mockCrm('member');
+    render(SendChoices, { props: { message: out('m1', 'scheduled') }, ...withCrm(crm) });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create Gmail draft' }));
+    await waitFor(() => expect(calls).toEqual([{ name: 'create_gmail_draft', body: { p_message_id: 'm1' } }]));
+  });
+
+  it('locks every choice while one is running', async () => {
+    let release!: () => void;
+    const { crm, calls } = await mockCrm('member', () => new Promise((resolve) => (release = () => resolve({ status: 204, body: undefined }))));
+    render(SendChoices, { props: { message: out('m1', 'draft') }, ...withCrm(crm) });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create Gmail draft' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    for (const name of ['Approve', 'Send now', 'I sent it myself', 'Schedule…']) {
+      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    await fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    release();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(calls.map((c) => c.name)).toEqual(['create_gmail_draft']);
   });
 
   it('asks before sending now and before marking as sent', async () => {
     const { crm, calls } = await mockCrm('member');
-    render(SendChoices, { props: { message: { id: 'm1', status: 'approved', direction: 'out', to_email: 'a@b.example' } }, ...withCrm(crm) });
+    render(SendChoices, { props: { message: out('m1', 'approved') }, ...withCrm(crm) });
     await fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
     expect(calls).toEqual([]);
-    expect(await screen.findByText('It goes to a@b.example.')).toBeTruthy();
+    expect(await screen.findByText('It goes out to a@b.example right away.')).toBeTruthy();
     const confirm = screen.getAllByRole('button', { name: 'Send now' });
     await fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
     await waitFor(() => expect(calls).toEqual([{ name: 'send_now', body: { p_message_id: 'm1' } }]));
@@ -128,21 +169,21 @@ describe('SendChoices', () => {
 
   it('unschedules a scheduled message', async () => {
     const { crm, calls } = await mockCrm('member');
-    render(SendChoices, { props: { message: { id: 'm3', status: 'scheduled', direction: 'out', to_email: null } }, ...withCrm(crm) });
+    render(SendChoices, { props: { message: out('m3', 'scheduled') }, ...withCrm(crm) });
     await fireEvent.click(screen.getByRole('button', { name: 'Unschedule' }));
     await waitFor(() => expect(calls).toEqual([{ name: 'unschedule_message', body: { p_message_id: 'm3' } }]));
   });
 
   it('shows a refused send', async () => {
-    const { crm } = await mockCrm('member', () => ({ status: 400, body: { code: '22023', message: 'sender_identity_required', details: '' } }));
-    render(SendChoices, { props: { message: { id: 'm1', status: 'draft', direction: 'out', to_email: null } }, ...withCrm(crm) });
-    await fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a sender first.');
+    const { crm } = await mockCrm('member', () => ({ status: 400, body: { code: '22023', message: 'recipient_suppressed', details: '' } }));
+    render(SendChoices, { props: { message: out('m1', 'draft') }, ...withCrm(crm) });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create Gmail draft' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This recipient is on the do-not-contact list.');
   });
 
   it('opens the schedule dialog', async () => {
     const { crm } = await mockCrm('member');
-    render(SendChoices, { props: { message: { id: 'm1', status: 'draft', direction: 'out', to_email: null } }, ...withCrm(crm) });
+    render(SendChoices, { props: { message: out('m1', 'draft') }, ...withCrm(crm) });
     await fireEvent.click(screen.getByRole('button', { name: 'Schedule…' }));
     expect(await screen.findByText('Schedule this email')).toBeTruthy();
     expect(screen.getByLabelText('Send at')).toBeTruthy();
@@ -183,6 +224,30 @@ describe('ScheduleForm', () => {
 });
 
 describe('MessageView', () => {
+  it('shows why a send failed, with the advice and a way to draft again', async () => {
+    const jobs: ViewAnswer = (url) =>
+      url.searchParams.get('kind') === 'eq.send' && url.searchParams.get('payload->>message_id') === 'eq.m5'
+        ? [{ id: 'j1', status: 'failed', last_error: 'recipient_suppressed', updated_at: '2026-12-02T00:00:00Z' }]
+        : [];
+    const { crm } = await setup([message('m5', 'failed')], undefined, { jobs });
+    render(MessageView, { props: { messageId: 'm5' }, ...withCrm(crm) });
+    expect(await screen.findByText('This email was not sent: This recipient is on the do-not-contact list.')).toBeTruthy();
+    expect(screen.getByText(/cannot be retried/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Draft again' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Send choices' })).toBeNull();
+  });
+
+  it('shows an unknown send error as it is, and explains a cancelled message', async () => {
+    const { crm } = await setup([message('m6', 'failed'), message('m7', 'cancelled')], undefined, {
+      jobs: [{ id: 'j1', status: 'dead', last_error: 'gmail_token_revoked: invalid_grant', updated_at: '2026-12-02T00:00:00Z' }],
+    });
+    const { unmount } = render(MessageView, { props: { messageId: 'm6' }, ...withCrm(crm) });
+    expect(await screen.findByText('This email was not sent: gmail_token_revoked: invalid_grant')).toBeTruthy();
+    unmount();
+    render(MessageView, { props: { messageId: 'm7' }, ...withCrm(crm) });
+    expect(await screen.findByText(/still waiting when the lead replied/)).toBeTruthy();
+  });
+
   it('shows when a scheduled message goes out and the delivery', async () => {
     const { crm } = await setup([message('m3', 'scheduled', { scheduled_at: '2026-12-09T08:30:00Z', delivery: 'app_send' })]);
     render(MessageView, { props: { messageId: 'm3' }, ...withCrm(crm) });

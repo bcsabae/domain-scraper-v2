@@ -6,7 +6,9 @@ export interface RpcCall {
   readonly body: Record<string, unknown>;
 }
 
-export type RpcHandler = (call: RpcCall) => { status: number; body: unknown };
+export type RpcAnswer = { status: number; body: unknown };
+
+export type RpcHandler = (call: RpcCall) => RpcAnswer | Promise<RpcAnswer>;
 
 export type RestHandler = (url: URL, init?: RequestInit) => { status: number; body: unknown } | undefined;
 
@@ -33,7 +35,7 @@ export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status:
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       const call = { name: url.pathname.slice('/rest/v1/rpc/'.length), body: JSON.parse(String(init?.body ?? '{}')) };
       calls.push(call);
-      const answer = handler(call);
+      const answer = await handler(call);
       return json(answer.status, answer.body);
     }
     const answer = rest(url, init);

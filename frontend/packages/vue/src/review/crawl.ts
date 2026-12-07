@@ -25,18 +25,60 @@ export interface SiteLink {
   readonly url: string;
 }
 
-export const DEFAULT_SITE_LINK_RULES: readonly SiteLinkRule[] = [
-  { label: 'Contact', pattern: /contact|kontakt/i },
-  { label: 'Imprint', pattern: /imprint|impressum|legal-notice/i },
-  { label: 'Terms', pattern: /terms|conditions|agb/i },
+export interface SiteLinkType {
+  readonly type: string;
+  readonly label: string;
+  readonly fallback: RegExp;
+}
+
+export const SITE_LINK_TYPES: readonly SiteLinkType[] = [
+  { type: 'contact', label: 'Contact', fallback: /contact|kontakt/i },
+  { type: 'imprint', label: 'Imprint', fallback: /imprint|impressum|legal-notice/i },
+  { type: 'terms', label: 'Terms', fallback: /terms|conditions|agb/i },
 ];
 
-export function useLatestCrawl(companyId: MaybeRefOrGetter<string | null | undefined>) {
+export const DEFAULT_SITE_LINK_RULES: readonly SiteLinkRule[] = SITE_LINK_TYPES.map((t) => ({ label: t.label, pattern: t.fallback }));
+
+function compiled(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern, 'i');
+  } catch {
+    return null;
+  }
+}
+
+export function profileLinkRules(config: Json | null | undefined, types: readonly SiteLinkType[] = SITE_LINK_TYPES): SiteLinkRule[] {
+  const rules = asArray(asObject(asObject(config).page_classification).rules).map((rule) => asObject(rule));
+  return types.map((linkType) => {
+    const patterns = rules
+      .filter((rule) => rule.type === linkType.type)
+      .flatMap((rule) => {
+        const source = asText(rule.pattern);
+        return source && compiled(source) ? [`(?:${source})`] : [];
+      });
+    return { label: linkType.label, pattern: patterns.length ? new RegExp(patterns.join('|'), 'i') : linkType.fallback };
+  });
+}
+
+export function useSiteLinkRules() {
+  const profiles = useView('scrape_profiles', {
+    columns: ['id', 'config'],
+    filters: [{ column: 'is_default', op: 'eq', value: true }],
+    page: { index: 0, size: 1 },
+    count: null,
+  });
+  return computed<SiteLinkRule[]>(() => profileLinkRules(profiles.rows.value[0]?.config));
+}
+
+function useNewestRun(companyId: MaybeRefOrGetter<string | null | undefined>, onlyDone: boolean) {
   const result = useView(
     'crawl_runs',
     () => ({
       columns: CRAWL_COLUMNS,
-      filters: [{ column: 'company_id', op: 'eq', value: toValue(companyId) }],
+      filters: [
+        { column: 'company_id', op: 'eq', value: toValue(companyId) },
+        ...(onlyDone ? [{ column: 'status', op: 'eq', value: 'done' } as const] : []),
+      ],
       order: [{ column: 'created_at', ascending: false }],
       page: { index: 0, size: 1 },
       count: null,
@@ -44,6 +86,22 @@ export function useLatestCrawl(companyId: MaybeRefOrGetter<string | null | undef
     { enabled: () => !!toValue(companyId) },
   );
   return { ...result, run: computed<CrawlRun | null>(() => result.rows.value[0] ?? null) };
+}
+
+export function useLatestCrawl(companyId: MaybeRefOrGetter<string | null | undefined>) {
+  const done = useNewestRun(companyId, true);
+  const newest = useNewestRun(companyId, false);
+  return {
+    run: done.run,
+    latest: newest.run,
+    newerAttempt: computed<CrawlRun | null>(() => {
+      const latest = newest.run.value;
+      return latest && latest.status !== 'done' && latest.id !== done.run.value?.id ? latest : null;
+    }),
+    isLoading: computed(() => done.isLoading.value || newest.isLoading.value),
+    error: computed(() => done.error.value ?? newest.error.value),
+    refetch: () => Promise.all([done.refetch(), newest.refetch()]),
+  };
 }
 
 function numberOrNull(value: Json | undefined): number | null {

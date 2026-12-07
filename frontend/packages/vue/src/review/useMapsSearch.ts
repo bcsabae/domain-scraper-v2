@@ -26,6 +26,26 @@ export function otherCampaigns(enrollments: Json | null | undefined, campaignId:
   });
 }
 
+export interface KnownCompany {
+  readonly otherCampaigns: readonly OtherCampaign[];
+  readonly existedBefore: boolean;
+}
+
+export function knownCompany(
+  detail: { readonly enrollments: Json | null; readonly created_at: string },
+  campaignId: string,
+  searchStartedAt: string | null,
+): KnownCompany {
+  return {
+    otherCampaigns: otherCampaigns(detail.enrollments, campaignId),
+    existedBefore: searchStartedAt !== null && Date.parse(detail.created_at) < Date.parse(searchStartedAt),
+  };
+}
+
+export function isKnown(known: KnownCompany | undefined): boolean {
+  return !!known && (known.existedBefore || known.otherCampaigns.length > 0);
+}
+
 export function useMapsSearch(campaignId: MaybeRefOrGetter<string | null | undefined>) {
   const jobId = ref<string | null>(null);
   const action = useAction('maps_search', {
@@ -55,12 +75,12 @@ export function useMapsSearch(campaignId: MaybeRefOrGetter<string | null | undef
   const companyIds = computed(() => results.rows.value.flatMap((r) => (r.company_id ? [r.company_id] : [])));
   const details = useView(
     'company_detail',
-    () => ({ columns: ['id', 'enrollments'] as const, filters: [{ column: 'id', op: 'in', value: companyIds.value }], count: null }),
+    () => ({ columns: ['id', 'enrollments', 'created_at'] as const, filters: [{ column: 'id', op: 'in', value: companyIds.value }], count: null }),
     { enabled: () => companyIds.value.length > 0 },
   );
-  const knownIn = computed(() => {
+  const known = computed(() => {
     const campaign = toValue(campaignId) ?? '';
-    return new Map(details.rows.value.map((d) => [d.id, otherCampaigns(d.enrollments, campaign)]));
+    return new Map(details.rows.value.map((d) => [d.id, knownCompany(d, campaign, startedAt.value)]));
   });
 
   const search = (query: string, location: string) => {
@@ -82,6 +102,6 @@ export function useMapsSearch(campaignId: MaybeRefOrGetter<string | null | undef
     results: results.rows,
     resultsLoading: results.isLoading,
     resultsError: computed(() => results.error.value ?? details.error.value),
-    knownIn,
+    known,
   };
 }

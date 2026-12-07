@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useMapsSearch } from '@crm/vue';
+import { isKnown, useMapsSearch } from '@crm/vue';
 import Badge from '../primitives/Badge.vue';
 import Button from '../primitives/Button.vue';
 import Input from '../primitives/Input.vue';
@@ -14,7 +14,7 @@ const maps = useMapsSearch(() => props.campaignId);
 const query = ref('');
 const location = ref('');
 const canSearch = computed(() => !!props.campaignId && query.value.trim() !== '' && maps.allowed.value);
-const known = computed(() => maps.results.value.filter((r) => (maps.knownIn.value.get(r.company_id ?? '') ?? []).length > 0).length);
+const knownCount = computed(() => maps.results.value.filter((r) => isKnown(maps.known.value.get(r.company_id ?? ''))).length);
 
 async function submit() {
   if (!canSearch.value) return;
@@ -54,7 +54,7 @@ async function submit() {
         :empty="maps.results.value.length === 0"
         empty-text="The search added no new leads to this campaign."
       >
-        <p class="text-sm text-muted-foreground">{{ maps.results.value.length }} leads added, {{ known }} already known from other campaigns.</p>
+        <p class="text-sm text-muted-foreground">{{ maps.results.value.length }} leads added, {{ knownCount }} already known.</p>
         <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
           <li v-for="lead in maps.results.value" :key="lead.id" class="flex items-center justify-between gap-3 px-3 py-2 text-sm">
             <span class="flex min-w-0 flex-col">
@@ -63,7 +63,11 @@ async function submit() {
             </span>
             <span class="flex flex-wrap items-center justify-end gap-1">
               <Badge
-                v-for="other in maps.knownIn.value.get(lead.company_id ?? '') ?? []"
+                v-if="maps.known.value.get(lead.company_id ?? '')?.existedBefore && !maps.known.value.get(lead.company_id ?? '')?.otherCampaigns.length"
+                tone="warning"
+              >Known company</Badge>
+              <Badge
+                v-for="other in maps.known.value.get(lead.company_id ?? '')?.otherCampaigns ?? []"
                 :key="other.campaignId"
                 tone="warning"
                 :title="other.stageLabel ?? undefined"

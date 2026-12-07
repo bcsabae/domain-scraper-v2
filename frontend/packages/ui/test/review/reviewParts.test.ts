@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { ContactPicker, DecisionCard, EnricherRunButton, ScreenshotPane } from '../../src';
+import { defineComponent, h, ref } from 'vue';
+import { useUnsavedGuard } from '@crm/vue';
+import { ContactPicker, DecisionCard, EnricherRunButton, ScreenshotPane, UnsavedChangesDialog } from '../../src';
 import { mockCrm, type RpcHandler } from '../mockCrm';
 import { viewFailure, viewRoutes, withCrm, type ViewAnswer } from './fixtures';
 
@@ -69,6 +71,34 @@ describe('ScreenshotPane', () => {
     expect(screen.getByRole('link', { name: 'Imprint' }).getAttribute('href')).toBe('https://shop.example/imprint');
     await fireEvent.click(screen.getByRole('tab', { name: 'product' }));
     expect(((await screen.findByAltText('Screenshot of the product page')) as HTMLImageElement).src).toContain('token=t2');
+  });
+
+  it('keeps the screenshots of the last done crawl and says when a newer recrawl failed', async () => {
+    const failed = { ...crawlRun, id: 'run-2', status: 'failed', error: 'run_crashed: timeout', screenshots: [], extracts: {}, created_at: '2026-12-05T00:00:00Z' };
+    const { crm } = await setup(undefined, { crawl_runs: (url) => (url.searchParams.get('status') === 'eq.done' ? [crawlRun] : [failed]) });
+    render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
+    expect(await screen.findByAltText('Screenshot of the home page')).toBeTruthy();
+    expect((await screen.findByText('Last recrawl failed: run_crashed: timeout')).getAttribute('role')).toBe('status');
+  });
+
+  it('says when the only crawl failed', async () => {
+    const failed = { ...crawlRun, status: 'failed', error: 'blocked_by_signal: parked', screenshots: [] };
+    const { crm } = await setup(undefined, { crawl_runs: (url) => (url.searchParams.get('status') === 'eq.done' ? [] : [failed]) });
+    render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
+    expect(await screen.findByText('Last crawl failed: blocked_by_signal: parked')).toBeTruthy();
+    expect(screen.getByText('No screenshot from this crawl.')).toBeTruthy();
+  });
+
+  it('takes quick-link rules from the default scrape profile, and props override them', async () => {
+    const localized = { ...crawlRun, extracts: { contacts: [{ email: 'a@shop.example', page_url: 'https://shop.example/kapcsolat' }, { email: 'b@shop.example', page_url: 'https://shop.example/contact' }] } };
+    const profile = { id: 'sp1', config: { page_classification: { rules: [{ pattern: '/(kapcsolat)', type: 'contact' }, { pattern: '([', type: 'terms' }] } } };
+    const { crm } = await setup(undefined, { crawl_runs: [localized], scrape_profiles: [profile] });
+    render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Contact' }).getAttribute('href')).toBe('https://shop.example/kapcsolat'));
+
+    const other = await setup(undefined, { crawl_runs: [localized], scrape_profiles: [profile] });
+    render(ScreenshotPane, { props: { companyId: 'co-1', linkRules: [{ label: 'Reach us', pattern: /contact/ }] }, ...withCrm(other.crm) });
+    expect((await screen.findByRole('link', { name: 'Reach us' })).getAttribute('href')).toBe('https://shop.example/contact');
   });
 
   it('says when the site was never crawled', async () => {
@@ -185,5 +215,94 @@ describe('ContactPicker', () => {
     render(ContactPicker, { props: { companyId: 'co-1' }, ...withCrm(failing.crm) });
     await fireEvent.click(await screen.findByRole('button', { name: 'Pick anna@shop.example' }));
     expect((await screen.findByRole('alert')).textContent).toBe('This contact belongs to another company.');
+  });
+});
+
+describe('DecisionCard edits', () => {
+  it('keeps unsaved edits when the same company is read again, and takes the new values of untouched fields', async () => {
+    let current = { ...company };
+    const { crm } = await setup(undefined, { company_detail: () => [current] });
+    render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: ['brand_name', 'revenue'] }, ...withCrm(crm) });
+    await fireEvent.update(await screen.findByLabelText('Brand name'), 'Typed brand');
+    current = { ...company, attributes: { brand_name: 'Server brand', revenue: 9999 }, updated_at: '2026-12-02T00:00:00Z' };
+    await crm.queryClient.invalidateQueries();
+    await waitFor(() => expect((screen.getByLabelText('Revenue') as HTMLInputElement).value).toBe('9999'));
+    expect((screen.getByLabelText('Brand name') as HTMLInputElement).value).toBe('Typed brand');
+  });
+
+  function guardedHost() {
+    const moved = ref(0);
+    const Host = defineComponent({
+      setup() {
+        const card = ref<InstanceType<typeof DecisionCard> | null>(null);
+        const unsaved = useUnsavedGuard({
+          hasChanges: () => card.value?.hasChanges ?? false,
+          save: () => card.value?.submit() ?? Promise.resolve(true),
+          discard: () => card.value?.reset(),
+        });
+        return () => [
+          h(DecisionCard, { ref: card, companyId: 'co-1', fieldKeys: ['brand_name'] }),
+          h('button', { onClick: () => unsaved.guard(() => (moved.value += 1)) }, 'Next lead'),
+          h(UnsavedChangesDialog, {
+            open: unsaved.open.value,
+            saving: unsaved.saving.value,
+            onSave: () => unsaved.saveAndContinue(),
+            onDiscard: () => unsaved.discardAndContinue(),
+            onCancel: () => unsaved.cancel(),
+          }),
+        ];
+      },
+    });
+    return { Host, moved };
+  }
+
+  it('moves on at once without edits', async () => {
+    const { crm } = await setup();
+    const { Host, moved } = guardedHost();
+    render(Host, withCrm(crm));
+    await screen.findByLabelText('Brand name');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    expect(moved.value).toBe(1);
+    expect(screen.queryByText('Save changes first?')).toBeNull();
+  });
+
+  it('asks before leaving edits: cancel stays, save saves then moves, discard drops them', async () => {
+    const { crm, calls } = await setup(() => ({ status: 200, body: {} }));
+    const { Host, moved } = guardedHost();
+    render(Host, withCrm(crm));
+    await fireEvent.update(await screen.findByLabelText('Brand name'), 'Edited');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    expect(await screen.findByText('Save changes first?')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Save changes first?')).toBeNull());
+    expect(moved.value).toBe(0);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
+    await waitFor(() => expect(moved.value).toBe(1));
+    expect(calls).toEqual([{ name: 'set_fields', body: { p_entity: 'company', p_id: 'co-1', p_values: { brand_name: 'Edited' } } }]);
+  });
+
+  it('discards the edits and moves on', async () => {
+    const { crm, calls } = await setup();
+    const { Host, moved } = guardedHost();
+    render(Host, withCrm(crm));
+    await fireEvent.update(await screen.findByLabelText('Brand name'), 'Edited');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(moved.value).toBe(1));
+    expect((screen.getByLabelText('Brand name') as HTMLInputElement).value).toBe('Shopy');
+    expect(calls).toEqual([]);
+  });
+
+  it('stays when saving fails', async () => {
+    const { crm } = await setup(() => ({ status: 400, body: { code: '22023', message: 'invalid_field_value', details: '' } }));
+    const { Host, moved } = guardedHost();
+    render(Host, withCrm(crm));
+    await fireEvent.update(await screen.findByLabelText('Brand name'), 'Edited');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByText('This value does not fit the field.')).toBeTruthy();
+    expect(moved.value).toBe(0);
   });
 });

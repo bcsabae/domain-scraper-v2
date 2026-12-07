@@ -8,6 +8,7 @@ import {
   useAction,
   useMessageQueue,
   useRow,
+  useSendJob,
   useSession,
   useTimeline,
   type Crm,
@@ -113,6 +114,8 @@ describe('lead review against the stack', () => {
     await run(() => useAction('approve_message')).run({ p_message_id: messageId });
     await expect.poll(() => queued.rows.value.map((m) => [m.id, m.status, m.delivery])).toEqual([[messageId, 'approved', 'gmail_draft']]);
     await expect.poll(() => drafts.rows.value).toEqual([]);
+    const sendJob = run(() => useSendJob(messageId));
+    await expect.poll(() => sendJob.job.value?.status).toBe('queued');
 
     const sendAt = new Date(Date.now() + 86400000).toISOString();
     await run(() => useAction('schedule_message')).run({ p_message_id: messageId, p_send_at: sendAt });

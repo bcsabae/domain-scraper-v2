@@ -45,6 +45,19 @@ describe('review shortcuts', () => {
     expect(qualify).not.toHaveBeenCalled();
   });
 
+  it('ignores keys pressed inside an open dialog', async () => {
+    const qualify = vi.fn();
+    const Host = defineComponent({
+      setup() {
+        useReviewShortcuts({ qualify });
+        return () => h('div', { role: 'dialog', 'aria-label': 'Reason' }, [h('button', 'Dialog button')]);
+      },
+    });
+    render(Host);
+    await fireEvent.keyDown(screen.getByRole('button', { name: 'Dialog button' }), { key: 'q' });
+    expect(qualify).not.toHaveBeenCalled();
+  });
+
   it('uses configured keys', async () => {
     const qualify = vi.fn();
     const next = vi.fn();
@@ -109,16 +122,33 @@ describe('lead cursor', () => {
     expect(cursor.current.value?.id).toBe('b');
   });
 
-  it('moves on after an outcome, whether the lead stays in the list or leaves it', async () => {
+  it('moves to the lead that followed, even when the decided lead is re-sorted to a later position', async () => {
     const rows = { current: [lead('a'), lead('b'), lead('c')] };
     const { cursor } = await mountCursor(rows);
-    cursor.afterOutcome('a');
+    const advance = cursor.beforeOutcome('a');
+    rows.current = [lead('b'), lead('c'), lead('a')];
+    await cursor.refetch();
+    await waitFor(() => expect(cursor.leads.value.map((l) => l.id)).toEqual(['b', 'c', 'a']));
+    advance();
     expect(cursor.current.value?.id).toBe('b');
+  });
 
+  it('moves on when the decided lead leaves the list, and back when it was the last one', async () => {
+    const rows = { current: [lead('a'), lead('b'), lead('c')] };
+    const { cursor } = await mountCursor(rows);
+    cursor.goTo(1);
+    const advance = cursor.beforeOutcome('b');
     rows.current = [lead('a'), lead('c')];
     await cursor.refetch();
     await waitFor(() => expect(cursor.count.value).toBe(2));
-    cursor.afterOutcome('b');
+    advance();
     expect(cursor.current.value?.id).toBe('c');
+
+    const last = cursor.beforeOutcome('c');
+    rows.current = [lead('a')];
+    await cursor.refetch();
+    await waitFor(() => expect(cursor.count.value).toBe(1));
+    last();
+    expect(cursor.current.value?.id).toBe('a');
   });
 });

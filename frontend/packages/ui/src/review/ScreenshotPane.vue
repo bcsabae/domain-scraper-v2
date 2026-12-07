@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ExternalLink } from 'lucide-vue-next';
-import { crawlScreenshots, DEFAULT_SITE_LINK_RULES, siteHome, siteLinks, useLatestCrawl, useSignedScreenshots, type SiteLinkRule } from '@crm/vue';
+import { crawlScreenshots, siteHome, siteLinks, useLatestCrawl, useSignedScreenshots, useSiteLinkRules, type SiteLinkRule } from '@crm/vue';
 import StateView from '../parts/StateView.vue';
 import StatusChip from '../parts/StatusChip.vue';
 
-const props = withDefaults(defineProps<{ companyId: string | null | undefined; linkRules?: readonly SiteLinkRule[] }>(), {
-  linkRules: () => DEFAULT_SITE_LINK_RULES,
-});
+const props = withDefaults(defineProps<{ companyId: string | null | undefined; linkRules?: readonly SiteLinkRule[] | null }>(), { linkRules: null });
 
 const crawl = useLatestCrawl(() => props.companyId);
 const shots = computed(() => crawlScreenshots(crawl.run.value));
@@ -18,16 +16,24 @@ watch(shots, (list) => {
 });
 const selected = computed(() => shots.value.find((s) => s.kind === selectedKind.value) ?? shots.value[0] ?? null);
 const selectedUrl = computed(() => (selected.value ? (signed.urls.value[selected.value.path] ?? null) : null));
-const home = computed(() => siteHome(crawl.run.value?.identifier));
-const links = computed(() => siteLinks(crawl.run.value, props.linkRules));
+const profileRules = useSiteLinkRules();
+const home = computed(() => siteHome((crawl.run.value ?? crawl.latest.value)?.identifier));
+const links = computed(() => siteLinks(crawl.run.value, props.linkRules ?? profileRules.value));
+const attempt = computed(() => crawl.newerAttempt.value);
+const attemptText = computed(() => {
+  const run = attempt.value;
+  if (!run) return null;
+  const prefix = crawl.run.value ? 'Last recrawl' : 'Last crawl';
+  return `${prefix} ${run.status === 'failed' ? 'failed' : `ended ${run.status}`}${run.error ? `: ${run.error}` : '.'}`;
+});
 const error = computed(() => crawl.error.value ?? signed.error.value);
 </script>
 
 <template>
   <section class="flex flex-col gap-3" aria-label="Website preview">
-    <StateView :loading="crawl.isLoading.value" :error="error" :empty="!crawl.run.value" empty-text="The website has not been crawled yet." @retry="crawl.refetch(); signed.refetch()">
+    <StateView :loading="crawl.isLoading.value" :error="error" :empty="!crawl.latest.value" empty-text="The website has not been crawled yet." @retry="crawl.refetch(); signed.refetch()">
       <div class="flex flex-wrap items-center gap-2 text-sm">
-        <StatusChip label="Crawl" :status="crawl.run.value?.status" :error="crawl.run.value?.error" />
+        <StatusChip v-if="crawl.run.value" label="Crawl" :status="crawl.run.value.status" />
         <a v-if="home" :href="home" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
           Open site <ExternalLink class="size-3" aria-hidden="true" />
         </a>
@@ -40,6 +46,7 @@ const error = computed(() => crawl.error.value ?? signed.error.value);
           class="rounded-full bg-muted px-2 py-0.5 text-xs hover:underline"
         >{{ link.label }}</a>
       </div>
+      <p v-if="attemptText" class="rounded-md bg-warning/18 px-2 py-1 text-xs" role="status">{{ attemptText }}</p>
       <div v-if="shots.length > 1" class="flex gap-1" role="tablist" aria-label="Screenshots">
         <button
           v-for="shot in shots"

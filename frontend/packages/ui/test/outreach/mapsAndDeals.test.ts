@@ -9,10 +9,12 @@ describe('MapsSearchForm', () => {
   const board = [
     { id: 'e1', company_id: 'co-1', company_name: 'Known Bakery', domain: 'known.example', stage_label: 'New', crawl_status: 'done', created_at: '2026-12-07T09:01:00Z' },
     { id: 'e2', company_id: 'co-2', company_name: 'Fresh Bakery', domain: null, stage_label: 'New', crawl_status: null, created_at: '2026-12-07T09:01:00Z' },
+    { id: 'e3', company_id: 'co-3', company_name: 'Old Bakery', domain: null, stage_label: 'New', crawl_status: null, created_at: '2026-12-07T09:01:00Z' },
   ];
   const details = [
-    { id: 'co-1', enrollments: [{ campaign_id: 'camp-1', campaign_name: 'This' }, { campaign_id: 'camp-old', campaign_name: 'Spring list', stage_label: 'Contacted' }] },
-    { id: 'co-2', enrollments: [{ campaign_id: 'camp-1', campaign_name: 'This' }] },
+    { id: 'co-1', created_at: '2026-01-01T00:00:00Z', enrollments: [{ campaign_id: 'camp-1', campaign_name: 'This' }, { campaign_id: 'camp-old', campaign_name: 'Spring list', stage_label: 'Contacted' }] },
+    { id: 'co-2', created_at: '2026-12-07T09:01:00Z', enrollments: [{ campaign_id: 'camp-1', campaign_name: 'This' }] },
+    { id: 'co-3', created_at: '2026-11-01T00:00:00Z', enrollments: [{ campaign_id: 'camp-1', campaign_name: 'This' }] },
   ];
 
   it('starts a search into the campaign, follows the job and marks known companies', async () => {
@@ -37,11 +39,13 @@ describe('MapsSearchForm', () => {
     await fireEvent.click(search);
     await waitFor(() => expect(calls).toEqual([{ name: 'maps_search', body: { p_query: 'bakery', p_location: 'Springfield', p_campaign_id: 'camp-1' } }]));
     await waitFor(() => expect(emitted('started')).toEqual([['job-1']]));
-    expect(await screen.findByText('2 leads added, 1 already known from other campaigns.')).toBeTruthy();
+    expect(await screen.findByText('3 leads added, 2 already known.')).toBeTruthy();
     const known = screen.getByText('Known Bakery').closest('li') as HTMLElement;
     expect(within(known).getByText('Known: Spring list')).toBeTruthy();
     const fresh = screen.getByText('Fresh Bakery').closest('li') as HTMLElement;
-    expect(within(fresh).queryByText(/Known:/)).toBeNull();
+    expect(within(fresh).queryByText(/Known/)).toBeNull();
+    const old = screen.getByText('Old Bakery').closest('li') as HTMLElement;
+    expect(within(old).getByText('Known company')).toBeTruthy();
     expect(boardUrls[0]?.searchParams.get('source')).toBe('eq.maps search');
     expect(boardUrls[0]?.searchParams.get('created_at')).toBe('gte.2026-12-07T09:00:00Z');
   });
@@ -106,6 +110,7 @@ describe('DealBoard', () => {
     render(DealBoard, { props: { pipelineId: 'p1' }, ...withCrm(crm) });
     await fireEvent.update(await screen.findByLabelText('Move Redesign'), 'negotiation');
     expect((await screen.findByRole('alert')).textContent).toBe('Use Close deal to mark a deal as won or lost.');
+    expect((screen.getByLabelText('Move Redesign') as HTMLSelectElement).value).toBe('proposal');
   });
 
   it('closes a deal as lost with a reason', async () => {

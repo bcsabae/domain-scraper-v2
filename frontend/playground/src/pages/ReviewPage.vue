@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useAction, useLeadCursor, useReviewShortcuts, useView, type SiteLinkRule } from '@crm/vue';
+import { useAction, useLeadCursor, useReviewShortcuts, useUnsavedGuard, useView } from '@crm/vue';
 import {
   Button,
   CompanyData,
@@ -12,6 +12,7 @@ import {
   ReasonDialog,
   ScreenshotPane,
   StateView,
+  UnsavedChangesDialog,
 } from '@crm/ui';
 
 const OUTCOME_STAGES = { qualify: 'qualified', disqualify: 'disqualified', alternative: 'alternative_services' } as const;
@@ -19,11 +20,6 @@ const DECISION_FIELDS = ['brand_name', 'legal_name', 'tax_no', 'reg_no', 'greeti
 const DISQUALIFY_REASONS = ['No own shop', 'Too small', 'Not our sector'];
 const NOISE_DOMAINS = ['example.com', 'sentry.io', 'wixpress.com'];
 const NOISE_PATTERNS = [/^(noreply|no-reply|privacy|abuse|webmaster)@/i];
-const LINK_RULES: readonly SiteLinkRule[] = [
-  { label: 'Contact', pattern: /contact|kontakt|kapcsolat/i },
-  { label: 'Imprint', pattern: /imprint|impressum|impresszum/i },
-  { label: 'Terms', pattern: /terms|aszf|agb/i },
-];
 
 const campaigns = useView('campaigns', { columns: ['id', 'name'], filters: [{ column: 'archived_at', op: 'is', value: null }], order: [{ column: 'created_at', ascending: false }], count: null });
 const campaignId = ref<string | null>(null);
@@ -44,32 +40,37 @@ const registryId = computed(() => registry.rows.value[0]?.id ?? null);
 
 const move = useAction('move_stage');
 const reasonOpen = ref(false);
+const card = ref<InstanceType<typeof DecisionCard> | null>(null);
+const unsaved = useUnsavedGuard({
+  hasChanges: () => card.value?.hasChanges ?? false,
+  save: () => card.value?.submit() ?? Promise.resolve(true),
+  discard: () => card.value?.reset(),
+});
 
 async function decide(stageKey: string, reason?: string) {
   const current = lead.value;
   if (!current || move.pending.value) return;
+  const advance = cursor.beforeOutcome(current.id);
   try {
     await move.run({ p_enrollment_id: current.id, p_stage_key: stageKey, ...(reason ? { p_reason: reason } : {}) });
     reasonOpen.value = false;
-    cursor.afterOutcome(current.id);
+    advance();
   } catch {
     return;
   }
 }
 
-useReviewShortcuts(
-  () => ({
-    qualify: () => void decide(OUTCOME_STAGES.qualify),
-    disqualify: () => {
-      if (lead.value) reasonOpen.value = true;
-    },
-    alternative: () => void decide(OUTCOME_STAGES.alternative),
-    next: cursor.next,
-    previous: cursor.previous,
+const actions = {
+  qualify: () => unsaved.guard(() => void decide(OUTCOME_STAGES.qualify)),
+  disqualify: () => unsaved.guard(() => {
+    if (lead.value) reasonOpen.value = true;
   }),
-  undefined,
-  { enabled: () => !reasonOpen.value },
-);
+  alternative: () => unsaved.guard(() => void decide(OUTCOME_STAGES.alternative)),
+  next: () => unsaved.guard(cursor.next),
+  previous: () => unsaved.guard(cursor.previous),
+};
+
+useReviewShortcuts(actions, undefined, { enabled: () => !reasonOpen.value && !unsaved.open.value });
 </script>
 
 <template>
@@ -95,18 +96,18 @@ useReviewShortcuts(
           <span class="font-semibold">{{ lead.company_name }}</span>
           <span class="text-sm text-muted-foreground">{{ lead.stage_label }}</span>
           <span class="flex-1" />
-          <Button size="sm" :disabled="!cursor.hasPrevious.value" @click="cursor.previous()">Previous</Button>
-          <Button size="sm" :disabled="!cursor.hasNext.value" @click="cursor.next()">Next</Button>
-          <Button size="sm" variant="primary" :pending="move.pending.value" @click="decide(OUTCOME_STAGES.qualify)">Qualify (Q)</Button>
-          <Button size="sm" variant="danger" @click="reasonOpen = true">Disqualify (D)</Button>
-          <Button size="sm" @click="decide(OUTCOME_STAGES.alternative)">Alternative services (A)</Button>
+          <Button size="sm" :disabled="!cursor.hasPrevious.value" @click="actions.previous()">Previous</Button>
+          <Button size="sm" :disabled="!cursor.hasNext.value" @click="actions.next()">Next</Button>
+          <Button size="sm" variant="primary" :pending="move.pending.value" @click="actions.qualify()">Qualify (Q)</Button>
+          <Button size="sm" variant="danger" @click="actions.disqualify()">Disqualify (D)</Button>
+          <Button size="sm" @click="actions.alternative()">Alternative services (A)</Button>
           <DraftMessageButton :enrollment-id="lead.id" />
         </div>
         <p v-if="move.error.value" class="text-sm text-danger" role="alert">{{ move.error.value.userMessage }}</p>
         <div class="grid grid-cols-[3fr_2fr] gap-6">
-          <ScreenshotPane :company-id="companyId" :link-rules="LINK_RULES" />
+          <ScreenshotPane :company-id="companyId" />
           <div class="flex flex-col gap-4">
-            <DecisionCard :company-id="companyId" :field-keys="DECISION_FIELDS" :enricher-id="registryId" />
+            <DecisionCard ref="card" :company-id="companyId" :field-keys="DECISION_FIELDS" :enricher-id="registryId" />
             <ContactPicker :company-id="companyId" :noise-domains="NOISE_DOMAINS" :noise-patterns="NOISE_PATTERNS" />
           </div>
         </div>
@@ -120,6 +121,13 @@ useReviewShortcuts(
         </div>
       </div>
     </StateView>
+    <UnsavedChangesDialog
+      :open="unsaved.open.value"
+      :saving="unsaved.saving.value"
+      @save="unsaved.saveAndContinue()"
+      @discard="unsaved.discardAndContinue()"
+      @cancel="unsaved.cancel()"
+    />
     <ReasonDialog
       v-model:open="reasonOpen"
       title="Why disqualify?"

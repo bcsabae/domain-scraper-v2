@@ -25,14 +25,15 @@ function money(value: number | null, currency: string | null): string | null {
     : new Intl.NumberFormat(props.locale).format(value);
 }
 
-async function moveTo(deal: DealCard, stageKey: string) {
+async function moveTo(deal: DealCard, select: HTMLSelectElement) {
+  const stageKey = select.value;
   if (!stageKey || stageKey === deal.stage_key) return;
   move.reset();
   movingId.value = deal.id;
   try {
     await move.run({ p_deal_id: deal.id, p_stage_key: stageKey });
   } catch {
-    return;
+    select.value = deal.stage_key ?? '';
   } finally {
     movingId.value = null;
   }
@@ -61,7 +62,7 @@ async function moveTo(deal: DealCard, stageKey: string) {
                 :value="deal.stage_key ?? ''"
                 :disabled="movingId === deal.id"
                 class="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-1 text-xs"
-                @change="moveTo(deal, ($event.target as HTMLSelectElement).value)"
+                @change="moveTo(deal, $event.target as HTMLSelectElement)"
               >
                 <option v-for="stage in board.openStages.value" :key="stage.id" :value="stage.key ?? ''">{{ stage.label }}</option>
               </select>
