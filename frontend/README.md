@@ -45,4 +45,6 @@ Run from this folder. The local stack must be running (`npx supabase start` in `
 | `npm run test:unit` | Unit and component tests only (no stack needed) |
 | `npm run dev` | Playground at http://localhost:5180 (writes `playground/.env.local` from the local stack) |
 
+Demo data for the playground: `SEED_EMAIL=<login> SEED_PASSWORD=<password> node playground/scripts/seed.mjs` (after `npm run dev` once; the workspace needs the hu-webshop pack) creates a campaign with leads in several stages, a sender, a template, drafts, a note and a deal.
+
 Integration tests create their own logins and workspaces and delete them afterwards. To sign in to the playground, create a login with `scripts/create-workspace.sh <email> "<name>" hu-webshop` in `v2/`.
