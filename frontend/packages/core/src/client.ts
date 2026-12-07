@@ -11,13 +11,21 @@ export interface CrmConfig {
   readonly fetch?: typeof fetch;
 }
 
+export const WORKSPACE_HEADER = 'x-workspace-id';
+
+interface HeaderTarget<T> {
+  setHeader(name: string, value: string): T;
+}
+
+export function forWorkspace<T extends HeaderTarget<T>>(builder: T, workspaceId: string | null): T {
+  return workspaceId ? builder.setHeader(WORKSPACE_HEADER, workspaceId) : builder;
+}
+
 export interface CrmClient {
   readonly supabase: SupabaseApi;
   readonly workspaceId: () => string | null;
   readonly setWorkspace: (id: string | null) => void;
 }
-
-const WORKSPACE_HEADER = 'x-workspace-id';
 
 function requestUrl(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input;
@@ -35,6 +43,7 @@ function workspaceFetch(baseFetch: typeof fetch, restPrefix: string, workspaceId
     const id = workspaceId();
     if (!id || !needsWorkspace(requestUrl(input), restPrefix)) return baseFetch(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (headers.has(WORKSPACE_HEADER)) return baseFetch(input, init);
     headers.set(WORKSPACE_HEADER, id);
     return baseFetch(input, { ...init, headers });
   };

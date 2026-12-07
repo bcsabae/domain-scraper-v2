@@ -40,14 +40,26 @@ describe('session start', () => {
     expect(client.workspaceId()).toBe('ws-1');
   });
 
-  it('keeps the session when a background reload fails on the network', async () => {
+  it('drops the previous user at once when another user signs in elsewhere', async () => {
+    const { client, callbacks } = stubClient();
+    const session = new CrmSession(client);
+    await session.start();
+    callbacks[0]?.('SIGNED_IN', { user: { id: 'user-2', email: 'b@example.test' } });
+    expect(session.state).toMatchObject({ status: 'loading', user: null, workspace: null });
+    expect(client.workspaceId()).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(session.state.user?.id).toBe('user-2');
+  });
+
+  it('never falls back to the previous user when loading the new one fails', async () => {
     const { client, callbacks, workspacesRead } = stubClient();
     const session = new CrmSession(client);
     await session.start();
     workspacesRead.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     callbacks[0]?.('SIGNED_IN', { user: { id: 'user-2', email: 'b@example.test' } });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(session.state.status).toBe('ready');
-    expect(session.state.user?.id).toBe('user-1');
+    expect(session.state.user?.id).not.toBe('user-1');
+    expect(session.state.status).toBe('signed_out');
+    expect(client.workspaceId()).toBeNull();
   });
 });

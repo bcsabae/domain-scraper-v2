@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
-import { toCrmError, type CrmError, type RpcArgs, type RpcName } from '@crm/core';
+import { CrmError, toCrmError, type RpcArgs, type RpcName } from '@crm/core';
 import { useRpcRunner } from '../rpcRunner';
 
 export interface BulkFailure<R extends RpcName> {
@@ -25,8 +25,11 @@ export function useBulkAction<R extends RpcName>(name: R) {
       processed.value = 0;
       total.value = list.length;
       const failed: BulkFailure<R>[] = [];
+      const store = runner.crm.useSessionStore();
+      const scope = store.scope;
       let done = 0;
       for (const args of list) {
+        if (store.scope !== scope) return { done, failed, stoppedBy: new CrmError('invalid', 'client', 'workspace_changed') };
         try {
           await runner.call(args);
           done += 1;

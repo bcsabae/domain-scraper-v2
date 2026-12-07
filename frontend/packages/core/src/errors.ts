@@ -104,6 +104,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   campaign_not_found: 'This campaign no longer exists. Reload the list.',
   invalid_credentials: 'The email or password is wrong.',
   no_app_access: 'This login cannot use the app.',
+  workspace_changed: 'The workspace changed while this was running. Nothing was saved; try again.',
   session_expired: 'Your session has expired. Sign in again.',
   network_error: 'The server cannot be reached. Check the connection and try again.',
   call_not_allowed: 'This action is not available in the app.',

@@ -1,11 +1,12 @@
 import type { CrmClient } from './client';
-import { toCrmError } from './errors';
+import { CrmError, toCrmError } from './errors';
 
 const EXPIRED_TOKEN_CODES: ReadonlySet<string> = new Set(['PGRST301', 'PGRST303']);
 
-export async function withAuthRetry<T>(client: CrmClient, run: () => Promise<T>): Promise<T> {
+export async function withAuthRetry<T>(client: CrmClient, run: (workspaceId: string | null) => Promise<T>): Promise<T> {
+  const workspaceId = client.workspaceId();
   try {
-    return await run();
+    return await run(workspaceId);
   } catch (error) {
     const crmError = toCrmError(error);
     if (!EXPIRED_TOKEN_CODES.has(crmError.code)) throw crmError;
@@ -14,6 +15,7 @@ export async function withAuthRetry<T>(client: CrmClient, run: () => Promise<T>)
       const refreshFailure = toCrmError(refreshError);
       throw refreshFailure.kind === 'network' ? refreshFailure : crmError;
     }
-    return run();
+    if (client.workspaceId() !== workspaceId) throw new CrmError('invalid', 'client', 'workspace_changed');
+    return run(workspaceId);
   }
 }

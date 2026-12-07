@@ -101,6 +101,13 @@ export class CrmSession {
 
   async refreshWorkspaces(): Promise<SessionState> {
     if (!this.current.user) return this.current;
+    const { data } = await this.client.supabase.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return this.reset();
+    if (user.id !== this.current.user.id) {
+      await this.switchUser({ id: user.id, email: user.email ?? null });
+      return this.current;
+    }
     return this.loadWorkspaces(this.current.user);
   }
 
@@ -125,16 +132,18 @@ export class CrmSession {
       const user = session?.user;
       if (event === 'INITIAL_SESSION' || this.current.status === 'loading') return;
       if (!user || this.ownSignIn || user.id === this.current.user?.id) return;
+      this.apply({ status: 'loading', user: null, workspaces: [], workspace: null });
       setTimeout(() => void this.switchUser({ id: user.id, email: user.email ?? null }), 0);
     });
     this.stopAuthListener = () => data.subscription.unsubscribe();
   }
 
   private async switchUser(user: SessionUser): Promise<void> {
+    this.apply({ status: 'loading', user: null, workspaces: [], workspace: null });
     try {
       await this.loadWorkspaces(user);
-    } catch (error) {
-      if (toCrmError(error).kind === 'auth') this.reset();
+    } catch {
+      this.reset();
     }
   }
 

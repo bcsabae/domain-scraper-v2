@@ -68,6 +68,13 @@ describe('the workspace header', () => {
     expect(sentHeader(1)).toBe('3f2a8c10-6b1d-4e0f-8a55-0c9e7d1b2a44');
   });
 
+  it('keeps a header the call already set for its own workspace', async () => {
+    const { client, sentHeader } = setup();
+    client.setWorkspace('3f2a8c10-6b1d-4e0f-8a55-0c9e7d1b2a44');
+    await client.supabase.from('campaigns').select('id').setHeader('x-workspace-id', '9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a');
+    expect(sentHeader(0)).toBe('9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a');
+  });
+
   it('is not sent when listing the workspaces', async () => {
     const { client, sentHeader } = setup();
     client.setWorkspace('3f2a8c10-6b1d-4e0f-8a55-0c9e7d1b2a44');

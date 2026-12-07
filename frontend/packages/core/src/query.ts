@@ -1,5 +1,5 @@
 import type { ViewColumn, ViewName, ViewRow } from './api';
-import type { CrmClient } from './client';
+import { forWorkspace, type CrmClient } from './client';
 import { withAuthRetry } from './authRetry';
 import { CrmError, toCrmError } from './errors';
 
@@ -83,12 +83,13 @@ export function fetchView<V extends ViewName, C extends ViewColumn<V> = ViewColu
   client: CrmClient,
   query: ViewQuery<V, C>,
 ): Promise<ViewPage<Pick<ViewRow<V>, C>>> {
-  return withAuthRetry(client, () => readView(client, query));
+  return withAuthRetry(client, (workspaceId) => readView(client, query, workspaceId));
 }
 
 async function readView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
   client: CrmClient,
   query: ViewQuery<V, C>,
+  workspaceId: string | null,
 ): Promise<ViewPage<Pick<ViewRow<V>, C>>> {
   const select = query.columns?.length ? query.columns.join(',') : '*';
   const countMode = query.count === undefined ? 'exact' : query.count;
@@ -102,7 +103,7 @@ async function readView<V extends ViewName, C extends ViewColumn<V> = ViewColumn
     });
   }
   if (query.page) builder = builder.range(...pageRange(query.page));
-  const { data, error, count } = await builder;
+  const { data, error, count } = await forWorkspace(builder, workspaceId);
   if (error) throw toCrmError(error);
   return { rows: (data ?? []) as unknown as Pick<ViewRow<V>, C>[], total: count ?? null };
 }
@@ -110,14 +111,15 @@ async function readView<V extends ViewName, C extends ViewColumn<V> = ViewColumn
 export type ViewWithId = { [V in ViewName]: 'id' extends ViewColumn<V> ? V : never }[ViewName];
 
 export function fetchRow<V extends ViewWithId>(client: CrmClient, view: V, id: string): Promise<ViewRow<V> | null> {
-  return withAuthRetry(client, () => readRow(client, view, id));
+  return withAuthRetry(client, (workspaceId) => readRow(client, view, id, workspaceId));
 }
 
-async function readRow<V extends ViewWithId>(client: CrmClient, view: V, id: string): Promise<ViewRow<V> | null> {
+async function readRow<V extends ViewWithId>(client: CrmClient, view: V, id: string, workspaceId: string | null): Promise<ViewRow<V> | null> {
+  type SingleBuilder = PromiseLike<{ data: unknown; error: unknown }> & { setHeader(name: string, value: string): SingleBuilder };
   const builder = client.supabase.from(view).select('*') as unknown as {
-    eq(column: string, value: string): { maybeSingle(): PromiseLike<{ data: unknown; error: unknown }> };
+    eq(column: string, value: string): { maybeSingle(): SingleBuilder };
   };
-  const { data, error } = await builder.eq('id', id).maybeSingle();
+  const { data, error } = await forWorkspace(builder.eq('id', id).maybeSingle(), workspaceId);
   if (error) throw toCrmError(error);
   return (data ?? null) as ViewRow<V> | null;
 }

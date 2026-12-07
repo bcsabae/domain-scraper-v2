@@ -19,7 +19,7 @@ describe('job states', () => {
 describe('withAuthRetry', () => {
   const clientWith = (refreshError: unknown) => {
     const refreshSession = vi.fn(async () => ({ error: refreshError }));
-    return { client: { supabase: { auth: { refreshSession } } } as unknown as CrmClient, refreshSession };
+    return { client: { workspaceId: () => null, supabase: { auth: { refreshSession } } } as unknown as CrmClient, refreshSession };
   };
   const expired = { code: 'PGRST303', message: 'JWT expired' };
 
@@ -49,5 +49,34 @@ describe('withAuthRetry', () => {
     const run = vi.fn().mockRejectedValue({ code: '22023', message: 'no_recipient' });
     await expect(withAuthRetry(client, run)).rejects.toMatchObject({ reason: 'no_recipient' });
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('withAuthRetry and the workspace', () => {
+  it('passes the workspace captured at the start to the call and its retry', async () => {
+    let workspace: string | null = 'ws-a';
+    const refreshSession = vi.fn(async () => ({ error: null }));
+    const client = { workspaceId: () => workspace, supabase: { auth: { refreshSession } } } as unknown as CrmClient;
+    const seen: (string | null)[] = [];
+    const run = vi.fn(async (ws: string | null) => {
+      seen.push(ws);
+      if (seen.length === 1) throw { code: 'PGRST303', message: 'JWT expired' };
+      return 'ok';
+    });
+    await expect(withAuthRetry(client, run)).resolves.toBe('ok');
+    expect(seen).toEqual(['ws-a', 'ws-a']);
+    workspace = 'ws-a';
+  });
+
+  it('refuses the retry when the workspace changed during the token refresh', async () => {
+    let workspace: string | null = 'ws-a';
+    const refreshSession = vi.fn(async () => {
+      workspace = 'ws-b';
+      return { error: null };
+    });
+    const client = { workspaceId: () => workspace, supabase: { auth: { refreshSession } } } as unknown as CrmClient;
+    const run = vi.fn().mockRejectedValueOnce({ code: 'PGRST303', message: 'JWT expired' }).mockResolvedValue('ok');
+    await expect(withAuthRetry(client, run)).rejects.toMatchObject({ reason: 'workspace_changed' });
+    expect(run).toHaveBeenCalledOnce();
   });
 });
