@@ -1,0 +1,136 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { useBulkAction, useView, type PipelineStage } from '@crm/vue';
+import Button from '../primitives/Button.vue';
+import ActionButton from '../parts/ActionButton.vue';
+import ReasonDialog from '../parts/ReasonDialog.vue';
+import StageSelect from './StageSelect.vue';
+import type { OutcomeReason } from './OutcomeActions.vue';
+import { moveNotice, plural, queuedNotice } from './notices';
+
+export type BuiltInBulkAction = 'move' | 'crawl' | 'enrich';
+
+export interface LeadRef {
+  readonly id: string;
+  readonly company_id: string | null;
+  readonly stage_key: string | null;
+}
+
+const props = withDefaults(
+  defineProps<{
+    selection: readonly LeadRef[];
+    stages: readonly PipelineStage[];
+    actions?: readonly BuiltInBulkAction[];
+    stageReasons?: Readonly<Record<string, OutcomeReason>>;
+  }>(),
+  { actions: () => ['move', 'crawl', 'enrich'], stageReasons: () => ({}) },
+);
+const emit = defineEmits<{ clear: []; done: []; narrow: [ids: string[]] }>();
+
+const companyIds = computed(() => [...new Set(props.selection.flatMap((lead) => (lead.company_id ? [lead.company_id] : [])))]);
+const message = ref<string | null>(null);
+
+const targetStage = ref<string | null>(null);
+const target = computed(() => props.stages.find((stage) => stage.key === targetStage.value) ?? null);
+const targetReason = computed<OutcomeReason>(() => (targetStage.value ? (props.stageReasons[targetStage.value] ?? {}) : {}));
+const toMove = computed(() => props.selection.filter((lead) => lead.stage_key !== targetStage.value));
+const reasonOpen = ref(false);
+const move = useBulkAction('move_stage');
+
+function startMove() {
+  message.value = null;
+  if (!target.value) return;
+  if (toMove.value.length === 0) {
+    message.value = `All selected leads are already in ${target.value.label}.`;
+    return;
+  }
+  reasonOpen.value = true;
+}
+
+async function moveSelection(reason: string | null) {
+  const stageKey = targetStage.value;
+  if (!stageKey) return;
+  const leads = toMove.value;
+  const skipped = props.selection.length - leads.length;
+  const extra = reason === null ? {} : { p_reason: reason };
+  const result = await move.run(leads.map((lead) => ({ p_enrollment_id: lead.id, p_stage_key: stageKey, ...extra }))).catch(() => null);
+  reasonOpen.value = false;
+  if (!result) return;
+  message.value = moveNotice({ ...result, skipped });
+  if (result.failed.length) emit('narrow', result.failed.map((failure) => failure.args.p_enrollment_id));
+  else if (!result.stoppedBy) emit('done');
+}
+
+const enrichers = useView(
+  'enrichers',
+  {
+    columns: ['id', 'name'],
+    filters: [
+      { column: 'enabled', op: 'eq', value: true },
+      { column: 'kind', op: 'neq', value: 'maps' },
+    ],
+    order: [{ column: 'name' }],
+    count: null,
+  },
+  { enabled: () => props.actions.includes('enrich') },
+);
+const enricherId = ref('');
+
+function queued(count: number) {
+  message.value = queuedNotice(count);
+  emit('done');
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm" role="region" aria-label="Bulk actions">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="font-medium">{{ plural(selection.length, 'lead', 'leads') }} selected</span>
+      <Button size="sm" variant="ghost" @click="emit('clear')">Clear</Button>
+      <span v-if="actions.includes('move') && move.allowed.value" class="flex items-center gap-2">
+        <StageSelect v-model="targetStage" :stages="stages" label="Target stage" placeholder="Move to…" />
+        <Button size="sm" :disabled="!targetStage || selection.length === 0" :pending="move.pending.value" @click="startMove">
+          {{ move.pending.value ? `Moving ${move.processed.value + 1} of ${move.total.value}` : 'Move' }}
+        </Button>
+      </span>
+      <ActionButton
+        v-if="actions.includes('crawl')"
+        action="queue_crawl"
+        :args="() => ({ p_company_ids: companyIds })"
+        size="sm"
+        :disabled="companyIds.length === 0"
+        @done="queued"
+      >
+        Crawl again
+      </ActionButton>
+      <span v-if="actions.includes('enrich') && enrichers.rows.value.length" class="flex items-center gap-2">
+        <select v-model="enricherId" aria-label="Enricher" class="h-8 rounded-md border border-border bg-surface px-2 text-sm">
+          <option value="">Re-run…</option>
+          <option v-for="enricher in enrichers.rows.value" :key="enricher.id" :value="enricher.id">{{ enricher.name }}</option>
+        </select>
+        <ActionButton
+          action="run_enricher"
+          :args="() => ({ p_enricher_id: enricherId, p_company_ids: companyIds })"
+          size="sm"
+          :disabled="!enricherId || companyIds.length === 0"
+          @done="queued"
+        >
+          Run
+        </ActionButton>
+      </span>
+      <slot :selection="selection" :clear="() => emit('clear')" />
+    </div>
+    <p v-if="move.error.value" class="text-danger" role="alert">{{ move.error.value.userMessage }}</p>
+    <p v-else-if="message" role="status">{{ message }}</p>
+    <ReasonDialog
+      v-model:open="reasonOpen"
+      :title="targetReason.title ?? `Move ${plural(toMove.length, 'lead', 'leads')} to ${target?.label ?? ''}`"
+      :label="targetReason.label"
+      :required="targetReason.required"
+      :choices="targetReason.choices"
+      submit-label="Move"
+      :pending="move.pending.value"
+      @submit="moveSelection"
+    />
+  </div>
+</template>

@@ -3,6 +3,7 @@ import { createApp } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
 import { browserWorkspaceMemory, createCrm } from '@crm/vue';
 import App from './App.vue';
+import LeadsPage from './pages/LeadsPage.vue';
 import PartsPage from './pages/PartsPage.vue';
 
 const crm = createCrm({
@@ -17,6 +18,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/parts' },
     { path: '/parts', component: PartsPage },
+    { path: '/leads', component: LeadsPage },
   ],
 });
 

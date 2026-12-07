@@ -77,6 +77,9 @@ export function usePagedView<V extends ViewName, C extends ViewColumn<V> = ViewC
   const result = useView<V, C>(view, () => ({ ...toValue(spec), page: { index: pageIndex.value, size: pageSize.value } }), options);
   const pageCount = computed(() => (result.total.value === null ? null : Math.max(1, Math.ceil(result.total.value / pageSize.value))));
   const hasNext = computed(() => pageCount.value === null || pageIndex.value + 1 < pageCount.value);
+  watch(pageCount, (count) => {
+    if (count !== null && pageIndex.value > count - 1) pageIndex.value = count - 1;
+  });
   return {
     ...result,
     pageIndex,
