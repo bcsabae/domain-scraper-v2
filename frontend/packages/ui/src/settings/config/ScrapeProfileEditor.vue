@@ -8,16 +8,17 @@ import JsonEditor from '../json/JsonEditor.vue';
 import FormField from '../parts/FormField.vue';
 import RecordPicker from '../parts/RecordPicker.vue';
 import SaveBar from '../parts/SaveBar.vue';
+import { nameClash } from '../parts/nameClash';
 import { scrapeProfileToDraft, scrapeProfileValues } from './scrapeProfileDraft';
 
 const profiles = useScrapeProfiles();
 const session = useSession();
-const { selectedId, selected, draft, dirty } = useRecordDraft(profiles.rows, scrapeProfileToDraft);
+const { selectedId, selected, draft, dirty } = useRecordDraft(profiles.rows, (row) => scrapeProfileToDraft(row, profiles.rows.value.length === 0));
 const { saved, markSaved } = useSavedNotice(dirty);
 const checks = useProblemFlags();
 
 const items = computed(() => profiles.rows.value.map((p) => ({ id: p.id, label: p.is_default ? `${p.name} (default)` : p.name })));
-const nameMissing = computed(() => !draft.value.name.trim());
+const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(profiles.rows.value, draft.value.name, selectedId.value, 'profile') : 'Give the profile a name.'));
 const save = useAction('save_scrape_profile', {
   onSuccess: (id) => {
     selectedId.value = id;
@@ -37,8 +38,8 @@ function submit() {
         <FormField label="Scrape profile" tag="div">
           <RecordPicker v-model="selectedId" label="Scrape profile" :items="items" new-label="New profile…" />
         </FormField>
-        <FormField label="Name" :error="dirty && nameMissing ? 'Give the profile a name.' : null">
-          <Input v-model="draft.name" :invalid="dirty && nameMissing" />
+        <FormField label="Name" :error="dirty ? nameProblem : null">
+          <Input v-model="draft.name" :invalid="dirty && !!nameProblem" />
         </FormField>
       </div>
       <label class="flex items-center gap-2 text-sm">
@@ -70,7 +71,7 @@ function submit() {
       <SaveBar
         :label="selectedId ? 'Save profile' : 'Create profile'"
         :pending="save.pending.value"
-        :disabled="nameMissing || checks.any.value || (!!selectedId && !dirty)"
+        :disabled="!!nameProblem || checks.any.value || (!!selectedId && !dirty)"
         :allowed="save.allowed.value"
         :saved="saved"
         :error="save.error.value"

@@ -105,3 +105,8 @@ export function fieldOfServerError(error: CrmError | null, draft: CampaignDraft)
   if (error.reason === 'unknown_campaign_stage') return STAGE_SETTINGS.find((key) => draft[key] === error.details) ?? null;
   return FIELD_BY_REASON[error.reason] ?? null;
 }
+
+export function withoutUnknownStages(draft: CampaignDraft, stageKeys: readonly string[]): CampaignDraft {
+  const unknown = STAGE_SETTINGS.filter((key) => draft[key] && !stageKeys.includes(draft[key]));
+  return unknown.length ? { ...draft, ...Object.fromEntries(unknown.map((key) => [key, ''])) } : draft;
+}

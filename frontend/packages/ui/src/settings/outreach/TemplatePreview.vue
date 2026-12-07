@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { fillTemplate, missingPlaceholders, placeholdersIn, useLeadPreview } from '@crm/vue';
+import { fillTemplate, unfilledPlaceholders, placeholdersIn, useLeadPreview } from '@crm/vue';
 import StateView from '../../parts/StateView.vue';
 import LeadPicker from './LeadPicker.vue';
 import TemplateText from './TemplateText.vue';
@@ -11,7 +11,7 @@ const enrollmentId = ref<string | null>(null);
 const preview = useLeadPreview(enrollmentId);
 const subjectParts = computed(() => fillTemplate(props.subject, preview.values.value));
 const bodyParts = computed(() => fillTemplate(props.body, preview.values.value));
-const missing = computed(() => missingPlaceholders(placeholdersIn(props.subject, props.body), preview.values.value));
+const missing = computed(() => unfilledPlaceholders(placeholdersIn(props.subject, props.body), preview.values.value));
 </script>
 
 <template>

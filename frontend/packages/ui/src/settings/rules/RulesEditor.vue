@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { conditionSchema } from '@crm/core';
 import {
   useAction,
-  useCampaign,
+  useCampaignRow,
   useDraft,
   useFieldDefinitions,
   useProblemFlags,
@@ -27,7 +27,7 @@ import { blankRule, rulesComparable, rulesPayload, rulesToDraft } from './rulesD
 
 const props = defineProps<{ campaignId: string }>();
 
-const campaign = useCampaign(() => props.campaignId);
+const campaign = useCampaignRow(() => props.campaignId);
 const pipelineId = computed(() => campaign.row.value?.pipeline_id ?? null);
 const stages = useStages(pipelineId);
 const rules = useQualificationRules(() => props.campaignId);

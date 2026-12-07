@@ -6,6 +6,7 @@ import {
   CampaignForm,
   EnricherEditor,
   FormField,
+  OutcomeReasonsEditor,
   RecordPicker,
   RulesEditor,
   ScrapeProfileEditor,
@@ -56,6 +57,9 @@ const items = computed(() => campaigns.rows.value.map((c) => ({ id: c.id, label:
       <template v-if="campaignId">
         <SettingsSection title="Stages" description="The pipeline's stages in order. Automatic stages are re-sorted by the rules.">
           <StagesEditor v-model:pipeline-id="pipelineId" />
+        </SettingsSection>
+        <SettingsSection title="Outcome reasons" description="The question and choices shown when a lead moves into a stage, such as Disqualified.">
+          <OutcomeReasonsEditor :campaign-id="campaignId" />
         </SettingsSection>
         <SettingsSection title="Qualification rules" description="Sort new leads into stages from crawl, registry and AI data.">
           <RulesEditor :campaign-id="campaignId" />

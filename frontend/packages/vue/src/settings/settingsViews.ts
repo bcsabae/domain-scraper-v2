@@ -39,8 +39,17 @@ export function useCampaigns() {
   });
 }
 
-export function useCampaign(campaignId: Id) {
+export function useCampaignRow(campaignId: Id) {
   return useRow('campaigns', campaignId);
+}
+
+export function useCampaignHasLeads(campaignId: Id) {
+  const leads = useView(
+    'campaign_board',
+    () => ({ columns: ['id'], filters: [{ column: 'campaign_id', op: 'eq', value: toValue(campaignId) }], page: { index: 0, size: 1 }, count: null }),
+    { enabled: has(campaignId) },
+  );
+  return { hasLeads: computed(() => leads.rows.value.length > 0), isLoading: leads.isLoading };
 }
 
 export function useQualificationRules(campaignId: Id) {

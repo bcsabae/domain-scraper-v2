@@ -11,11 +11,9 @@ const groupOf = (key: 'all' | 'any'): JsonSchema => ({
 const test: JsonSchema = {
   required: ['field', 'op'],
   properties: {
-    field: { type: 'string', minLength: 1 },
+    field: { type: 'string' },
     op: { enum: [...CONDITION_OPS] },
-    value: {},
   },
-  additionalProperties: false,
   if: { required: ['op'], properties: { op: { const: 'in' } } },
   then: { required: ['value'], properties: { value: { type: 'array' } } },
 };

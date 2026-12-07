@@ -1,5 +1,7 @@
 export * from './campaign/campaignDraft';
 export { default as CampaignForm } from './campaign/CampaignForm.vue';
+export * from './campaign/outcomeReasons';
+export { default as OutcomeReasonsEditor } from './campaign/OutcomeReasonsEditor.vue';
 export { default as BackfillPanel } from './config/BackfillPanel.vue';
 export * from './config/enricherDraft';
 export { default as EnricherEditor } from './config/EnricherEditor.vue';
@@ -22,6 +24,7 @@ export { default as TemplatePreview } from './outreach/TemplatePreview.vue';
 export { default as TemplateText } from './outreach/TemplateText.vue';
 export { default as FormField } from './parts/FormField.vue';
 export * from './parts/listEdit';
+export * from './parts/nameClash';
 export { default as RecordPicker } from './parts/RecordPicker.vue';
 export { default as RowControls } from './parts/RowControls.vue';
 export { default as SaveBar } from './parts/SaveBar.vue';

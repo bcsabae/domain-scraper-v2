@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { useAction, useCampaign, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
+import { computed, ref, watch } from 'vue';
+import { useAction, useCampaignHasLeads, useCampaignRow, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import FormField from '../parts/FormField.vue';
 import SaveBar from '../parts/SaveBar.vue';
 import SelectInput from '../parts/SelectInput.vue';
 import SenderIdentityPicker from '../pickers/SenderIdentityPicker.vue';
-import { campaignToDraft, campaignValues, fieldOfServerError, validateCampaign, type CampaignErrors, type StageSetting } from './campaignDraft';
+import { campaignToDraft, campaignValues, fieldOfServerError, validateCampaign, withoutUnknownStages, type CampaignErrors, type StageSetting } from './campaignDraft';
 
 const props = defineProps<{ campaignId?: string | null }>();
 const emit = defineEmits<{ saved: [id: string] }>();
 
 const isNew = computed(() => !props.campaignId);
-const campaign = useCampaign(() => props.campaignId);
+const campaign = useCampaignRow(() => props.campaignId);
 const original = computed(() => (isNew.value ? null : campaign.row.value));
 const { draft, dirty } = useDraft(original, campaignToDraft, () => props.campaignId ?? null);
 const { saved, markSaved } = useSavedNotice(dirty);
@@ -23,7 +23,17 @@ const stages = useStages(() => draft.value.pipeline_id || null);
 const profiles = useScrapeProfiles();
 
 const pipelineOptions = computed(() => pipelines.rows.value.map((p) => ({ value: p.id, label: p.name })));
-const stageOptions = computed(() => stages.rows.value.filter((s) => s.key).map((s) => ({ value: s.key as string, label: s.label })));
+const leads = useCampaignHasLeads(() => props.campaignId);
+const pipelineLocked = computed(() => !isNew.value && leads.hasLeads.value);
+const pipelineStages = computed(() => stages.rows.value.filter((s) => s.key && s.pipeline_id === draft.value.pipeline_id));
+const stagesReady = computed(() => !!draft.value.pipeline_id && !stages.isFetching.value);
+const stageOptions = computed(() => pipelineStages.value.map((s) => ({ value: s.key as string, label: s.label })));
+
+watch([() => draft.value.pipeline_id, stagesReady], () => {
+  if (!stagesReady.value || draft.value.pipeline_id === (original.value?.pipeline_id ?? '')) return;
+  const next = withoutUnknownStages(draft.value, pipelineStages.value.map((s) => s.key as string));
+  if (next !== draft.value) draft.value = next;
+});
 const profileOptions = computed(() => profiles.rows.value.map((p) => ({ value: p.id, label: p.is_default ? `${p.name} (workspace default)` : p.name })));
 const sendModes = [
   { value: 'draft_only', label: 'Draft only: approving creates a Gmail draft, follow-ups wait for review' },
@@ -80,9 +90,15 @@ async function save() {
       <FormField
         label="Pipeline"
         :error="shown('pipeline_id')"
-        :hint="isNew ? 'An outreach pipeline. Its stages are where the leads move.' : 'Switching works only while the campaign has no leads and no rules.'"
+        :hint="
+          isNew
+            ? 'An outreach pipeline. Its stages are where the leads move.'
+            : pipelineLocked
+              ? 'This campaign has leads, so its pipeline cannot change.'
+              : 'Switching works only while the campaign has no leads and no rules.'
+        "
       >
-        <SelectInput v-model="draft.pipeline_id" :options="pipelineOptions" placeholder="Choose a pipeline…" :invalid="!!shown('pipeline_id')" />
+        <SelectInput v-model="draft.pipeline_id" :options="pipelineOptions" placeholder="Choose a pipeline…" :disabled="pipelineLocked" :invalid="!!shown('pipeline_id')" />
       </FormField>
       <FormField label="Sender" :error="shown('sender_identity_id')" tag="div">
         <SenderIdentityPicker v-model="draft.sender_identity_id" aria-label="Sender" :invalid="!!shown('sender_identity_id')" />

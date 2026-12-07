@@ -10,6 +10,7 @@ import RecordPicker from '../parts/RecordPicker.vue';
 import RowControls from '../parts/RowControls.vue';
 import SaveBar from '../parts/SaveBar.vue';
 import SelectInput from '../parts/SelectInput.vue';
+import { nameClash } from '../parts/nameClash';
 import { moveItem, removeItem } from '../parts/listEdit';
 import {
   blankStage,
@@ -40,7 +41,8 @@ const pipelineKinds = [
   { value: 'sales', label: 'Sales: holds deals' },
 ];
 
-const errors = computed(() => pipelineErrors(draft.value, isNew.value));
+const nameError = computed(() => nameClash(pipelines.rows.value, draft.value.name, pipelineId.value, 'pipeline'));
+const errors = computed(() => [...pipelineErrors(draft.value, isNew.value), ...(nameError.value ? [nameError.value] : [])]);
 const warnings = computed(() => pipelineWarnings(draft.value));
 const removed = computed(() => (isNew.value ? [] : removedStageKeys(draft.value, stages.rows.value)));
 const affectedCampaigns = computed(() =>
@@ -70,8 +72,8 @@ function submit() {
       <FormField label="Pipeline" tag="div">
         <RecordPicker v-model="pipelineId" label="Pipeline" :items="items" new-label="New pipeline…" />
       </FormField>
-      <FormField label="Name" :hint="isNew ? null : 'Renaming keeps every stage and lead.'">
-        <Input v-model="draft.name" />
+      <FormField label="Name" :error="nameError" :hint="isNew ? null : 'Renaming keeps every stage and lead.'">
+        <Input v-model="draft.name" :invalid="!!nameError" />
       </FormField>
       <FormField label="Kind" :hint="isNew ? null : 'The kind cannot change after creation.'">
         <SelectInput v-model="draft.kind" :options="pipelineKinds" :disabled="!isNew" />
@@ -135,7 +137,7 @@ function submit() {
         These campaigns move leads into a removed stage and stop doing so: {{ affectedCampaigns.join(', ') }}.
       </li>
     </ul>
-    <p v-if="errors.length && dirty" class="text-sm text-danger">{{ errors.join(' ') }}</p>
+    <p v-if="errors.length && dirty" class="text-sm text-danger">{{ errors.filter((e) => e !== nameError).join(' ') }}</p>
     <SaveBar
       :label="isNew ? 'Create pipeline' : 'Save stages'"
       :pending="save.pending.value"

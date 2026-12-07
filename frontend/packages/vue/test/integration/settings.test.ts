@@ -6,10 +6,18 @@ import { pipelineToDraft, pipelineValues } from '../../../ui/src/settings/pipeli
 import { rulesPayload, rulesToDraft } from '../../../ui/src/settings/rules/rulesDraft';
 import { stepsPayload, stepsToDraft } from '../../../ui/src/settings/outreach/sequenceDraft';
 import { workspaceSettingsChange } from '../../../ui/src/settings/config/workspaceSettingsDraft';
+import { enricherToDraft, enricherValues } from '../../../ui/src/settings/config/enricherDraft';
+import { scrapeProfileToDraft, scrapeProfileValues } from '../../../ui/src/settings/config/scrapeProfileDraft';
+import { webhookToDraft, webhookValues } from '../../../ui/src/settings/config/webhookDraft';
+import { outcomeReasonsValue } from '../../../ui/src/settings/campaign/outcomeReasons';
 import {
   fillTemplate,
   useAction,
-  useCampaign,
+  useCampaignRow,
+  useCampaignViewKey,
+  useEnrichers,
+  useScrapeProfiles,
+  useWebhooks,
   useCurrentWorkspace,
   useLeadPreview,
   usePipelines,
@@ -69,7 +77,7 @@ afterAll(async () => {
 describe('campaign form values', () => {
   it('create and update round-trip on a pack workspace', async () => {
     const id = await newCampaign('Round trip');
-    const campaign = memberCrm.run(() => useCampaign(id));
+    const campaign = memberCrm.run(() => useCampaignRow(id));
     await expect.poll(() => campaign.row.value?.name).toBe('Round trip');
     const draft = { ...campaignToDraft(campaign.row.value), stage_on_reply: 'replied', default_send_mode: 'scheduled' as const, send_delay_minutes: '15' };
     const update = memberCrm.run(() => useAction('update_campaign'));
@@ -239,5 +247,62 @@ describe('JSON config against the server', () => {
     await expect.poll(() => ownerList.rows.value.length).toBe(1);
     await ownerCrm.call('remove_suppression', { p_id: id });
     await expect.poll(() => ownerList.rows.value.length).toBe(0);
+  });
+});
+
+describe('outcome reasons in the campaign view', () => {
+  it('are written into a fresh read of the view and keep the saved presets', async () => {
+    const id = await newCampaign('Reasons');
+    const presets = [{ name: 'Triage', columns: ['company_name', 'crawl_status'] }];
+    await ownerCrm.call('update_campaign', { p_id: id, p_values: { view: { presets } } });
+    const view = memberCrm.run(() => useCampaignViewKey(id));
+    await expect.poll(() => view.campaign.value?.id).toBe(id);
+    const reasons = outcomeReasonsValue([{ stage_key: 'disqualified', title: 'Why?', label: '', required: true, choices: 'Too small\nNo shop' }]);
+    await view.write('outcome_reasons', reasons);
+    const campaign = ownerCrm.run(() => useCampaignRow(id));
+    await expect.poll(() => campaign.row.value?.view).toEqual({ presets, outcome_reasons: { disqualified: { title: 'Why?', required: true, choices: ['Too small', 'No shop'] } } });
+  });
+});
+
+describe('config round trips through the draft helpers', () => {
+  it('an enricher without a condition is created and updated', async () => {
+    const draft = { ...enricherToDraft(null), name: 'No condition', config: { provider: 'anthropic_claude', model: 'm', system_prompt: 's', user_template: 'u', response_schema: { type: 'object' } } };
+    const id = await memberCrm.call('save_enricher', { p_values: enricherValues(draft, null) });
+    const enrichers = memberCrm.run(() => useEnrichers());
+    await expect.poll(() => enrichers.rows.value.find((e) => e.id === id)?.condition).toBeNull();
+    const row = enrichers.rows.value.find((e) => e.id === id) ?? null;
+    await memberCrm.call('save_enricher', { p_values: enricherValues({ ...enricherToDraft(row), enabled: false }, id) });
+    await expect.poll(() => enrichers.rows.value.find((e) => e.id === id)?.enabled).toBe(false);
+  });
+
+  it('a profile edited by a member keeps the owner\'s secret references', async () => {
+    const ref = await ownerCrm.call('store_secret', { p_kind: 'profile', p_key: 'kept', p_value: 'http://proxy.example:3128' });
+    const id = await ownerCrm.call('save_scrape_profile', { p_values: { name: 'kept-secret', secret_refs: { proxy_url: ref } } });
+    const profiles = memberCrm.run(() => useScrapeProfiles());
+    await expect.poll(() => profiles.rows.value.find((p) => p.id === id)?.secret_names).toEqual(['proxy_url']);
+    const draft = { ...scrapeProfileToDraft(profiles.rows.value.find((p) => p.id === id) ?? null), config: { crawl: { max_pages: 40 } } };
+    await memberCrm.call('save_scrape_profile', { p_values: scrapeProfileValues(draft, id, false) });
+    await expect.poll(() => profiles.rows.value.find((p) => p.id === id)?.config).toEqual({ crawl: { max_pages: 40 } });
+    expect(profiles.rows.value.find((p) => p.id === id)?.secret_names).toEqual(['proxy_url']);
+  });
+
+  it('the first profile of a fresh workspace becomes its default', async () => {
+    const fresh = sandbox.workspace('Fresh', owner);
+    const crm = await signedInCrm(owner, fresh, apps);
+    const draft = { ...scrapeProfileToDraft(null, true), name: 'first' };
+    const id = await crm.call('save_scrape_profile', { p_values: scrapeProfileValues(draft, null, true) });
+    const profiles = crm.run(() => useScrapeProfiles());
+    await expect.poll(() => profiles.rows.value.map((p) => [p.id, p.is_default])).toEqual([[id, true]]);
+  });
+
+  it('a member edits a signed webhook without touching its address or secret', async () => {
+    const ref = await ownerCrm.call('store_secret', { p_kind: 'webhook', p_key: 'signed', p_value: 'whsec_AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=' });
+    const id = await ownerCrm.call('save_webhook', { p_values: { event: 'deal.closed', url: 'https://hooks.example.com/won', secret_ref: ref } });
+    const webhooks = memberCrm.run(() => useWebhooks());
+    await expect.poll(() => webhooks.rows.value.find((w) => w.id === id)?.has_secret).toBe(true);
+    const draft = { ...webhookToDraft(webhooks.rows.value.find((w) => w.id === id) ?? null), filter: { field: 'won', op: 'eq', value: true } };
+    await memberCrm.call('save_webhook', { p_values: webhookValues(draft, id, false) });
+    await expect.poll(() => webhooks.rows.value.find((w) => w.id === id)?.filter).toEqual({ field: 'won', op: 'eq', value: true });
+    expect(webhooks.rows.value.find((w) => w.id === id)).toMatchObject({ url: 'https://hooks.example.com/won', has_secret: true });
   });
 });

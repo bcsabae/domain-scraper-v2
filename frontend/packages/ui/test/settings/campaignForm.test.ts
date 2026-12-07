@@ -87,6 +87,20 @@ describe('CampaignForm', () => {
     expect(alert.textContent).toContain('Details: send_delay_minutes');
   });
 
+  it('locks the pipeline once the campaign has leads', async () => {
+    await renderWith(CampaignForm, { props: { campaignId: ids.campaign }, views: { campaign_board: [{ id: ids.lead, campaign_id: ids.campaign }] } });
+    await waitFor(() => expect((field('Pipeline') as HTMLSelectElement).disabled).toBe(true));
+    expect(screen.getByText('This campaign has leads, so its pipeline cannot change.')).toBeTruthy();
+  });
+
+  it('keeps the pipeline open without leads and clears stages the new pipeline lacks', async () => {
+    await renderWith(CampaignForm, { props: { campaignId: ids.campaign } });
+    await waitFor(() => expect((field('Stage when an email is sent (optional)') as HTMLSelectElement).value).toBe('contacted'));
+    expect((field('Pipeline') as HTMLSelectElement).disabled).toBe(false);
+    await fireEvent.update(field('Pipeline'), ids.sales);
+    await waitFor(() => expect((field('Stage when an email is sent (optional)') as HTMLSelectElement).value).toBe(''));
+  });
+
   it('cannot be saved by a role without client rights', async () => {
     await renderWith(CampaignForm, { role: 'worker' });
     expect(screen.queryByRole('button', { name: 'Create campaign' })).toBeNull();

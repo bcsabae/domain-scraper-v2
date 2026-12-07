@@ -7,7 +7,7 @@ import RowControls from '../parts/RowControls.vue';
 import SelectInput from '../parts/SelectInput.vue';
 import { moveItem, removeItem } from '../parts/listEdit';
 import type { ConditionField } from './conditionFields';
-import { blankTest, fromBuilder, testProblem, toBuilder, type BuilderState, type TestRow } from './conditionModel';
+import { blankTest, emptyBuilder, fromBuilder, testProblem, toBuilder, type BuilderState, type TestRow } from './conditionModel';
 
 const props = defineProps<{ fields: readonly ConditionField[]; label: string }>();
 const model = defineModel<Json>({ required: true });
@@ -32,7 +32,7 @@ const matchOptions = [
 ];
 const listId = useId();
 
-const state = ref<BuilderState>(toBuilder(model.value) ?? { match: 'all', tests: [] });
+const state = ref<BuilderState>(toBuilder(model.value) ?? emptyBuilder());
 let lastEmitted = JSON.stringify(model.value);
 
 const byKey = computed(() => new Map(props.fields.map((field) => [field.key, field])));
@@ -46,18 +46,20 @@ function fieldChanged(row: TestRow) {
   }
 }
 
+const messages = computed(() => problems.value.filter((p): p is string => p !== null));
+
+watch(messages, (next) => emit('problems', next), { immediate: true });
+
 watch(
   state,
   (next) => {
-    const messages = problems.value.filter((p): p is string => p !== null);
-    emit('problems', messages);
     const value = fromBuilder(next);
     const serialized = JSON.stringify(value);
-    if (messages.length || serialized === lastEmitted) return;
+    if (messages.value.length || serialized === lastEmitted) return;
     lastEmitted = serialized;
     model.value = value;
   },
-  { deep: true, immediate: true },
+  { deep: true },
 );
 
 onBeforeUnmount(() => emit('problems', []));
@@ -66,7 +68,7 @@ watch(model, (value) => {
   const serialized = JSON.stringify(value);
   if (serialized === lastEmitted) return;
   lastEmitted = serialized;
-  state.value = toBuilder(value) ?? { match: 'all', tests: [] };
+  state.value = toBuilder(value) ?? emptyBuilder();
 });
 </script>
 

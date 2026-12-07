@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fillTemplate, invalidPlaceholders, leadPlaceholderValues, missingPlaceholders, placeholdersIn, placeholderText } from '../../src';
+import { fillTemplate, invalidPlaceholders, leadPlaceholderValues, unfilledPlaceholders, placeholdersIn, placeholderText } from '../../src';
 
 describe('placeholders', () => {
   it('finds valid names, spaces allowed, once each', () => {
@@ -47,6 +47,6 @@ describe('placeholders', () => {
       { placeholder: 'brand', value: null },
       { text: '!' },
     ]);
-    expect(missingPlaceholders(['brand', 'full_name', 'sender_name'], { full_name: 'Bea', sender_name: '' })).toEqual(['brand', 'sender_name']);
+    expect(unfilledPlaceholders(['brand', 'full_name', 'sender_name'], { full_name: 'Bea', sender_name: '' })).toEqual(['brand', 'sender_name']);
   });
 });

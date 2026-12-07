@@ -71,6 +71,6 @@ export function fillTemplate(text: string, values: Readonly<Record<string, Json 
   return parts;
 }
 
-export function missingPlaceholders(names: readonly string[], values: Readonly<Record<string, Json | undefined>>): string[] {
+export function unfilledPlaceholders(names: readonly string[], values: Readonly<Record<string, Json | undefined>>): string[] {
   return names.filter((name) => placeholderText(values[name]) === null);
 }

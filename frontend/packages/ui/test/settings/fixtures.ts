@@ -61,7 +61,7 @@ export const views: ViewRows = {
       sender_identity_id: ids.sender,
       scrape_profile_id: null,
       default_send_mode: 'draft_only',
-      view: {},
+      view: { presets: [{ name: 'Mine', columns: ['company_name'] }], outcome_reasons: { dead: { title: 'Why dead?', choices: ['Parked domain'] } } },
       settings: { stage_on_sent: 'contacted' },
       archived_at: null,
       ...stamp,

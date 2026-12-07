@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { EnricherEditor, ScrapeProfileEditor, SignalEditor, WebhookEditor, workspaceSettingsChange, WorkspaceSettingsEditor } from '../../src';
+import { EnricherEditor, enricherToDraft, enricherValues, ScrapeProfileEditor, SignalEditor, WebhookEditor, workspaceSettingsChange, WorkspaceSettingsEditor } from '../../src';
 import { editorText, ids, refuse, renderWith, typeInto } from './fixtures';
 
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
@@ -73,6 +73,27 @@ describe('ScrapeProfileEditor', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('The scrape profile settings are not valid.');
     expect(alert.textContent).toContain('Details: preferred_budget');
+  });
+});
+
+describe('a first scrape profile', () => {
+  it('is the default unless the user unticks it', async () => {
+    await renderWith(ScrapeProfileEditor, { views: { scrape_profiles: [] } });
+    expect(((await screen.findByLabelText(/^Workspace default/)) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('is not the default when profiles exist', async () => {
+    await renderWith(ScrapeProfileEditor);
+    expect(((await screen.findByLabelText(/^Workspace default/)) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
+describe('enricher values', () => {
+  it('leaves a missing condition out on create and sends {} on update', () => {
+    const draft = { ...enricherToDraft(null), name: 'Qualifier', config: { provider: 'anthropic_claude' } };
+    expect(enricherValues(draft, null)).not.toHaveProperty('condition');
+    expect(enricherValues(draft, ids.enricher).condition).toEqual({});
+    expect(enricherValues({ ...draft, condition: { field: 'a', op: 'exists' } }, null).condition).toEqual({ field: 'a', op: 'exists' });
   });
 });
 

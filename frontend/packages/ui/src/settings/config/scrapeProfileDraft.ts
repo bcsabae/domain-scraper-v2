@@ -8,8 +8,8 @@ export interface ScrapeProfileDraft {
   secret_refs: Json;
 }
 
-export function scrapeProfileToDraft(row: ViewRow<'scrape_profiles'> | null): ScrapeProfileDraft {
-  return { name: row?.name ?? '', is_default: row?.is_default ?? false, config: row?.config ?? {}, replaceSecrets: false, secret_refs: {} };
+export function scrapeProfileToDraft(row: ViewRow<'scrape_profiles'> | null, isFirst = false): ScrapeProfileDraft {
+  return { name: row?.name ?? '', is_default: row?.is_default ?? isFirst, config: row?.config ?? {}, replaceSecrets: false, secret_refs: {} };
 }
 
 export function scrapeProfileValues(draft: ScrapeProfileDraft, id: string | null, mayChangeSecrets: boolean): Record<string, Json> {

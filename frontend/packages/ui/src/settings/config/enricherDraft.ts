@@ -24,6 +24,11 @@ export function enricherToDraft(row: ViewRow<'enrichers'> | null): EnricherDraft
   };
 }
 
+function conditionValue(condition: Json, isNew: boolean): Record<string, Json> {
+  if (condition !== null) return { condition };
+  return isNew ? {} : { condition: {} };
+}
+
 export function enricherValues(draft: EnricherDraft, id: string | null): Record<string, Json> {
   return {
     ...(id ? { id } : { kind: draft.kind }),
@@ -32,7 +37,7 @@ export function enricherValues(draft: EnricherDraft, id: string | null): Record<
     refresh_after: draft.refresh_after.trim() || null,
     enabled: draft.enabled,
     config: draft.config,
-    condition: draft.condition,
+    ...conditionValue(draft.condition, !id),
     writes: draft.writes,
   };
 }

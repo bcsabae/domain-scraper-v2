@@ -10,6 +10,7 @@ import StateView from '../../parts/StateView.vue';
 import FormField from '../parts/FormField.vue';
 import RecordPicker from '../parts/RecordPicker.vue';
 import SaveBar from '../parts/SaveBar.vue';
+import { nameClash } from '../parts/nameClash';
 import TemplatePreview from './TemplatePreview.vue';
 import { templateToDraft, templateValues, validateTemplate, type TemplateErrors } from './templateDraft';
 
@@ -22,7 +23,8 @@ const { draft, dirty } = useDraft(family, templateToDraft, selectedKey);
 const { saved, markSaved } = useSavedNotice(dirty);
 
 const items = computed(() => templates.families.value.map((f) => ({ id: f.key, label: f.active ? `${f.key} (v${f.active.version})` : `${f.key} (no active version)` })));
-const errors = computed(() => validateTemplate(draft.value));
+const keyClash = computed(() => nameClash(templates.families.value.map((f) => ({ id: f.key, name: f.key })), draft.value.key, selectedKey.value, 'template'));
+const errors = computed<TemplateErrors>(() => ({ ...validateTemplate(draft.value), ...(keyClash.value ? { key: keyClash.value } : {}) }));
 const placeholders = computed(() => placeholdersIn(draft.value.subject, draft.value.body));
 const attempted = ref(false);
 const shown = (field: keyof TemplateErrors) => (attempted.value || dirty.value ? (errors.value[field] ?? null) : null);
@@ -76,7 +78,7 @@ function submit() {
       <SaveBar
         label="Save as new version"
         :pending="save.pending.value"
-        :disabled="!dirty && !!family"
+        :disabled="(!dirty && !!family) || !!keyClash"
         :allowed="save.allowed.value"
         :saved="saved"
         :error="save.error.value"

@@ -8,6 +8,7 @@ import JsonEditor from '../json/JsonEditor.vue';
 import FormField from '../parts/FormField.vue';
 import RecordPicker from '../parts/RecordPicker.vue';
 import SaveBar from '../parts/SaveBar.vue';
+import { nameClash } from '../parts/nameClash';
 import SelectInput from '../parts/SelectInput.vue';
 import BackfillPanel from './BackfillPanel.vue';
 import { signalErrors, signalToDraft, signalValues } from './signalDraft';
@@ -30,7 +31,10 @@ const checks = useProblemFlags();
 const items = computed(() => signals.rows.value.map((s) => ({ id: s.id, label: `${s.name}${s.enabled ? '' : ' (off)'}` })));
 const kindOptions = SIGNAL_KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] ?? kind }));
 const valueSchema = computed(() => signalValueSchema(draft.value.kind));
-const errors = computed(() => signalErrors(draft.value));
+const errors = computed(() => {
+  const clash = nameClash(signals.rows.value, draft.value.name, selectedId.value, 'signal');
+  return { ...signalErrors(draft.value), ...(clash ? { name: clash } : {}) };
+});
 const save = useAction('save_signal', {
   onSuccess: (id) => {
     selectedId.value = id;

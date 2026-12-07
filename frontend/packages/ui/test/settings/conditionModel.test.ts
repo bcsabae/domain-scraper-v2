@@ -1,38 +1,65 @@
+import { render } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { fromBuilder, parseTestValue, testProblem, toBuilder } from '../../src';
+import type { Json } from '@crm/core';
+import { ConditionBuilder, fromBuilder, parseTestValue, testProblem, toBuilder } from '../../src';
+
+const STORED: readonly Json[] = [
+  {},
+  { field: 'revenue', op: 'gte', value: 100000000 },
+  { all: [{ field: 'revenue', op: 'gte', value: 1 }] },
+  { any: [{ field: 'has_cart', op: 'eq', value: true }, { field: 'engine', op: 'exists' }] },
+  { all: [{ field: 'crawl_status', op: 'in', value: ['failed', 'empty'] }, { field: 'name', op: 'contains', value: ' shop ' }] },
+  { field: 'n', op: 'in', value: [1, 2.5] },
+];
+
+const JSON_ONLY: readonly Json[] = [
+  { any: [] },
+  { all: [] },
+  { all: [{ any: [{ field: 'a', op: 'exists' }] }] },
+  { not: { field: 'a', op: 'exists' } },
+  { field: 'a', op: 'contains', value: { b: 1 } },
+  { field: 'a', op: 'in', value: ['x,y'] },
+  { field: 'a', op: 'in', value: [''] },
+  { field: 'a', op: 'in', value: [' x'] },
+  { field: 'a', op: 'in', value: [1, 'one'] },
+  { field: ' a', op: 'eq', value: 1 },
+  { field: '', op: 'exists' },
+  { field: 'a', op: 'exists', value: 1 },
+  { all: [], any: [] },
+];
 
 describe('the condition form model', () => {
-  it('reads empty, single, all and any conditions', () => {
-    expect(toBuilder({})).toEqual({ match: 'all', tests: [] });
-    expect(toBuilder({ field: 'revenue', op: 'gte', value: 100 })).toEqual({ match: 'all', tests: [{ field: 'revenue', op: 'gte', type: 'number', text: '100' }] });
+  it('reads empty, single, grouped and any conditions', () => {
+    expect(toBuilder({})).toEqual({ match: 'all', tests: [], grouped: false });
+    expect(toBuilder({ field: 'revenue', op: 'gte', value: 100 })).toEqual({
+      match: 'all',
+      tests: [{ field: 'revenue', op: 'gte', type: 'number', text: '100' }],
+      grouped: false,
+    });
     expect(toBuilder({ any: [{ field: 'has_cart', op: 'eq', value: true }, { field: 'engine', op: 'exists' }] })).toEqual({
       match: 'any',
       tests: [
         { field: 'has_cart', op: 'eq', type: 'boolean', text: 'true' },
         { field: 'engine', op: 'exists', type: 'text', text: '' },
       ],
+      grouped: true,
     });
-    expect(toBuilder({ field: 'crawl_status', op: 'in', value: ['failed', 'empty'] })?.tests[0]).toEqual({ field: 'crawl_status', op: 'in', type: 'text', text: 'failed, empty' });
   });
 
-  it('leaves conditions the form cannot show to the JSON editor', () => {
-    expect(toBuilder({ all: [{ any: [{ field: 'a', op: 'exists' }] }] })).toBeNull();
-    expect(toBuilder({ not: { field: 'a', op: 'exists' } })).toBeNull();
-    expect(toBuilder({ field: 'a', op: 'contains', value: { b: 1 } })).toBeNull();
-    expect(toBuilder({ field: 'a', op: 'in', value: ['x,y'] })).toBeNull();
-    expect(toBuilder({ field: 'a', op: 'in', value: [1, 'one'] })).toBeNull();
-    expect(toBuilder({ all: [], any: [] })).toBeNull();
+  it('leaves conditions the form cannot show unchanged to the JSON editor', () => {
+    for (const condition of JSON_ONLY) expect(toBuilder(condition), JSON.stringify(condition)).toBeNull();
   });
 
-  it('writes typed values back and round-trips', () => {
-    const conditions = [
-      {},
-      { field: 'revenue', op: 'gte', value: 100000000 },
-      { any: [{ field: 'has_cart', op: 'eq', value: true }, { field: 'engine', op: 'exists' }] },
-      { all: [{ field: 'crawl_status', op: 'in', value: ['failed', 'empty'] }, { field: 'name', op: 'contains', value: 'shop' }] },
-    ];
-    for (const condition of conditions) expect(fromBuilder(toBuilder(condition)!)).toEqual(condition);
-    expect(fromBuilder({ match: 'all', tests: [{ field: 'n', op: 'in', type: 'number', text: '1, 2.5' }] })).toEqual({ field: 'n', op: 'in', value: [1, 2.5] });
+  it('round-trips every condition it accepts, keeping a bare test bare and a group grouped', () => {
+    for (const condition of STORED) expect(fromBuilder(toBuilder(condition)!), JSON.stringify(condition)).toEqual(condition);
+  });
+
+  it('loading a stored condition into the form emits nothing', () => {
+    for (const condition of STORED) {
+      const { emitted, unmount } = render(ConditionBuilder, { props: { modelValue: condition, fields: [], label: 'Condition' } });
+      expect(emitted('update:modelValue'), JSON.stringify(condition)).toBeUndefined();
+      unmount();
+    }
   });
 
   it('names what is wrong with a test', () => {

@@ -13,6 +13,7 @@ export interface TestRow {
 export interface BuilderState {
   match: MatchMode;
   tests: TestRow[];
+  grouped: boolean;
 }
 
 type Parsed = { readonly ok: true; readonly value: Json } | { readonly ok: false; readonly reason: string };
@@ -27,8 +28,11 @@ function scalarType(value: Json | undefined): ValueType | null {
   return null;
 }
 
+const isCleanText = (text: string) => text !== '' && text.trim() === text;
+
 function rowOf(test: Json | undefined): TestRow | null {
-  if (!isObject(test) || typeof test.field !== 'string' || !(CONDITION_OPS as readonly string[]).includes(String(test.op))) return null;
+  if (!isObject(test) || typeof test.field !== 'string' || !isCleanText(test.field)) return null;
+  if (!(CONDITION_OPS as readonly string[]).includes(String(test.op))) return null;
   if (Object.keys(test).some((key) => !['field', 'op', 'value'].includes(key))) return null;
   const op = test.op as ConditionOp;
   if (VALUELESS_OPS.includes(op)) return 'value' in test ? null : { field: test.field, op, type: 'text', text: '' };
@@ -36,26 +40,30 @@ function rowOf(test: Json | undefined): TestRow | null {
     const items = Array.isArray(test.value) ? test.value : null;
     const types = new Set(items?.map(scalarType));
     if (!items || items.length === 0 || types.size !== 1 || types.has(null)) return null;
-    if (items.some((item) => typeof item === 'string' && item.includes(','))) return null;
+    if (items.some((item) => typeof item === 'string' && (item.includes(',') || !isCleanText(item)))) return null;
     return { field: test.field, op, type: [...types][0] as ValueType, text: items.map(String).join(', ') };
   }
   const type = scalarType(test.value);
   return type ? { field: test.field, op, type, text: String(test.value) } : null;
 }
 
+export function emptyBuilder(): BuilderState {
+  return { match: 'all', tests: [], grouped: false };
+}
+
 export function toBuilder(condition: Json | undefined): BuilderState | null {
-  if (condition === null || condition === undefined || (isObject(condition) && Object.keys(condition).length === 0)) return { match: 'all', tests: [] };
+  if (isObject(condition) && Object.keys(condition).length === 0) return emptyBuilder();
   if (!isObject(condition)) return null;
   for (const match of ['all', 'any'] as const) {
     if (match in condition) {
       const list = condition[match];
-      if (Object.keys(condition).length !== 1 || !Array.isArray(list)) return null;
+      if (Object.keys(condition).length !== 1 || !Array.isArray(list) || list.length === 0) return null;
       const tests = list.map(rowOf);
-      return tests.every((row): row is TestRow => row !== null) ? { match, tests } : null;
+      return tests.every((row): row is TestRow => row !== null) ? { match, tests, grouped: true } : null;
     }
   }
   const single = rowOf(condition);
-  return single ? { match: 'all', tests: [single] } : null;
+  return single ? { match: 'all', tests: [single], grouped: false } : null;
 }
 
 function parseScalar(text: string, type: ValueType): Parsed {
@@ -94,7 +102,7 @@ function testJson(row: TestRow): Json {
 
 export function fromBuilder(state: BuilderState): Json {
   if (state.tests.length === 0) return {};
-  if (state.tests.length === 1 && state.match === 'all') return testJson(state.tests[0] as TestRow);
+  if (state.tests.length === 1 && state.match === 'all' && !state.grouped) return testJson(state.tests[0] as TestRow);
   return { [state.match]: state.tests.map(testJson) };
 }
 
