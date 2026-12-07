@@ -34,14 +34,14 @@ export async function mockCrm(role: Role, handler: RpcHandler = () => ({ status:
         user: { id: 'user-1', email: 'tester@example.test', aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '' },
       });
     }
-    if (url.pathname === '/rest/v1/workspaces') return json(200, [{ id: 'ws-1', name: 'Test', role }]);
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       const call = { name: url.pathname.slice('/rest/v1/rpc/'.length), body: JSON.parse(String(init?.body ?? '{}')) };
       calls.push(call);
       const answer = handler(call);
       return json(answer.status, answer.body);
     }
-    return json(200, viewRows(views[url.pathname.slice('/rest/v1/'.length)] ?? [], url.searchParams));
+    const rows: ViewRows = { workspaces: [{ id: 'ws-1', name: 'Test', role }], ...views };
+    return json(200, viewRows(rows[url.pathname.slice('/rest/v1/'.length)] ?? [], url.searchParams));
   };
   const crm: Crm = createCrm({ url: 'http://api.test', anonKey: 'anon', fetch: fetchMock, realtime: false, storageKey: `test-${++instances}` });
   const session = crm.useSessionStore();
