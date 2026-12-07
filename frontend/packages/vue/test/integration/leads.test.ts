@@ -133,12 +133,23 @@ describe('column presets', () => {
     await presets.save({ name: 'Crawl', columns: ['company_name', 'crawl'] });
     await expect.poll(() => presets.presets.value.map((p) => p.name)).toEqual(['Short', 'Crawl']);
 
-    await presets.remove('Short');
+    await presets.remove({ name: 'Short' });
     await expect.poll(() => presets.presets.value).toEqual([{ name: 'Crawl', columns: ['company_name', 'crawl'] }]);
+
+    const triage = run(() => useLeadPresets(campaignId, 'triage'));
+    await triage.save({ name: 'Wide', columns: ['company_name', 'domain'] });
+    await expect.poll(() => triage.presets.value.map((p) => p.name)).toEqual(['Crawl', 'Wide']);
+    expect(presets.presets.value.map((p) => p.name)).toEqual(['Crawl']);
 
     const session = await sandbox.session(owner);
     session.selectWorkspace(workspace);
     const stored = await fetchView(session.client, { view: 'campaigns', columns: ['view'], filters: [{ column: 'id', op: 'eq', value: campaignId }] });
-    expect(stored.rows[0]?.view).toEqual({ theme: 'kept', presets: [{ name: 'Crawl', columns: ['company_name', 'crawl'] }] });
+    expect(stored.rows[0]?.view).toEqual({
+      theme: 'kept',
+      presets: [
+        { name: 'Crawl', columns: ['company_name', 'crawl'] },
+        { name: 'Wide', columns: ['company_name', 'domain'], table: 'triage' },
+      ],
+    });
   });
 });

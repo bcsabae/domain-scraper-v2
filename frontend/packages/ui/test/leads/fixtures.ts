@@ -1,5 +1,7 @@
+import { render } from '@testing-library/vue';
 import type { Json, ViewRow } from '@crm/core';
-import { type BoardRow } from '@crm/vue';
+import { type BoardRow, type Crm } from '@crm/vue';
+import { NoticeHost } from '../../src';
 import { withStartStage } from '../../../vue/src/pipeline';
 import type { Answer, ApiCall, Answering } from '../mockCrm';
 
@@ -130,4 +132,8 @@ export function boardHandler(setup: BoardSetup): Answering {
         return undefined;
     }
   };
+}
+
+export function showNotices(crm: Crm) {
+  render(NoticeHost, { global: { plugins: [crm] } });
 }

@@ -14,12 +14,16 @@ import {
   type StageFilter,
 } from '@crm/vue';
 import Button from '../primitives/Button.vue';
+import ActionError from '../parts/ActionError.vue';
 import StateView from '../parts/StateView.vue';
 import BulkActionBar, { type BuiltInBulkAction, type LeadRef } from './BulkActionBar.vue';
 import ColumnChooser from './ColumnChooser.vue';
 import LeadCell from './LeadCell.vue';
 import PresetPicker from './PresetPicker.vue';
-import { BUILT_IN_LEAD_COLUMNS, customColumns, DEFAULT_LEAD_COLUMNS, fieldColumns, pickColumns, type CustomColumn } from './leadColumns';
+import StageMoveControl from './StageMoveControl.vue';
+import StageReasonDialog from './StageReasonDialog.vue';
+import { BUILT_IN_LEAD_COLUMNS, customColumns, DEFAULT_LEAD_COLUMNS, fieldColumns, INTERACTIVE_KINDS, pickColumns, type CustomColumn, type LeadColumn } from './leadColumns';
+import { useLeadMoves } from './useLeadMoves';
 
 const columns = defineModel<readonly string[]>('columns', { default: () => DEFAULT_LEAD_COLUMNS });
 const sort = defineModel<string>('sort', { default: DEFAULT_BOARD_SORT });
@@ -35,6 +39,7 @@ const props = withDefaults(
     bulkActions?: readonly BuiltInBulkAction[];
     stageReasons?: OutcomeReasons | null;
     presets?: boolean;
+    tableId?: string | null;
     emptyText?: string;
   }>(),
   {
@@ -46,6 +51,7 @@ const props = withDefaults(
     stageReasons: null,
     bulkActions: () => ['move', 'crawl', 'enrich'],
     presets: true,
+    tableId: null,
     emptyText: 'No leads here.',
   },
 );
@@ -70,6 +76,32 @@ const available = computed(() => [
 const shown = computed(() => pickColumns(columns.value, available.value));
 const sortedBy = computed(() => parseSort(sort.value)[0] ?? null);
 
+const moves = useLeadMoves(() => props.campaignId, { stages: () => board.stages.stages.value, reasons: () => props.stageReasons });
+const rowMove = moves.move;
+const movingRow = ref<string | null>(null);
+
+async function moveRow(row: BoardRow, stageKey: string): Promise<boolean> {
+  movingRow.value = row.id;
+  const moved = await moves.moveLead({ id: row.id, name: leadName(row), stageKey: row.stage_key, reason: row.outcome_reason }, stageKey);
+  movingRow.value = null;
+  return moved;
+}
+
+function leadName(row: BoardRow): string | null {
+  return row.company_name ?? row.domain;
+}
+
+function leadRef(row: BoardRow): LeadRef {
+  return { id: row.id, company_id: row.company_id, stage_key: row.stage_key, outcome_reason: row.outcome_reason };
+}
+
+function stickyClass(index: number): string | undefined {
+  if (index !== 0) return undefined;
+  return props.selectable ? 'sticky left-10 z-10 bg-inherit' : 'sticky left-0 z-10 bg-inherit';
+}
+
+const isInteractive = (column: LeadColumn) => INTERACTIVE_KINDS.has(column.kind);
+
 const selected = ref(new Map<string, LeadRef>());
 const selection = computed(() => [...selected.value.values()]);
 const rows = computed(() => board.rows.value);
@@ -84,7 +116,7 @@ watch(rows, (current) => {
   const fresh = current.filter((row) => selected.value.get(row.id)?.stage_key !== undefined && selected.value.get(row.id)?.stage_key !== row.stage_key);
   if (fresh.length === 0) return;
   const next = new Map(selected.value);
-  for (const row of fresh) next.set(row.id, { id: row.id, company_id: row.company_id, stage_key: row.stage_key });
+  for (const row of fresh) next.set(row.id, leadRef(row));
   selected.value = next;
 });
 
@@ -95,7 +127,7 @@ function clearSelection() {
 function setSelected(changed: readonly BoardRow[], on: boolean) {
   const next = new Map(selected.value);
   for (const row of changed) {
-    if (on) next.set(row.id, { id: row.id, company_id: row.company_id, stage_key: row.stage_key });
+    if (on) next.set(row.id, leadRef(row));
     else next.delete(row.id);
   }
   selected.value = next;
@@ -115,7 +147,7 @@ function sortBy(column: BoardColumn) {
     <div v-if="presets || $slots.toolbar" class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2"><slot name="toolbar" /></div>
       <div v-if="presets" class="flex items-center gap-2">
-        <PresetPicker v-model:columns="columns" v-model:sort="sort" :campaign-id="campaignId" />
+        <PresetPicker v-model:columns="columns" v-model:sort="sort" :campaign-id="campaignId" :table-id="tableId" />
         <ColumnChooser v-model="columns" :available="available" />
       </div>
     </div>
@@ -132,6 +164,7 @@ function sortBy(column: BoardColumn) {
     >
       <template #default="scope"><slot name="bulk-actions" v-bind="scope" /></template>
     </BulkActionBar>
+    <ActionError v-if="!rowMove.asking.value" :error="rowMove.error.value" variant="block" />
     <div class="overflow-x-auto rounded-md border border-border bg-surface">
       <StateView
         :loading="board.isLoading.value"
@@ -142,11 +175,17 @@ function sortBy(column: BoardColumn) {
       >
         <table class="w-full text-sm">
           <thead class="text-left text-muted-foreground">
-            <tr class="border-b border-border">
-              <th v-if="selectable" class="w-8 px-3 py-2">
+            <tr class="border-b border-border bg-surface">
+              <th v-if="selectable" class="sticky left-0 z-10 w-10 min-w-10 bg-inherit px-3 py-2">
                 <input type="checkbox" aria-label="Select all on this page" :checked="pageSelected" @change="setSelected(rows, ($event.target as HTMLInputElement).checked)" />
               </th>
-              <th v-for="column in shown" :key="column.id" class="px-3 py-2 font-medium whitespace-nowrap" :aria-sort="sortedBy && column.sort === sortedBy.column ? (sortedBy.ascending === false ? 'descending' : 'ascending') : undefined">
+              <th
+                v-for="(column, index) in shown"
+                :key="column.id"
+                class="px-3 py-2 font-medium whitespace-nowrap"
+                :class="stickyClass(index)"
+                :aria-sort="sortedBy && column.sort === sortedBy.column ? (sortedBy.ascending === false ? 'descending' : 'ascending') : undefined"
+              >
                 <button v-if="column.sort" type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="sortBy(column.sort)">
                   {{ column.label }}
                   <template v-if="sortedBy && column.sort === sortedBy.column">
@@ -163,21 +202,31 @@ function sortBy(column: BoardColumn) {
               v-for="row in rows"
               :key="row.id"
               tabindex="0"
-              class="cursor-pointer border-b border-border align-top last:border-0 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+              class="cursor-pointer border-b border-border bg-surface align-top last:border-0 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
               @click="emit('rowClick', row)"
               @keydown.enter.self="emit('rowClick', row)"
             >
-              <td v-if="selectable" class="px-3 py-2" @click.stop>
+              <td v-if="selectable" class="sticky left-0 z-10 w-10 min-w-10 bg-inherit px-3 py-2" @click.stop>
                 <input
                   type="checkbox"
-                  :aria-label="`Select ${row.company_name ?? row.domain ?? 'lead'}`"
+                  :aria-label="`Select ${leadName(row) ?? 'lead'}`"
                   :checked="selected.has(row.id)"
                   @change="setSelected([row], ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td v-for="column in shown" :key="column.id" class="px-3 py-2" :class="column.kind === 'crawl' || column.kind === 'enrichments' ? undefined : 'max-w-64 truncate'">
+              <td v-for="(column, index) in shown" :key="column.id" class="px-3 py-2" :class="stickyClass(index)">
                 <slot :name="`cell-${column.id}`" :row="row" :column="column">
-                  <span v-if="column.kind === 'crawl' || column.kind === 'enrichments'" @click.stop><LeadCell :row="row" :column="column" /></span>
+                  <span v-if="column.kind === 'move'" @click.stop>
+                    <StageMoveControl
+                      :stages="board.stages.stages.value"
+                      :current-key="row.stage_key"
+                      :apply="(stageKey) => moveRow(row, stageKey)"
+                      :label="`Move ${leadName(row) ?? 'lead'} to stage`"
+                      :pending="movingRow === row.id && rowMove.pending.value"
+                      :disabled="!rowMove.allowed.value"
+                    />
+                  </span>
+                  <span v-else-if="isInteractive(column)" @click.stop><LeadCell :row="row" :column="column" /></span>
                   <LeadCell v-else :row="row" :column="column" />
                 </slot>
               </td>
@@ -193,5 +242,6 @@ function sortBy(column: BoardColumn) {
         </span>
       </div>
     </div>
+    <StageReasonDialog :move="rowMove" :stages="board.stages.stages.value" />
   </div>
 </template>

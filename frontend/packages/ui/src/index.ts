@@ -9,6 +9,7 @@ export { default as Textarea } from './primitives/Textarea.vue';
 
 export { default as ActionButton, type ConfirmSpec, type ReasonSpec } from './parts/ActionButton.vue';
 export { default as ActionError } from './parts/ActionError.vue';
+export { default as CellText } from './parts/CellText.vue';
 export { default as ConfirmDialog } from './parts/ConfirmDialog.vue';
 export { default as FactSource } from './parts/FactSource.vue';
 export { default as FieldInput } from './parts/FieldInput.vue';

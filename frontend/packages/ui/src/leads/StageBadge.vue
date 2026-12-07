@@ -6,12 +6,13 @@ import { stageTone } from './stageTone';
 
 const props = defineProps<{ label: string; kind: string; automatic?: boolean }>();
 
-const tone = computed(() => stageTone(props.kind, props.automatic ?? false));
+const tone = computed(() => stageTone(props.kind));
+const AUTOMATIC = 'Sorted by the rules';
 </script>
 
 <template>
-  <Badge :tone="tone" :title="automatic ? 'Sorted by the rules' : undefined">
-    <Sparkles v-if="automatic" class="size-3" aria-label="Sorted by the rules" />
+  <Badge :tone="tone" :title="automatic ? AUTOMATIC : undefined">
     {{ label }}
+    <Sparkles v-if="automatic" class="size-2.5 opacity-60" :aria-label="AUTOMATIC" />
   </Badge>
 </template>

@@ -15,7 +15,7 @@ export { STAGE_KINDS, usePipelineStages, type PipelineStage, type StageKind } fr
 export { OUTCOME_REASONS_KEY, outcomeReasonsOf, PRESETS_KEY, type OutcomeReason, type OutcomeReasons } from './campaign/campaignView';
 export { useCampaign, useCampaignView } from './campaign/useCampaign';
 export { useCampaignStages } from './campaign/useCampaignStages';
-export { useStageMove, type ReasonRequest, type StageMove, type StageMoveOptions } from './campaign/useStageMove';
+export { useStageMove, type ReasonRequest, type StageMove, type StageMoveOptions, type StageMoveTarget } from './campaign/useStageMove';
 export {
   DEFAULT_BOARD_SORT,
   parseSort,
