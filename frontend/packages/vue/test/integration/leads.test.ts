@@ -108,6 +108,18 @@ describe('campaign stages and board', () => {
     await expect.poll(() => stages.counts.value.dead).toBe(1);
     await expect.poll(() => triage.rows.value.find((r) => r.id === enrollments[1])?.stage_key).toBe('dead');
   });
+
+  it('goes back to the last page with rows when a move empties the current one', async () => {
+    const { run } = await signedIn();
+    const board = run(() => useCampaignBoard({ campaignId, stageFilter: () => ({ keys: ['qualified', 'new'] }), sort: 'company_name', pageSize: 1 }));
+    await expect.poll(() => board.pageCount.value).toBe(2);
+    board.next();
+    await expect.poll(() => board.rows.value.map((r) => r.company_name)).toEqual(['Gamma Kft.']);
+    await run(() => useBulkAction('move_stage')).run([{ p_enrollment_id: enrollments[2] as string, p_stage_key: 'strong' }]);
+    await expect.poll(() => board.pageIndex.value).toBe(0);
+    await expect.poll(() => board.rows.value.map((r) => r.company_name)).toEqual(['Alpha Kft.']);
+    expect(board.error.value).toBeNull();
+  });
 });
 
 describe('column presets', () => {

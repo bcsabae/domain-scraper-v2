@@ -29,6 +29,8 @@ const outcomes: OutcomeSpec[] = [
   { stageKey: 'alternative_services', label: 'Alternative services', reason: { title: 'What do they need instead?', label: 'Need' } },
 ];
 
+const stageReasons = Object.fromEntries(outcomes.flatMap((outcome) => (outcome.reason ? [[outcome.stageKey, outcome.reason]] : [])));
+
 const picked = ref<BoardRow | null>(null);
 </script>
 
@@ -51,6 +53,7 @@ const picked = ref<BoardRow | null>(null);
           v-model:columns="triageColumns"
           :campaign-id="campaignId"
           :stage-filter="triageFilter"
+          :stage-reasons="stageReasons"
           :page-size="10"
           empty-text="Nothing to triage."
           @row-click="picked = $event"

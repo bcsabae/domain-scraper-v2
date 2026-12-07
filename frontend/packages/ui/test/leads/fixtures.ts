@@ -99,6 +99,7 @@ export const BRAND_FIELD: ViewRow<'field_definitions'> = {
 export interface BoardSetup {
   readonly rows?: readonly BoardRow[];
   readonly view?: NonNullable<Json>;
+  readonly campaigns?: () => readonly ViewRow<'campaigns'>[];
   readonly board?: (call: ApiCall) => ReturnType<ApiHandler>;
   readonly rpc?: ApiHandler;
 }
@@ -108,7 +109,7 @@ export function boardHandler(setup: BoardSetup): ApiHandler {
     if (call.kind === 'rpc') return setup.rpc?.(call);
     switch (call.name) {
       case 'campaigns':
-        return { body: [campaign(setup.view ?? {})] };
+        return { body: setup.campaigns ? setup.campaigns() : [campaign(setup.view ?? {})] };
       case 'stages':
         return { body: STAGE_ROWS, total: STAGE_ROWS.length };
       case 'field_definitions': {

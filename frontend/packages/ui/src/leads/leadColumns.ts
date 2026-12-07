@@ -1,5 +1,5 @@
 import type { Json } from '@crm/core';
-import type { BoardColumn, BoardRow, FieldDefinition } from '@crm/vue';
+import { parseSort, type BoardColumn, type BoardRow, type FieldDefinition } from '@crm/vue';
 import { EMPTY_TEXT } from '../parts/fieldFormat';
 
 export type LeadCellKind = 'text' | 'contact' | 'stage' | 'crawl' | 'enrichments' | 'datetime' | 'field' | 'custom';
@@ -68,4 +68,10 @@ export function formatDateTime(value: string | null, locale?: string): string {
   if (!value) return EMPTY_TEXT;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+export function describeSort(sort: string): string {
+  return parseSort(sort)
+    .map((order) => `${BUILT_IN_LEAD_COLUMNS.find((column) => column.sort === order.column)?.label ?? order.column} ${order.ascending === false ? '↓' : '↑'}`)
+    .join(', ');
 }

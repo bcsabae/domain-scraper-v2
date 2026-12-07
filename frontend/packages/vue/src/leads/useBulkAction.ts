@@ -12,6 +12,7 @@ export interface BulkFailure<R extends RpcName> {
 export interface BulkResult<R extends RpcName> {
   readonly done: number;
   readonly failed: readonly BulkFailure<R>[];
+  readonly stoppedBy: CrmError | null;
 }
 
 const STOPS_THE_LOOP: ReadonlySet<string> = new Set(['auth', 'forbidden', 'network']);
@@ -26,17 +27,22 @@ export function useBulkAction<R extends RpcName>(name: R) {
       processed.value = 0;
       total.value = list.length;
       const failed: BulkFailure<R>[] = [];
+      let done = 0;
       for (const args of list) {
         try {
           await callRpc(crm.client, name, args, store.role);
+          done += 1;
         } catch (caught) {
           const error = toCrmError(caught);
-          if (STOPS_THE_LOOP.has(error.kind)) throw error;
+          if (STOPS_THE_LOOP.has(error.kind)) {
+            void crm.session.handleError(error);
+            return { done, failed, stoppedBy: error };
+          }
           failed.push({ args, error });
         }
         processed.value += 1;
       }
-      return { done: list.length - failed.length, failed };
+      return { done, failed, stoppedBy: null };
     },
     onSettled: () => refreshViews(crm.queryClient, store.scope, refreshesForRpc(name)),
   });

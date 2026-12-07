@@ -28,10 +28,12 @@ export function formatSort(orders: readonly Order[]): string {
   return orders.map((order) => (order.ascending === false ? `${order.column}.desc` : order.column)).join(',');
 }
 
+const SECONDARY_SORT: BoardColumn = 'company_name';
+
 export function toggleSort(current: string, column: BoardColumn): string {
   const [first] = parseSort(current);
-  if (first?.column === column) return formatSort([{ column, ascending: first.ascending === false }]);
-  return formatSort([{ column, ascending: true }]);
+  const ascending = first?.column === column ? first.ascending === false : true;
+  return formatSort(column === SECONDARY_SORT ? [{ column, ascending }] : [{ column, ascending }, { column: SECONDARY_SORT }]);
 }
 
 export function boardOrder(sort: string | null | undefined): Order[] {

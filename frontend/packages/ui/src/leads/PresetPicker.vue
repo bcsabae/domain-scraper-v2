@@ -5,6 +5,7 @@ import Button from '../primitives/Button.vue';
 import Dialog from '../primitives/Dialog.vue';
 import Input from '../primitives/Input.vue';
 import ConfirmDialog from '../parts/ConfirmDialog.vue';
+import { describeSort } from './leadColumns';
 
 const columns = defineModel<readonly string[]>('columns', { required: true });
 const sort = defineModel<string>('sort', { required: true });
@@ -21,6 +22,20 @@ watch(naming, (open) => {
 });
 
 const activePreset = computed(() => presets.presets.value.find((preset) => preset.name === active.value) ?? null);
+
+watch(
+  () => props.campaignId,
+  () => {
+    active.value = '';
+  },
+);
+
+watch([columns, sort], () => {
+  const preset = activePreset.value;
+  if (!preset) return;
+  const sameColumns = preset.columns.length === columns.value.length && preset.columns.every((id, index) => columns.value[index] === id);
+  if (!sameColumns || (preset.sort !== undefined && preset.sort !== sort.value)) active.value = '';
+});
 
 function apply(chosen: string) {
   active.value = chosen;
@@ -62,10 +77,12 @@ function remove() {
       @change="apply(($event.target as HTMLSelectElement).value)"
     >
       <option value="">{{ presets.presets.value.length ? 'Presets…' : 'No presets yet' }}</option>
-      <option v-for="preset in presets.presets.value" :key="preset.name" :value="preset.name">{{ preset.name }}</option>
+      <option v-for="preset in presets.presets.value" :key="preset.name" :value="preset.name">
+        {{ preset.sort ? `${preset.name} (${describeSort(preset.sort)})` : preset.name }}
+      </option>
     </select>
     <template v-if="presets.allowed.value">
-      <Button size="sm" @click="naming = true">Save preset</Button>
+      <Button size="sm" :disabled="!presets.ready.value" @click="naming = true">Save preset</Button>
       <Button v-if="activePreset" size="sm" variant="ghost" @click="deleting = true">Delete preset</Button>
     </template>
     <span v-if="presets.saveError.value && !naming && !deleting" class="text-xs text-danger" role="alert">{{ presets.saveError.value.userMessage }}</span>
@@ -78,7 +95,7 @@ function remove() {
         <p v-if="presets.saveError.value" class="text-sm text-danger" role="alert">{{ presets.saveError.value.userMessage }}</p>
         <div class="flex justify-end gap-2">
           <Button :disabled="presets.saving.value" @click="naming = false">Cancel</Button>
-          <Button type="submit" variant="primary" :disabled="!name.trim()" :pending="presets.saving.value">Save</Button>
+          <Button type="submit" variant="primary" :disabled="!name.trim() || !presets.ready.value" :pending="presets.saving.value">Save</Button>
         </div>
       </form>
     </Dialog>

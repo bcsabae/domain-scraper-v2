@@ -84,10 +84,12 @@ describe('board query', () => {
     expect(parseSort(null)).toEqual([]);
   });
 
-  it('toggles a column: ascending first, then descending', () => {
-    expect(toggleSort('stage_position', 'domain')).toBe('domain');
-    expect(toggleSort('domain', 'domain')).toBe('domain.desc');
-    expect(toggleSort('domain.desc', 'domain')).toBe('domain');
+  it('toggles a column: ascending first, then descending, with the company name second', () => {
+    expect(toggleSort('stage_position,company_name', 'domain')).toBe('domain,company_name');
+    expect(toggleSort('domain,company_name', 'domain')).toBe('domain.desc,company_name');
+    expect(toggleSort('domain.desc,company_name', 'domain')).toBe('domain,company_name');
+    expect(toggleSort('domain,company_name', 'company_name')).toBe('company_name');
+    expect(toggleSort('company_name', 'company_name')).toBe('company_name.desc');
   });
 
   it('falls back to the default sort and always ends with the id', () => {

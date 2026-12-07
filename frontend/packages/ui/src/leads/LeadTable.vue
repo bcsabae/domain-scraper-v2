@@ -6,6 +6,7 @@ import { DEFAULT_BOARD_SORT, parseSort, toggleSort, useCampaignBoard, useFieldDe
 import Button from '../primitives/Button.vue';
 import StateView from '../parts/StateView.vue';
 import BulkActionBar, { type BuiltInBulkAction, type LeadRef } from './BulkActionBar.vue';
+import type { OutcomeReason } from './OutcomeActions.vue';
 import ColumnChooser from './ColumnChooser.vue';
 import LeadCell from './LeadCell.vue';
 import PresetPicker from './PresetPicker.vue';
@@ -23,6 +24,7 @@ const props = withDefaults(
     extraColumns?: readonly CustomColumn[];
     selectable?: boolean;
     bulkActions?: readonly BuiltInBulkAction[];
+    stageReasons?: Readonly<Record<string, OutcomeReason>>;
     presets?: boolean;
     emptyText?: string;
   }>(),
@@ -33,6 +35,7 @@ const props = withDefaults(
     extraColumns: () => [],
     selectable: true,
     bulkActions: () => ['move', 'crawl', 'enrich'],
+    stageReasons: () => ({}),
     presets: true,
     emptyText: 'No leads here.',
   },
@@ -72,20 +75,17 @@ function clearSelection() {
   selected.value = new Map();
 }
 
-function toggleRow(row: BoardRow, on: boolean) {
+function setSelected(changed: readonly BoardRow[], on: boolean) {
   const next = new Map(selected.value);
-  if (on) next.set(row.id, { id: row.id, company_id: row.company_id });
-  else next.delete(row.id);
-  selected.value = next;
-}
-
-function togglePage(on: boolean) {
-  const next = new Map(selected.value);
-  for (const row of rows.value) {
-    if (on) next.set(row.id, { id: row.id, company_id: row.company_id });
+  for (const row of changed) {
+    if (on) next.set(row.id, { id: row.id, company_id: row.company_id, stage_key: row.stage_key });
     else next.delete(row.id);
   }
   selected.value = next;
+}
+
+function narrowSelection(ids: readonly string[]) {
+  selected.value = new Map([...selected.value].filter(([id]) => ids.includes(id)));
 }
 
 function sortBy(column: BoardColumn) {
@@ -102,7 +102,7 @@ function sortBy(column: BoardColumn) {
         <ColumnChooser v-model="columns" :available="available" />
       </div>
     </div>
-    <BulkActionBar v-if="selectable" :selection="selection" :stages="board.stages.stages.value" :actions="bulkActions" @clear="clearSelection" @done="clearSelection">
+    <BulkActionBar v-if="selectable" :selection="selection" :stages="board.stages.stages.value" :actions="bulkActions" :stage-reasons="stageReasons" @clear="clearSelection" @done="clearSelection" @narrow="narrowSelection">
       <template #default="scope"><slot name="bulk-actions" v-bind="scope" /></template>
     </BulkActionBar>
     <div class="overflow-x-auto rounded-md border border-border bg-surface">
@@ -117,7 +117,7 @@ function sortBy(column: BoardColumn) {
           <thead class="text-left text-muted-foreground">
             <tr class="border-b border-border">
               <th v-if="selectable" class="w-8 px-3 py-2">
-                <input type="checkbox" aria-label="Select all on this page" :checked="pageSelected" @change="togglePage(($event.target as HTMLInputElement).checked)" />
+                <input type="checkbox" aria-label="Select all on this page" :checked="pageSelected" @change="setSelected(rows, ($event.target as HTMLInputElement).checked)" />
               </th>
               <th v-for="column in shown" :key="column.id" class="px-3 py-2 font-medium whitespace-nowrap" :aria-sort="sortedBy && column.sort === sortedBy.column ? (sortedBy.ascending === false ? 'descending' : 'ascending') : undefined">
                 <button v-if="column.sort" type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="sortBy(column.sort)">
@@ -145,7 +145,7 @@ function sortBy(column: BoardColumn) {
                   type="checkbox"
                   :aria-label="`Select ${row.company_name ?? row.domain ?? 'lead'}`"
                   :checked="selected.has(row.id)"
-                  @change="toggleRow(row, ($event.target as HTMLInputElement).checked)"
+                  @change="setSelected([row], ($event.target as HTMLInputElement).checked)"
                 />
               </td>
               <td v-for="column in shown" :key="column.id" class="px-3 py-2" :class="column.kind === 'crawl' || column.kind === 'enrichments' ? undefined : 'max-w-64 truncate'">
@@ -157,14 +157,14 @@ function sortBy(column: BoardColumn) {
             </tr>
           </tbody>
         </table>
-        <div class="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground">
-          <span>{{ board.total.value ?? '…' }} leads · page {{ board.pageIndex.value + 1 }} of {{ board.pageCount.value ?? '…' }}</span>
-          <span class="flex gap-2">
-            <Button size="sm" :disabled="!board.hasPrevious.value" @click="board.previous()">Previous</Button>
-            <Button size="sm" :disabled="!board.hasNext.value" @click="board.next()">Next</Button>
-          </span>
-        </div>
       </StateView>
+      <div v-if="(board.total.value ?? 0) > 0" class="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground">
+        <span>{{ board.total.value }} leads · page {{ board.pageIndex.value + 1 }} of {{ board.pageCount.value }}</span>
+        <span class="flex gap-2">
+          <Button size="sm" :disabled="!board.hasPrevious.value" @click="board.previous()">Previous</Button>
+          <Button size="sm" :disabled="!board.hasNext.value" @click="board.next()">Next</Button>
+        </span>
+      </div>
     </div>
   </div>
 </template>

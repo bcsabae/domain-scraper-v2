@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { isTriageStage } from '@crm/vue';
 import { LeadTable } from '../../src';
 import { boardCrm } from './boardCrm';
-import { boardHandler, CAMPAIGN_ID, lead, type BoardSetup } from './fixtures';
+import { boardHandler, campaign, CAMPAIGN_ID, lead, type BoardSetup } from './fixtures';
 
 async function renderTable(setup: BoardSetup, props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
   const api = await boardCrm('member', boardHandler(setup));
@@ -101,6 +101,12 @@ describe('LeadTable reading', () => {
     await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'queue_crawl', body: { p_company_ids: ['company-1'] } }]));
   });
 
+  it('says so when a single retry queues nothing', async () => {
+    await renderTable({ rows: [lead(1, { crawl_status: 'empty' })], rpc: () => ({ body: 0 }) });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry Crawl' }));
+    expect(await screen.findByText(/Nothing was queued/)).toBeTruthy();
+  });
+
   it('retries a failed enrichment with its enricher', async () => {
     const { rpcCalls } = await renderTable({
       rows: [lead(1, { latest_enrichments: { 'enr-9': { name: 'Qualifier', kind: 'ai_prompt', status: 'dead', last_error: 'timeout', updated_at: '2026-12-02T10:06:00Z' } } })],
@@ -112,37 +118,101 @@ describe('LeadTable reading', () => {
 });
 
 describe('LeadTable selection and bulk actions', () => {
-  it('selects rows and moves them in a loop of move_stage calls', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1), lead(2), lead(3)] });
-    await screen.findByText('Company 1');
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 3' }));
+  async function chooseTarget(stageKey: string) {
     const bar = screen.getByRole('region', { name: 'Bulk actions' });
-    expect(within(bar).getByText('2 leads selected')).toBeTruthy();
     await within(bar).findByRole('option', { name: 'Qualified' });
-    await fireEvent.update(within(bar).getByRole('combobox', { name: 'Target stage' }), 'qualified');
+    await fireEvent.update(within(bar).getByRole('combobox', { name: 'Target stage' }), stageKey);
     await fireEvent.click(within(bar).getByRole('button', { name: 'Move' }));
-    expect(await within(bar).findByText('Moved 2 leads.')).toBeTruthy();
+    return bar;
+  }
+
+  const submitMove = async () => fireEvent.click((await screen.findAllByRole('button', { name: 'Move' })).at(-1) as HTMLElement);
+  const refused = (code: string, message: string, status = 400) => ({ status, body: { code, message, details: '', hint: null } });
+
+  it('moves the selected leads with an optional reason, skipping those already in the stage', async () => {
+    const { rpcCalls } = await renderTable({ rows: [lead(1), lead(2, { stage_key: 'qualified' }), lead(3)] });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
+    const bar = await chooseTarget('qualified');
+    expect(await screen.findByText('Move 2 leads to Qualified')).toBeTruthy();
+    await fireEvent.update(screen.getByRole('textbox', { name: 'Reason' }), 'Good fit');
+    await submitMove();
+    expect(await within(bar).findByText('Moved 2 leads. 1 already there.')).toBeTruthy();
     expect(rpcCalls()).toEqual([
-      { name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified' } },
-      { name: 'move_stage', body: { p_enrollment_id: 'lead-3', p_stage_key: 'qualified' } },
+      { name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified', p_reason: 'Good fit' } },
+      { name: 'move_stage', body: { p_enrollment_id: 'lead-3', p_stage_key: 'qualified', p_reason: 'Good fit' } },
     ]);
     expect(within(bar).getByText('0 leads selected')).toBeTruthy();
   });
 
-  it('reports the leads that could not be moved and keeps the selection', async () => {
+  it('sends no reason when none is given', async () => {
+    const { rpcCalls } = await renderTable({ rows: [lead(1)] });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
+    await chooseTarget('qualified');
+    await submitMove();
+    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified' } }]));
+  });
+
+  it('asks for the reason a stage requires', async () => {
+    const { rpcCalls } = await renderTable({ rows: [lead(1)] }, { stageReasons: { disqualified: { title: 'Why disqualify?', required: true, choices: ['Too small'] } } });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
+    await chooseTarget('disqualified');
+    expect(await screen.findByText('Why disqualify?')).toBeTruthy();
+    const submit = (await screen.findAllByRole('button', { name: 'Move' })).at(-1) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await fireEvent.update(within(screen.getByRole('dialog')).getByRole('combobox'), 'Too small');
+    await fireEvent.click(submit);
+    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
+  });
+
+  it('keeps only the leads that could not be moved selected', async () => {
     await renderTable({
-      rows: [lead(1), lead(2)],
-      rpc: (call) => (call.body.p_enrollment_id === 'lead-2' ? { status: 404, body: { code: 'P0002', message: 'enrollment_not_found', details: '', hint: null } } : undefined),
+      rows: [lead(1), lead(2), lead(3)],
+      rpc: (call) => (call.body.p_enrollment_id === 'lead-2' ? refused('P0002', 'enrollment_not_found', 404) : undefined),
     });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
-    const bar = screen.getByRole('region', { name: 'Bulk actions' });
-    await within(bar).findByRole('option', { name: 'Qualified' });
-    await fireEvent.update(within(bar).getByRole('combobox', { name: 'Target stage' }), 'dead');
-    await fireEvent.click(within(bar).getByRole('button', { name: 'Move' }));
-    expect(await within(bar).findByText('Moved 1 lead. 1 failed: This record no longer exists. Reload the list.')).toBeTruthy();
-    expect(within(bar).getByText('2 leads selected')).toBeTruthy();
+    const bar = await chooseTarget('dead');
+    await submitMove();
+    expect(await within(bar).findByText('Moved 2 leads. 1 failed: This record no longer exists. Reload the list.')).toBeTruthy();
+    expect(within(bar).getByText('1 lead selected')).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: 'Select Company 2' }) as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole('checkbox', { name: 'Select Company 1' }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('stops the loop when the role is refused and says so', async () => {
+    const { rpcCalls } = await renderTable({
+      rows: [lead(1), lead(2), lead(3)],
+      rpc: (call) => (call.body.p_enrollment_id === 'lead-2' ? refused('42501', 'forbidden', 403) : undefined),
+    });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
+    const bar = await chooseTarget('dead');
+    await submitMove();
+    expect(await within(bar).findByText('Moved 1 lead, then stopped: Your role is not allowed to do this.')).toBeTruthy();
+    expect(rpcCalls().map((c) => c.body.p_enrollment_id)).toEqual(['lead-1', 'lead-2']);
+    expect(within(bar).getByText('3 leads selected')).toBeTruthy();
+  });
+
+  it('goes back to the previous page when a move empties the last one', async () => {
+    const rows = [lead(1), lead(2), lead(3)];
+    await renderTable({
+      rows,
+      rpc: (call) => {
+        if (call.name === 'move_stage') rows.splice(rows.findIndex((r) => r.id === call.body.p_enrollment_id), 1);
+        return undefined;
+      },
+    }, { pageSize: 2 });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Company 3')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
+    await chooseTarget('qualified');
+    await submitMove();
+    expect(await screen.findByText('2 leads · page 1 of 1')).toBeTruthy();
+    expect(await screen.findByText('Company 1')).toBeTruthy();
   });
 
   it('crawls the selected companies again in one call', async () => {
@@ -220,6 +290,47 @@ describe('LeadTable presets', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Delete preset' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'update_campaign', body: { p_id: CAMPAIGN_ID, p_values: { view: { theme: 'kept', presets: [] } } } }]));
+  });
+
+  it('shows each preset with its sort and forgets the applied one once the columns change', async () => {
+    await renderTable({ rows: [lead(1)], view }, { selectable: false });
+    await screen.findByText('Company 1');
+    const picker = (await screen.findByRole('combobox', { name: 'Column preset' })) as HTMLSelectElement;
+    expect(await screen.findByRole('option', { name: 'Short (Updated ↓)' })).toBeTruthy();
+    await fireEvent.update(picker, 'Short');
+    expect(screen.getByRole('button', { name: 'Delete preset' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Company' }));
+    await waitFor(() => expect(picker.value).toBe(''));
+    expect(screen.queryByRole('button', { name: 'Delete preset' })).toBeNull();
+  });
+
+  it('forgets the applied preset when the campaign changes', async () => {
+    const { rerender } = await renderTable({ rows: [lead(1)], view }, { selectable: false });
+    await screen.findByText('Company 1');
+    const picker = (await screen.findByRole('combobox', { name: 'Column preset' })) as HTMLSelectElement;
+    await screen.findByRole('option', { name: 'Short (Updated ↓)' });
+    await fireEvent.update(picker, 'Short');
+    expect(picker.value).toBe('Short');
+    await rerender({ campaignId: 'camp-2' });
+    await waitFor(() => expect(picker.value).toBe(''));
+  });
+
+  it('cannot save before the campaign has loaded', async () => {
+    await renderTable({ rows: [lead(1)], campaigns: () => [] }, { selectable: false });
+    await screen.findByText('Company 1');
+    expect((screen.getByRole('button', { name: 'Save preset' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('does not save when the fresh campaign read finds nothing', async () => {
+    let reads = 0;
+    const { rpcCalls } = await renderTable({ rows: [lead(1)], view, campaigns: () => (++reads === 1 ? [campaign(view)] : []) }, { selectable: false });
+    await screen.findByText('Company 1');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save preset' }) as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await fireEvent.update(await screen.findByRole('textbox', { name: 'Preset name' }), 'Lost');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This record no longer exists. Reload the list.')).toBeTruthy();
+    expect(rpcCalls()).toEqual([]);
   });
 
   it('chooses and orders columns', async () => {
