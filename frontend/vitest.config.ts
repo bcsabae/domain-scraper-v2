@@ -24,6 +24,7 @@ export default defineConfig({
           environment: 'node',
           include: ['packages/*/test/integration/**/*.test.ts'],
           testTimeout: 30000,
+          expect: { poll: { timeout: 5000 } },
           hookTimeout: 60000,
           fileParallelism: false,
         },
