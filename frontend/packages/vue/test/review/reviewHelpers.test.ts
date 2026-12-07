@@ -183,10 +183,11 @@ describe('review fixes', () => {
   });
 
   it('names Approve after the campaign send mode', () => {
-    expect(approveMode(null)).toEqual({ label: 'Approve', sends: false, delayMinutes: 0 });
+    expect(approveMode(null)).toEqual({ label: 'Approve', sends: false, delayMinutes: 0, known: true });
+    expect(approveMode(null, true)).toEqual({ label: 'Approve', sends: true, delayMinutes: 0, known: false });
     expect(approveMode({ default_send_mode: 'draft_only', settings: {} })).toMatchObject({ label: 'Approve: Gmail draft', sends: false });
-    expect(approveMode({ default_send_mode: 'scheduled', settings: {} })).toEqual({ label: 'Approve: send now', sends: true, delayMinutes: 0 });
-    expect(approveMode({ default_send_mode: 'scheduled', settings: { send_delay_minutes: 15 } })).toEqual({ label: 'Approve: send in 15 min', sends: true, delayMinutes: 15 });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: {} })).toEqual({ label: 'Approve: send now', sends: true, delayMinutes: 0, known: true });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: { send_delay_minutes: 15 } })).toEqual({ label: 'Approve: send in 15 min', sends: true, delayMinutes: 15, known: true });
   });
 
   it('treats companies created before the search, or in other campaigns, as known', () => {

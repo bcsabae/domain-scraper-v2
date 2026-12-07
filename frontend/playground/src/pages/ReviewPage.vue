@@ -42,7 +42,7 @@ const move = useAction('move_stage');
 const reasonOpen = ref(false);
 const card = ref<InstanceType<typeof DecisionCard> | null>(null);
 const unsaved = useUnsavedGuard({
-  hasChanges: () => card.value?.hasChanges ?? false,
+  hasChanges: () => card.value?.isDirty ?? false,
   save: () => card.value?.submit() ?? Promise.resolve(true),
   discard: () => card.value?.reset(),
 });

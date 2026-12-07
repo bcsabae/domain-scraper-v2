@@ -130,6 +130,14 @@ describe('SendChoices', () => {
     await waitFor(() => expect(calls).toEqual([{ name: 'approve_message', body: { p_message_id: 'm1' } }]));
   });
 
+  it('confirms Approve while the campaign is not known yet', async () => {
+    const { crm, calls } = await mockCrm('member', undefined, viewRoutes({ campaigns: [] }));
+    render(SendChoices, { props: { message: out('m1', 'draft', { campaign_id: 'camp-1' }) }, ...withCrm(crm) });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText("Depending on the campaign's send mode, approving may send it to a@b.example right away.")).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+
   it('creates a Gmail draft right away', async () => {
     const { crm, calls } = await mockCrm('member');
     render(SendChoices, { props: { message: out('m1', 'scheduled') }, ...withCrm(crm) });

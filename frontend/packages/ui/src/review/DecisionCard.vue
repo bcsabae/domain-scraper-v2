@@ -38,6 +38,7 @@ const current = computed<Record<string, Json>>(() => {
 
 const draft = ref<Record<string, Json | undefined>>({});
 const invalid = ref<Record<string, boolean>>({});
+const inputGeneration = ref(0);
 const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 watch(
@@ -45,6 +46,7 @@ watch(
   () => {
     draft.value = { ...current.value };
     invalid.value = {};
+    inputGeneration.value += 1;
   },
   { immediate: true },
 );
@@ -62,12 +64,13 @@ const changed = computed(() =>
 );
 const hasChanges = computed(() => Object.keys(changed.value).length > 0);
 const hasInvalid = computed(() => Object.values(invalid.value).some(Boolean));
+const isDirty = computed(() => hasChanges.value || hasInvalid.value);
 
-watch(hasChanges, (dirty) => emit('dirty', dirty));
+watch(isDirty, (dirty) => emit('dirty', dirty));
 
 async function submit(): Promise<boolean> {
-  if (!props.companyId || !hasChanges.value) return true;
   if (hasInvalid.value) return false;
+  if (!props.companyId || !hasChanges.value) return true;
   const values = changed.value;
   try {
     await save.run({ p_entity: 'company', p_id: props.companyId, p_values: values });
@@ -81,10 +84,11 @@ async function submit(): Promise<boolean> {
 function reset() {
   draft.value = { ...current.value };
   invalid.value = {};
+  inputGeneration.value += 1;
   save.reset();
 }
 
-defineExpose({ hasChanges, submit, reset });
+defineExpose({ hasChanges, isDirty, submit, reset });
 
 const loading = computed(() => company.isLoading.value || fields.isLoading.value);
 const error = computed(() => company.error.value ?? fields.error.value ?? facts.error.value);
@@ -103,6 +107,7 @@ const error = computed(() => company.error.value ?? fields.error.value ?? facts.
           <div class="flex flex-col gap-1">
             <FieldInput
               :id="`decision-${field.key}`"
+              :key="`${field.key}-${inputGeneration}`"
               v-model="draft[field.key]"
               :definition="field"
               @invalid="invalid[field.key] = $event !== null"
@@ -116,7 +121,7 @@ const error = computed(() => company.error.value ?? fields.error.value ?? facts.
         <slot />
         <div class="flex flex-wrap items-center gap-2">
           <Button type="submit" variant="primary" size="sm" :disabled="!hasChanges || hasInvalid || !save.allowed.value" :pending="save.pending.value">Save</Button>
-          <Button size="sm" :disabled="!hasChanges || save.pending.value" @click="reset">Undo changes</Button>
+          <Button size="sm" :disabled="!isDirty || save.pending.value" @click="reset">Undo changes</Button>
           <span v-if="save.error.value" class="text-xs text-danger" role="alert">{{ save.error.value.userMessage }}</span>
         </div>
       </form>

@@ -22,7 +22,7 @@ const actions = {
 const scheduleAllowed = useAction('schedule_message').allowed;
 
 const campaign = useRow('campaigns', () => props.message.campaign_id);
-const approve = computed(() => approveMode(campaign.row.value));
+const approve = computed(() => approveMode(campaign.row.value, props.message.campaign_id !== null));
 const choices = computed(() => new Set(sendChoices(props.message)));
 const busy = ref<SendChoice | null>(null);
 const error = ref<CrmError | null>(null);
@@ -36,10 +36,12 @@ const confirmSpecs = computed<Partial<Record<DirectChoice, { title: string; text
   ...(approve.value.sends
     ? {
         approve: {
-          title: 'Approve and send?',
-          text: approve.value.delayMinutes
-            ? `It goes out${recipient.value} in ${approve.value.delayMinutes} minutes. You can unschedule it until then.`
-            : `It goes out${recipient.value} right away.`,
+          title: approve.value.known ? 'Approve and send?' : 'Approve this email?',
+          text: !approve.value.known
+            ? `Depending on the campaign's send mode, approving may send it${recipient.value} right away.`
+            : approve.value.delayMinutes
+              ? `It goes out${recipient.value} in ${approve.value.delayMinutes} minutes. You can unschedule it until then.`
+              : `It goes out${recipient.value} right away.`,
           label: approve.value.label,
         },
       }

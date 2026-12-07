@@ -136,16 +136,17 @@ export interface ApproveMode {
   readonly label: string;
   readonly sends: boolean;
   readonly delayMinutes: number;
+  readonly known: boolean;
 }
 
 type CampaignSendMode = Pick<ViewRow<'campaigns'>, 'default_send_mode' | 'settings'>;
 
-export function approveMode(campaign: CampaignSendMode | null | undefined): ApproveMode {
-  if (!campaign) return { label: 'Approve', sends: false, delayMinutes: 0 };
-  if (campaign.default_send_mode !== 'scheduled') return { label: 'Approve: Gmail draft', sends: false, delayMinutes: 0 };
+export function approveMode(campaign: CampaignSendMode | null | undefined, hasCampaign = false): ApproveMode {
+  if (!campaign) return hasCampaign ? { label: 'Approve', sends: true, delayMinutes: 0, known: false } : { label: 'Approve', sends: false, delayMinutes: 0, known: true };
+  if (campaign.default_send_mode !== 'scheduled') return { label: 'Approve: Gmail draft', sends: false, delayMinutes: 0, known: true };
   const delay = asObject(campaign.settings).send_delay_minutes;
   const minutes = typeof delay === 'number' && delay > 0 ? delay : 0;
-  return { label: minutes ? `Approve: send in ${minutes} min` : 'Approve: send now', sends: true, delayMinutes: minutes };
+  return { label: minutes ? `Approve: send in ${minutes} min` : 'Approve: send now', sends: true, delayMinutes: minutes, known: true };
 }
 
 export const SEND_JOB_COLUMNS = ['id', 'status', 'last_error', 'updated_at'] as const;

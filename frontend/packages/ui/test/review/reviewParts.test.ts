@@ -230,18 +230,18 @@ describe('DecisionCard edits', () => {
     expect((screen.getByLabelText('Brand name') as HTMLInputElement).value).toBe('Typed brand');
   });
 
-  function guardedHost() {
+  function guardedHost(fieldKeys: string[] = ['brand_name']) {
     const moved = ref(0);
     const Host = defineComponent({
       setup() {
         const card = ref<InstanceType<typeof DecisionCard> | null>(null);
         const unsaved = useUnsavedGuard({
-          hasChanges: () => card.value?.hasChanges ?? false,
+          hasChanges: () => card.value?.isDirty ?? false,
           save: () => card.value?.submit() ?? Promise.resolve(true),
           discard: () => card.value?.reset(),
         });
         return () => [
-          h(DecisionCard, { ref: card, companyId: 'co-1', fieldKeys: ['brand_name'] }),
+          h(DecisionCard, { ref: card, companyId: 'co-1', fieldKeys }),
           h('button', { onClick: () => unsaved.guard(() => (moved.value += 1)) }, 'Next lead'),
           h(UnsavedChangesDialog, {
             open: unsaved.open.value,
@@ -281,6 +281,23 @@ describe('DecisionCard edits', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
     await waitFor(() => expect(moved.value).toBe(1));
     expect(calls).toEqual([{ name: 'set_fields', body: { p_entity: 'company', p_id: 'co-1', p_values: { brand_name: 'Edited' } } }]);
+  });
+
+  it('asks before leaving typed text that is not a valid value yet, and clears it on discard', async () => {
+    const { crm, calls } = await setup();
+    const { Host, moved } = guardedHost(['revenue']);
+    render(Host, withCrm(crm));
+    const revenue = (await screen.findByLabelText('Revenue')) as HTMLInputElement;
+    const original = revenue.value;
+    await fireEvent.update(revenue, 'lots');
+    await fireEvent.click(screen.getByRole('button', { name: 'Next lead' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
+    expect(moved.value).toBe(0);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(moved.value).toBe(1));
+    expect((screen.getByLabelText('Revenue') as HTMLInputElement).value).toBe(original);
+    expect(screen.queryByText('Enter a number.')).toBeNull();
+    expect(calls).toEqual([]);
   });
 
   it('discards the edits and moves on', async () => {
