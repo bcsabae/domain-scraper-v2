@@ -1,6 +1,5 @@
 import type { Json, ViewRow } from '@crm/core';
-
-export const OUTCOME_REASONS_KEY = 'outcome_reasons';
+import { outcomeReasonsOf } from '@crm/vue';
 
 export interface OutcomeReasonRow {
   stage_key: string;
@@ -10,23 +9,14 @@ export interface OutcomeReasonRow {
   choices: string;
 }
 
-type JsonObject = { [key: string]: Json | undefined };
-
-const isObject = (value: Json | null | undefined): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
-const text = (value: Json | undefined) => (typeof value === 'string' ? value : '');
-
 export function readOutcomeReasons(view: Json | null | undefined): OutcomeReasonRow[] {
-  const reasons = isObject(view) ? view[OUTCOME_REASONS_KEY] : undefined;
-  if (!isObject(reasons)) return [];
-  return Object.entries(reasons)
-    .filter((entry): entry is [string, JsonObject] => isObject(entry[1]))
-    .map(([stage_key, reason]) => ({
-      stage_key,
-      title: text(reason.title),
-      label: text(reason.label),
-      required: reason.required === true,
-      choices: (Array.isArray(reason.choices) ? reason.choices.filter((c): c is string => typeof c === 'string') : []).join('\n'),
-    }));
+  return Object.entries(outcomeReasonsOf(view)).map(([stage_key, reason]) => ({
+    stage_key,
+    title: reason.title ?? '',
+    label: reason.label ?? '',
+    required: reason.required === true,
+    choices: (reason.choices ?? []).join('\n'),
+  }));
 }
 
 export function blankOutcomeReason(stageKey: string): OutcomeReasonRow {

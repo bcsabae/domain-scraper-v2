@@ -39,10 +39,6 @@ export function useCampaigns() {
   });
 }
 
-export function useCampaignRow(campaignId: Id) {
-  return useRow('campaigns', campaignId);
-}
-
 export function useCampaignHasLeads(campaignId: Id) {
   const leads = useView(
     'campaign_board',

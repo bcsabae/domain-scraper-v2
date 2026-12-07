@@ -1,14 +1,14 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { CrmError, toCrmError, type Json } from '@crm/core';
 import { useAction } from '../useAction';
-import { useCampaignRow } from './settingsViews';
+import { useCampaign } from '../leads/useCampaignStages';
 
 type ViewObject = { [key: string]: Json | undefined };
 
 const isObject = (value: Json | undefined): value is ViewObject => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export function useCampaignViewKey(campaignId: MaybeRefOrGetter<string | null | undefined>) {
-  const campaign = useCampaignRow(campaignId);
+  const campaign = useCampaign(campaignId);
   const update = useAction('update_campaign');
   const readFailure = ref<CrmError | null>(null);
 

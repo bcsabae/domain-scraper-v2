@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useCampaignViewKey, useDraft, useSavedNotice, useStages } from '@crm/vue';
+import { useCampaignViewKey, useDraft, useSavedNotice, useStages, OUTCOME_REASONS_KEY } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import Textarea from '../../primitives/Textarea.vue';
@@ -9,7 +9,7 @@ import FormField from '../parts/FormField.vue';
 import SaveBar from '../parts/SaveBar.vue';
 import SelectInput from '../parts/SelectInput.vue';
 import { removeItem } from '../parts/listEdit';
-import { blankOutcomeReason, isOutcomeStage, OUTCOME_REASONS_KEY, outcomeReasonsValue, readOutcomeReasons } from './outcomeReasons';
+import { blankOutcomeReason, isOutcomeStage, outcomeReasonsValue, readOutcomeReasons } from './outcomeReasons';
 
 const props = defineProps<{ campaignId: string }>();
 

@@ -1,8 +1,7 @@
 import { useMutation } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
-import { callRpc, canCall, refreshesForRpc, toCrmError, type CrmError, type RpcArgs, type RpcName } from '@crm/core';
-import { useCrm } from '../plugin';
-import { refreshViews } from '../refresh';
+import { toCrmError, type CrmError, type RpcArgs, type RpcName } from '@crm/core';
+import { useRpcRunner } from '../rpcRunner';
 
 export interface BulkFailure<R extends RpcName> {
   readonly args: RpcArgs<R>;
@@ -18,8 +17,7 @@ export interface BulkResult<R extends RpcName> {
 const STOPS_THE_LOOP: ReadonlySet<string> = new Set(['auth', 'forbidden', 'network']);
 
 export function useBulkAction<R extends RpcName>(name: R) {
-  const crm = useCrm();
-  const store = crm.useSessionStore();
+  const runner = useRpcRunner(name);
   const processed = ref(0);
   const total = ref(0);
   const mutation = useMutation<BulkResult<R>, CrmError, readonly RpcArgs<R>[]>({
@@ -30,12 +28,12 @@ export function useBulkAction<R extends RpcName>(name: R) {
       let done = 0;
       for (const args of list) {
         try {
-          await callRpc(crm.client, name, args, store.role);
+          await runner.call(args);
           done += 1;
         } catch (caught) {
           const error = toCrmError(caught);
           if (STOPS_THE_LOOP.has(error.kind)) {
-            void crm.session.handleError(error);
+            void runner.crm.session.handleError(error);
             return { done, failed, stoppedBy: error };
           }
           failed.push({ args, error });
@@ -44,7 +42,7 @@ export function useBulkAction<R extends RpcName>(name: R) {
       }
       return { done, failed, stoppedBy: null };
     },
-    onSettled: () => refreshViews(crm.queryClient, store.scope, refreshesForRpc(name)),
+    onSettled: () => runner.refresh(),
   });
   return {
     run: (list: readonly RpcArgs<R>[]) => mutation.mutateAsync(list),
@@ -53,7 +51,7 @@ export function useBulkAction<R extends RpcName>(name: R) {
     total,
     result: computed(() => mutation.data.value ?? null),
     error: computed(() => mutation.error.value ?? null),
-    allowed: computed(() => store.ready && canCall(name, store.role)),
+    allowed: runner.allowed,
     reset: mutation.reset,
   };
 }

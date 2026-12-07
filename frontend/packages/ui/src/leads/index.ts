@@ -4,7 +4,7 @@ export { default as CrawlStatusCell } from './CrawlStatusCell.vue';
 export { default as EnrichmentStatusCell } from './EnrichmentStatusCell.vue';
 export { default as LeadCell } from './LeadCell.vue';
 export { default as LeadTable } from './LeadTable.vue';
-export { default as OutcomeActions, type OutcomeReason, type OutcomeSpec } from './OutcomeActions.vue';
+export { default as OutcomeActions, type OutcomeSpec } from './OutcomeActions.vue';
 export { default as PresetPicker } from './PresetPicker.vue';
 export { default as StageBadge } from './StageBadge.vue';
 export { default as StagePicker } from './StagePicker.vue';

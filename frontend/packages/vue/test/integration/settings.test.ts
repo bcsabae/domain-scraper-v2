@@ -13,7 +13,7 @@ import { outcomeReasonsValue } from '../../../ui/src/settings/campaign/outcomeRe
 import {
   fillTemplate,
   useAction,
-  useCampaignRow,
+  useCampaign,
   useCampaignViewKey,
   useEnrichers,
   useScrapeProfiles,
@@ -77,7 +77,7 @@ afterAll(async () => {
 describe('campaign form values', () => {
   it('create and update round-trip on a pack workspace', async () => {
     const id = await newCampaign('Round trip');
-    const campaign = memberCrm.run(() => useCampaignRow(id));
+    const campaign = memberCrm.run(() => useCampaign(id));
     await expect.poll(() => campaign.row.value?.name).toBe('Round trip');
     const draft = { ...campaignToDraft(campaign.row.value), stage_on_reply: 'replied', default_send_mode: 'scheduled' as const, send_delay_minutes: '15' };
     const update = memberCrm.run(() => useAction('update_campaign'));
@@ -259,7 +259,7 @@ describe('outcome reasons in the campaign view', () => {
     await expect.poll(() => view.campaign.value?.id).toBe(id);
     const reasons = outcomeReasonsValue([{ stage_key: 'disqualified', title: 'Why?', label: '', required: true, choices: 'Too small\nNo shop' }]);
     await view.write('outcome_reasons', reasons);
-    const campaign = ownerCrm.run(() => useCampaignRow(id));
+    const campaign = ownerCrm.run(() => useCampaign(id));
     await expect.poll(() => campaign.row.value?.view).toEqual({ presets, outcome_reasons: { disqualified: { title: 'Why?', required: true, choices: ['Too small', 'No shop'] } } });
   });
 });

@@ -98,6 +98,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   invalid_secret_ref: 'This secret reference does not belong to this workspace.',
   invalid_workspace_settings: 'The workspace settings are not valid.',
   enricher_provider_required: 'The enricher settings need a provider.',
+  contact_value_required: 'Give an email, a phone or a name.',
+  company_not_found: 'This company no longer exists. Reload the list.',
+  message_not_found: 'This message no longer exists. Reload the list.',
+  campaign_not_found: 'This campaign no longer exists. Reload the list.',
   invalid_credentials: 'The email or password is wrong.',
   no_app_access: 'This login cannot use the app.',
   session_expired: 'Your session has expired. Sign in again.',
@@ -114,6 +118,10 @@ const KIND_MESSAGES: Readonly<Record<ErrorKind, string>> = {
   network: 'The server cannot be reached. Check the connection and try again.',
   unknown: 'Something went wrong.',
 };
+
+export function knownErrorText(reason: string): string | null {
+  return MESSAGES[reason] ?? null;
+}
 
 export class CrmError extends Error {
   readonly kind: ErrorKind;

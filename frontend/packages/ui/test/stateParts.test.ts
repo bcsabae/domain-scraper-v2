@@ -12,7 +12,7 @@ describe('StateView', () => {
 
   it('shows the error with a retry', async () => {
     const { emitted } = render(StateView, { props: { error: new CrmError('not_found', 'P0002', 'company_not_found') }, slots: { default: 'content' } });
-    expect(screen.getByRole('alert').textContent).toContain('This record no longer exists');
+    expect(screen.getByRole('alert').textContent).toContain('This company no longer exists');
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(emitted('retry')).toHaveLength(1);
   });

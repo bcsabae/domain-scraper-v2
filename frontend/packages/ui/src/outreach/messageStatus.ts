@@ -1,4 +1,4 @@
-import { CrmError } from '@crm/core';
+import { knownErrorText } from '@crm/core';
 import type { BadgeTone } from '../primitives/Badge.vue';
 
 export interface MessageStatusLook {
@@ -35,11 +35,7 @@ export function formatWhen(value: string | null | undefined, locale?: string): s
   return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
-const GENERIC_FAILURE = new CrmError('unknown', 'job', '').userMessage;
-
 export function failureText(lastError: string | null | undefined): string | null {
   if (!lastError) return null;
-  const code = lastError.split(':')[0]?.trim() ?? '';
-  const known = new CrmError('unknown', 'job', code).userMessage;
-  return known === GENERIC_FAILURE ? lastError : known;
+  return knownErrorText(lastError.split(':')[0]?.trim() ?? '') ?? lastError;
 }

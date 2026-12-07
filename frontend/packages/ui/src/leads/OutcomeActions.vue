@@ -1,12 +1,6 @@
 <script setup lang="ts">
+import type { OutcomeReason } from '@crm/vue';
 import ActionButton from '../parts/ActionButton.vue';
-
-export interface OutcomeReason {
-  readonly title?: string;
-  readonly label?: string;
-  readonly required?: boolean;
-  readonly choices?: readonly string[];
-}
 
 export interface OutcomeSpec {
   readonly stageKey: string;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useAction, useCampaignHasLeads, useCampaignRow, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
+import { useAction, useCampaignHasLeads, useCampaign, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import FormField from '../parts/FormField.vue';
@@ -13,7 +13,7 @@ const props = defineProps<{ campaignId?: string | null }>();
 const emit = defineEmits<{ saved: [id: string] }>();
 
 const isNew = computed(() => !props.campaignId);
-const campaign = useCampaignRow(() => props.campaignId);
+const campaign = useCampaign(() => props.campaignId);
 const original = computed(() => (isNew.value ? null : campaign.row.value));
 const { draft, dirty } = useDraft(original, campaignToDraft, () => props.campaignId ?? null);
 const { saved, markSaved } = useSavedNotice(dirty);

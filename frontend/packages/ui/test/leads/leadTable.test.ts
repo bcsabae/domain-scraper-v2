@@ -167,6 +167,22 @@ describe('LeadTable selection and bulk actions', () => {
     await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
   });
 
+  it('uses the reasons configured on the campaign when none are passed', async () => {
+    const { rpcCalls } = await renderTable({
+      rows: [lead(1)],
+      view: { outcome_reasons: { disqualified: { title: 'Why disqualify?', required: true, choices: ['Too small'] } } },
+    });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
+    await chooseTarget('disqualified');
+    expect(await screen.findByText('Why disqualify?')).toBeTruthy();
+    const submit = (await screen.findAllByRole('button', { name: 'Move' })).at(-1) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await fireEvent.update(within(screen.getByRole('dialog')).getByRole('combobox'), 'Too small');
+    await fireEvent.click(submit);
+    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
+  });
+
   it('keeps only the leads that could not be moved selected', async () => {
     await renderTable({
       rows: [lead(1), lead(2), lead(3)],
@@ -343,7 +359,7 @@ describe('LeadTable presets', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
     await fireEvent.update(await screen.findByRole('textbox', { name: 'Preset name' }), 'Lost');
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('This record no longer exists. Reload the list.')).toBeTruthy();
+    expect(await screen.findByText('This campaign no longer exists. Reload the list.')).toBeTruthy();
     expect(rpcCalls()).toEqual([]);
   });
 

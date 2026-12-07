@@ -5,7 +5,7 @@ import Button from '../primitives/Button.vue';
 import ActionButton from '../parts/ActionButton.vue';
 import ReasonDialog from '../parts/ReasonDialog.vue';
 import StageSelect from './StageSelect.vue';
-import type { OutcomeReason } from './OutcomeActions.vue';
+import type { OutcomeReason } from '@crm/vue';
 import { moveNotice, plural, queuedNotice } from './notices';
 
 export type BuiltInBulkAction = 'move' | 'crawl' | 'enrich';

@@ -6,7 +6,7 @@ import { DEFAULT_BOARD_SORT, parseSort, toggleSort, useCampaignBoard, useFieldDe
 import Button from '../primitives/Button.vue';
 import StateView from '../parts/StateView.vue';
 import BulkActionBar, { type BuiltInBulkAction, type LeadRef } from './BulkActionBar.vue';
-import type { OutcomeReason } from './OutcomeActions.vue';
+import { outcomeReasonsOf, type OutcomeReason } from '@crm/vue';
 import ColumnChooser from './ColumnChooser.vue';
 import LeadCell from './LeadCell.vue';
 import PresetPicker from './PresetPicker.vue';
@@ -35,7 +35,6 @@ const props = withDefaults(
     extraColumns: () => [],
     selectable: true,
     bulkActions: () => ['move', 'crawl', 'enrich'],
-    stageReasons: () => ({}),
     presets: true,
     emptyText: 'No leads here.',
   },
@@ -64,6 +63,7 @@ const sortedBy = computed(() => parseSort(sort.value)[0] ?? null);
 const selected = ref(new Map<string, LeadRef>());
 const selection = computed(() => [...selected.value.values()]);
 const rows = computed(() => board.rows.value);
+const reasons = computed(() => props.stageReasons ?? outcomeReasonsOf(board.stages.campaign.value?.view));
 const pageSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selected.value.has(row.id)));
 
 watch(
@@ -110,7 +110,7 @@ function sortBy(column: BoardColumn) {
         <ColumnChooser v-model="columns" :available="available" />
       </div>
     </div>
-    <BulkActionBar v-if="selectable" :selection="selection" :stages="board.stages.stages.value" :actions="bulkActions" :stage-reasons="stageReasons" @clear="clearSelection" @done="clearSelection" @narrow="narrowSelection">
+    <BulkActionBar v-if="selectable" :selection="selection" :stages="board.stages.stages.value" :actions="bulkActions" :stage-reasons="reasons" @clear="clearSelection" @done="clearSelection" @narrow="narrowSelection">
       <template #default="scope"><slot name="bulk-actions" v-bind="scope" /></template>
     </BulkActionBar>
     <div class="overflow-x-auto rounded-md border border-border bg-surface">
