@@ -7,6 +7,8 @@ export type StageKind = (typeof STAGE_KINDS)[number];
 
 export type PipelineStage = ViewRow<'stages'> & { readonly isStart: boolean };
 
+export const isTriageStage = (stage: PipelineStage): boolean => stage.isStart || stage.is_automatic;
+
 export function withStartStage(rows: readonly ViewRow<'stages'>[]): PipelineStage[] {
   const sorted = [...rows].sort((a, b) => a.position - b.position);
   const start = sorted.find((stage) => stage.kind === 'open');

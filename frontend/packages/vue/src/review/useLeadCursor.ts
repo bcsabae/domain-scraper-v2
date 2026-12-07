@@ -3,8 +3,7 @@ import type { Filter, Order, ViewRow } from '@crm/core';
 import { boardOrder } from '../campaign/board';
 import { useCappedView } from '../useView';
 
-export const LEAD_CURSOR_COLUMNS = ['id', 'company_id', 'company_name', 'domain', 'stage_key', 'stage_label'] as const;
-
+export const LEAD_CURSOR_COLUMNS = ['id', 'company_id', 'company_name', 'domain', 'stage_key', 'stage_label', 'contact_id', 'outcome_reason'] as const;
 
 export type CursorLead = Pick<ViewRow<'campaign_board'>, (typeof LEAD_CURSOR_COLUMNS)[number]>;
 
@@ -13,6 +12,7 @@ export interface LeadCursorOptions {
   readonly filters?: MaybeRefOrGetter<readonly Filter<'campaign_board'>[]>;
   readonly order?: MaybeRefOrGetter<readonly Order<'campaign_board'>[]>;
   readonly startId?: MaybeRefOrGetter<string | null | undefined>;
+  readonly enabled?: MaybeRefOrGetter<boolean>;
 }
 
 export interface CursorState {
@@ -34,7 +34,7 @@ export function useLeadCursor(options: LeadCursorOptions) {
       filters: [{ column: 'campaign_id', op: 'eq', value: toValue(options.campaignId) }, ...(toValue(options.filters) ?? [])],
       order: toValue(options.order) ?? boardOrder(null),
     }),
-    { enabled: () => !!toValue(options.campaignId) },
+    { enabled: () => !!toValue(options.campaignId) && (toValue(options.enabled) ?? true) },
   );
   const state = ref<CursorState>({ currentId: toValue(options.startId) ?? null, lastIndex: 0 });
   const ids = computed(() => leads.rows.value.map((r) => r.id));
