@@ -1,0 +1,40 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { enrichmentStates, useAction, type BoardRow } from '@crm/vue';
+import StatusChip from '../parts/StatusChip.vue';
+import { EMPTY_TEXT } from '../parts/fieldFormat';
+
+const props = defineProps<{ row: Pick<BoardRow, 'company_id' | 'latest_enrichments'> }>();
+
+const states = computed(() => enrichmentStates(props.row));
+const run = useAction('run_enricher');
+const retrying = ref<string | null>(null);
+
+function retry(enricherId: string) {
+  if (!props.row.company_id) return;
+  retrying.value = enricherId;
+  run
+    .run({ p_enricher_id: enricherId, p_company_ids: [props.row.company_id] })
+    .catch(() => undefined)
+    .finally(() => {
+      retrying.value = null;
+    });
+}
+</script>
+
+<template>
+  <span v-if="states.length === 0" class="text-muted-foreground">{{ EMPTY_TEXT }}</span>
+  <span v-else class="inline-flex flex-wrap items-center gap-1">
+    <StatusChip
+      v-for="state in states"
+      :key="state.enricherId"
+      :label="state.name"
+      :status="state.status"
+      :error="state.error"
+      :retryable="!!row.company_id && run.allowed.value"
+      :retrying="retrying === state.enricherId"
+      @retry="retry(state.enricherId)"
+    />
+    <span v-if="run.error.value" class="text-xs text-danger" role="alert">{{ run.error.value.userMessage }}</span>
+  </span>
+</template>
