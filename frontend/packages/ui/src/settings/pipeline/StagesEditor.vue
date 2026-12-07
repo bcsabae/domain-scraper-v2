@@ -83,7 +83,7 @@ async function submit(): Promise<boolean> {
   return (await save.submit(draft.value, pipelineId.value)) !== null;
 }
 
-useSettingsReport({ dirty, saved, save: submit });
+useSettingsReport({ dirty, saved, save: submit, invalid: () => errors.value.length > 0 });
 
 const showKeys = ref(false);
 const keysShown = computed(() => showKeys.value || draft.value.stages.some((stage) => !stage.saved));

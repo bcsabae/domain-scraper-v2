@@ -13,6 +13,11 @@ export function formatDateTime(value: string | null | undefined, locale?: string
   return date ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date) : null;
 }
 
+export function formatShortDateTime(value: string | null | undefined, locale?: string): string | null {
+  const date = dateOf(value);
+  return date ? new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(date) : null;
+}
+
 export function formatDate(value: string | null | undefined, locale?: string): string | null {
   const date = dateOf(value);
   if (!date) return null;

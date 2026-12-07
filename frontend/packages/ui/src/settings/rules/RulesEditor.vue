@@ -71,7 +71,7 @@ async function submit(): Promise<boolean> {
   return (await save.submit(draft.value)) !== null;
 }
 
-useSettingsReport({ dirty, saved, save: submit });
+useSettingsReport({ dirty, saved, save: submit, invalid: () => missingStage.value || checks.any.value });
 </script>
 
 <template>

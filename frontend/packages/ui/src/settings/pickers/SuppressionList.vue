@@ -33,7 +33,7 @@ async function submit(): Promise<boolean> {
   return true;
 }
 
-useSettingsReport({ dirty: () => !!value.value.trim(), saved, save: submit });
+useSettingsReport({ dirty: () => !!value.value.trim(), saved, save: submit, invalid: () => !!currentProblem.value });
 </script>
 
 <template>

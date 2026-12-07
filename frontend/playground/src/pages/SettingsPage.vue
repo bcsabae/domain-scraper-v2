@@ -42,7 +42,8 @@ const queryText = (name: string) => {
 };
 const setQuery = (patch: LocationQueryRaw) => router.replace({ query: { ...route.query, ...patch } });
 
-const unsaved = useUnsavedGuard(useSettingsScope());
+const settings = useSettingsScope();
+const unsaved = useUnsavedGuard(settings);
 
 const currentTab = computed<TabId>(() => tabs.find((t) => t.key === queryText('tab'))?.key ?? 'campaign');
 const tab = useGuardedChoice(currentTab, (next: TabId) => setQuery({ tab: next }), unsaved.guard);
@@ -123,6 +124,8 @@ function cancelSwitch() {
     <SettingsUnsavedDialog
       :open="unsaved.open.value"
       :saving="unsaved.saving.value"
+      :sections="settings.dirtyLabels.value"
+      :blocked="settings.invalid.value"
       @save="unsaved.saveAndContinue()"
       @discard="unsaved.discardAndContinue()"
       @cancel="cancelSwitch"

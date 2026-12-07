@@ -66,7 +66,7 @@ const registryId = computed(() => registry.rows.value[0]?.id ?? null);
       <Select v-model="chosen" :options="campaignOptions" size="sm" class="w-auto" aria-label="Campaign" />
       <Select v-model="scopeChoice" :options="SCOPE_OPTIONS" size="sm" class="w-auto" aria-label="Leads to review" />
       <span class="text-sm text-muted-foreground">
-        {{ cursor.count.value ? `${cursor.index.value + 1} of ${cursor.count.value}` : '' }} · keys: Q qualify, D disqualify, A alternative, N next, P previous
+        {{ cursor.count.value ? `${cursor.index.value + 1} of ${cursor.count.value} · ` : '' }}keys: Q qualify, D disqualify, A alternative, N next, P previous
       </span>
     </section>
     <TruncatedNotice v-if="cursor.truncated.value" :shown="cursor.count.value" :total="cursor.total.value" noun="leads" />

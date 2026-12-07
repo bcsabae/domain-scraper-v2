@@ -28,7 +28,7 @@ const workspaceId = computed({ get: () => session.workspace?.id ?? '', set: (id:
         <Button size="sm" @click="session.signOut()">Sign out</Button>
       </div>
     </header>
-    <main class="mx-auto max-w-5xl px-6 py-6">
+    <main class="mx-auto max-w-7xl px-6 py-6">
       <RouterView />
     </main>
     <NoticeHost />

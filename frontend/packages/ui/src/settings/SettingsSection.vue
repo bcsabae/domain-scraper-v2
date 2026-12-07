@@ -5,7 +5,7 @@ import Badge from '../primitives/Badge.vue';
 
 const props = defineProps<{ title: string; description?: string }>();
 
-const scope = useSettingsScope();
+const scope = useSettingsScope(() => props.title);
 const notices = useNotices();
 watch(scope.saved, (saved) => {
   if (saved) notices.show({ text: `${props.title} saved.` });

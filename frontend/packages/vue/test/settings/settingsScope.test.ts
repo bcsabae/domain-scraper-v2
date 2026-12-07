@@ -104,3 +104,35 @@ describe('guarded choice', () => {
     expect(choice.value.value).toBe('b');
   });
 });
+
+describe('settings scope labels and validity', () => {
+  it('names the dirty sections and says when one of them is invalid', async () => {
+    const dirty = ref(false);
+    const invalid = ref(false);
+    let root!: ReturnType<typeof useSettingsScope>;
+    const Reporter = defineComponent(() => {
+      useSettingsReport({ dirty, saved: ref(false), save: async () => true, invalid });
+      return () => null;
+    });
+    const Section = defineComponent({
+      props: { title: { type: String, required: true } },
+      setup(props) {
+        useSettingsScope(() => props.title);
+        return () => h(Reporter);
+      },
+    });
+    const Root = defineComponent(() => {
+      root = useSettingsScope();
+      return () => [h(Section, { title: 'Stages' })];
+    });
+    createApp(Root).mount(document.createElement('div'));
+    expect(root.dirtyLabels.value).toEqual([]);
+    dirty.value = true;
+    await nextTick();
+    expect(root.dirtyLabels.value).toEqual(['Stages']);
+    expect(root.invalid.value).toBe(false);
+    invalid.value = true;
+    await nextTick();
+    expect(root.invalid.value).toBe(true);
+  });
+});

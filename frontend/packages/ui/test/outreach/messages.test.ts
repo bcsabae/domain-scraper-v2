@@ -147,6 +147,16 @@ describe('SendChoices', () => {
     expect(screen.queryByRole('group', { name: 'Send choices' })).toBeNull();
   });
 
+  it('does not offer Create Gmail draft under More when Approve already creates one', async () => {
+    const { crm } = await mockCrm('member', undefined, viewRoutes({ campaigns: [{ id: 'camp-1', default_send_mode: 'draft_only', settings: {} }] }));
+    renderWithNotices(SendChoices, { message: out('m1', 'draft', { campaign_id: 'camp-1' }) }, crm);
+    await screen.findByRole('button', { name: 'Approve: Gmail draft' });
+    await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const menu = await screen.findByRole('dialog', { name: 'More' });
+    expect(within(menu).queryByRole('button', { name: 'Create Gmail draft' })).toBeNull();
+    expect(within(menu).getByRole('button', { name: 'I sent it myself' })).toBeTruthy();
+  });
+
   it('names Approve after a draft-only campaign, approves right away and says so', async () => {
     const { crm, calls } = await mockCrm('member', undefined, viewRoutes({ campaigns: [{ id: 'camp-1', default_send_mode: 'draft_only', settings: {} }] }));
     const { emitted } = renderWithNotices(SendChoices, { message: out('m1', 'draft', { campaign_id: 'camp-1' }) }, crm);

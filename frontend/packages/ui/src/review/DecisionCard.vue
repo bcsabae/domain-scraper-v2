@@ -64,7 +64,8 @@ const changedLabels = computed(() => rows.value.flat().filter((field) => isEdite
 
 const fallbackOf = (field: LabeledField) => {
   const fallback = props.fallbacks[field.key];
-  if (fallback === undefined || same(draft.value[field.key], fallback)) return null;
+  const current = draft.value[field.key];
+  if (fallback === undefined || (current !== null && current !== undefined && current !== '')) return null;
   return { value: fallback, text: formatFieldValue(fieldType(field), fallback) };
 };
 
@@ -114,13 +115,6 @@ defineExpose({ hasChanges, isDirty, changedLabels, submit, reset });
               <label :for="`decision-${field.key}`" :title="field.label" :class="['truncate text-xs', isEdited(field.key) ? 'font-medium text-primary' : 'text-muted-foreground']">{{ field.label }}</label>
               <span v-if="isEdited(field.key)" class="size-1.5 shrink-0 rounded-full bg-primary" title="Not saved yet" />
               <SourceChip v-if="data.latestFact(field.key)" :definition="field" :fact="data.latestFact(field.key)!" />
-              <button
-                v-if="fallbackOf(field)"
-                type="button"
-                class="ml-auto max-w-[60%] truncate text-xs text-primary hover:underline"
-                :aria-label="`Use ${fallbackOf(field)!.text} for ${field.label}`"
-                @click="applyFallback(field.key, fallbackOf(field)!.value)"
-              >Use “{{ fallbackOf(field)!.text }}”</button>
             </div>
             <FieldInput
               :id="`decision-${field.key}`"
@@ -129,6 +123,13 @@ defineExpose({ hasChanges, isDirty, changedLabels, submit, reset });
               :definition="field"
               @invalid="invalid[field.key] = $event !== null"
             />
+            <button
+              v-if="fallbackOf(field)"
+              type="button"
+              class="self-start text-xs text-primary hover:underline"
+              :title="`Use ${fallbackOf(field)!.text}`"
+              @click="applyFallback(field.key, fallbackOf(field)!.value)"
+            >Use “{{ fallbackOf(field)!.text }}”</button>
           </div>
         </div>
         <slot />

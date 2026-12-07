@@ -47,7 +47,8 @@ const scheduleTarget = ref<Target | null>(null);
 const offered = (choice: SendChoice) => choices.value.has(choice) && (choice === 'schedule' ? schedule.allowed.value : actions[choice].allowed.value);
 const showApprove = computed(() => offered('approve'));
 const showSendNow = computed(() => offered('send_now'));
-const menuItems = computed(() => MENU_CHOICES.filter(offered).map((key) => ({ key, label: CHOICE_LABELS[key] })));
+const sameAsApprove = (key: MenuChoice) => key === 'gmail_draft' && showApprove.value && approve.value.kind === 'draft';
+const menuItems = computed(() => MENU_CHOICES.filter((key) => offered(key) && !sameAsApprove(key)).map((key) => ({ key, label: CHOICE_LABELS[key] })));
 const menuBusy = computed(() => busy.value !== null && (MENU_CHOICES as readonly string[]).includes(busy.value));
 const hasChoices = computed(() => showApprove.value || showSendNow.value || menuItems.value.length > 0);
 

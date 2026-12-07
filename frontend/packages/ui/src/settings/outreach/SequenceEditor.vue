@@ -60,7 +60,7 @@ async function submit(): Promise<boolean> {
   return (await save.submit(draft.value, templates.families.value)) !== null;
 }
 
-useSettingsReport({ dirty, saved, save: submit });
+useSettingsReport({ dirty, saved, save: submit, invalid: () => problems.value.some(Boolean) });
 </script>
 
 <template>

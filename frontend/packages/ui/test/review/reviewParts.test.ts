@@ -172,7 +172,9 @@ describe('DecisionCard', () => {
     const { crm } = await setup();
     const { emitted } = render(DecisionCard, { props: { companyId: 'co-1', fieldKeys: ['brand_name'], fallbacks: { brand_name: 'webshop csapat' } }, ...withCrm(crm) });
     const brand = (await screen.findByLabelText('Brand name')) as HTMLInputElement;
-    await fireEvent.click(screen.getByRole('button', { name: 'Use webshop csapat for Brand name' }));
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+    await fireEvent.update(brand, '');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use “webshop csapat”' }));
     expect(brand.value).toBe('webshop csapat');
     expect(brand.closest('[data-field]')?.hasAttribute('data-edited')).toBe(true);
     expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();

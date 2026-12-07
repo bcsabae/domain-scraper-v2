@@ -235,7 +235,7 @@ function sortBy(column: BoardColumn) {
         </table>
       </StateView>
       <div v-if="(board.total.value ?? 0) > 0" class="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground">
-        <span>{{ board.total.value }} leads · page {{ board.pageIndex.value + 1 }} of {{ board.pageCount.value }}</span>
+        <span>{{ board.total.value }} {{ board.total.value === 1 ? 'lead' : 'leads' }} · page {{ board.pageIndex.value + 1 }} of {{ board.pageCount.value }}</span>
         <span class="flex gap-2">
           <Button size="sm" :disabled="!board.hasPrevious.value" @click="board.previous()">Previous</Button>
           <Button size="sm" :disabled="!board.hasNext.value" @click="board.next()">Next</Button>

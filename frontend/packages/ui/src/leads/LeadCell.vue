@@ -3,7 +3,7 @@ import type { BoardRow } from '@crm/vue';
 import CellText from '../parts/CellText.vue';
 import FieldValue from '../parts/FieldValue.vue';
 import { EMPTY_TEXT } from '../parts/fieldFormat';
-import { formatDateTime } from '../parts/format';
+import { formatDateTime, formatShortDateTime } from '../parts/format';
 import CrawlStatusCell from './CrawlStatusCell.vue';
 import EnrichmentStatusCell from './EnrichmentStatusCell.vue';
 import StageBadge from './StageBadge.vue';
@@ -14,7 +14,7 @@ defineProps<{ row: BoardRow; column: LeadColumn }>();
 
 <template>
   <CellText v-if="column.kind === 'text'" :text="row[column.source]" />
-  <span v-else-if="column.kind === 'datetime'" :class="row[column.source] ? 'whitespace-nowrap' : 'text-muted-foreground'">{{ formatDateTime(row[column.source]) ?? EMPTY_TEXT }}</span>
+  <span v-else-if="column.kind === 'datetime'" :class="row[column.source] ? 'whitespace-nowrap' : 'text-muted-foreground'" :title="formatDateTime(row[column.source]) ?? undefined">{{ formatShortDateTime(row[column.source]) ?? EMPTY_TEXT }}</span>
   <span v-else-if="column.kind === 'contact'" class="flex flex-col">
     <CellText :text="row.contact_name ?? row.contact_email" />
     <CellText v-if="row.contact_name && row.contact_email" :text="row.contact_email" class="text-xs text-muted-foreground" />

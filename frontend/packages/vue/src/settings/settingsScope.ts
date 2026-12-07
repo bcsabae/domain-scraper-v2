@@ -4,6 +4,8 @@ export interface SettingsReport {
   readonly dirty: MaybeRefOrGetter<boolean>;
   readonly saved: MaybeRefOrGetter<boolean>;
   readonly save: () => Promise<boolean>;
+  readonly invalid?: MaybeRefOrGetter<boolean>;
+  readonly label?: string;
 }
 
 interface SettingsScopeHandle {
@@ -12,20 +14,21 @@ interface SettingsScopeHandle {
 
 const SETTINGS_SCOPE: InjectionKey<SettingsScopeHandle> = Symbol('crm-settings-scope');
 
-export function useSettingsScope() {
+export function useSettingsScope(label?: MaybeRefOrGetter<string | undefined>) {
   const parent = inject(SETTINGS_SCOPE, null);
   const reports = shallowRef<readonly SettingsReport[]>([]);
   provide(SETTINGS_SCOPE, {
     add(report) {
       reports.value = [...reports.value, report];
-      const leaveParent = parent?.add(report);
+      const leaveParent = parent?.add({ ...report, label: report.label ?? toValue(label) });
       return () => {
         reports.value = reports.value.filter((entry) => entry !== report);
         leaveParent?.();
       };
     },
   });
-  const dirty = computed(() => reports.value.some((report) => toValue(report.dirty)));
+  const dirtyReports = computed(() => reports.value.filter((report) => toValue(report.dirty)));
+  const dirty = computed(() => dirtyReports.value.length > 0);
   async function save(): Promise<boolean> {
     for (const report of reports.value) {
       if (toValue(report.dirty) && !(await report.save())) return false;
@@ -35,6 +38,8 @@ export function useSettingsScope() {
   return {
     dirty,
     saved: computed(() => reports.value.some((report) => toValue(report.saved))),
+    dirtyLabels: computed(() => [...new Set(dirtyReports.value.flatMap((report) => (report.label ? [report.label] : [])))]),
+    invalid: computed(() => dirtyReports.value.some((report) => toValue(report.invalid) === true)),
     hasChanges: () => dirty.value,
     save,
     discard: () => undefined,
