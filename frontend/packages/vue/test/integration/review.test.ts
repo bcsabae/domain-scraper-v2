@@ -5,6 +5,7 @@ import {
   contactCandidates,
   createCrm,
   useAction,
+  useMessageCounts,
   useMessageQueue,
   useRow,
   useSendJob,
@@ -106,13 +107,16 @@ describe('lead review against the stack', () => {
     await rpc(crm.client, 'set_fields', { p_entity: 'company', p_id: companyId, p_values: { greeting_name: 'Bea' } });
     const drafts = run(() => useMessageQueue('drafts', campaignId));
     const queued = run(() => useMessageQueue('queued', campaignId));
+    const counts = run(() => useMessageCounts(campaignId));
     const messageId = await draft.run({ p_enrollment_id: enrollmentId });
     await expect.poll(() => drafts.rows.value.map((m) => m.id)).toEqual([messageId]);
+    await expect.poll(() => counts.counts.value).toEqual({ drafts: 1, follow_ups: 0, queued: 0, sent: 0, replies: 0, failed: 0 });
     expect(drafts.rows.value[0]).toMatchObject({ subject: 'Hello Drafty', to_email: 'buyer@drafty.example', status: 'draft' });
 
     await run(() => useAction('approve_message')).run({ p_message_id: messageId });
     await expect.poll(() => queued.rows.value.map((m) => [m.id, m.status, m.delivery])).toEqual([[messageId, 'approved', 'gmail_draft']]);
     await expect.poll(() => drafts.rows.value).toEqual([]);
+    await expect.poll(() => counts.counts.value).toMatchObject({ drafts: 0, queued: 1 });
     const sendJob = run(() => useSendJob(messageId));
     await expect.poll(() => sendJob.latest.value?.status).toBe('queued');
 

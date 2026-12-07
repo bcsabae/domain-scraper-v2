@@ -9,10 +9,24 @@ export const DEAL_COLUMNS = ['id', 'name', 'company_id', 'company_name', 'stage_
 export type DealCard = Pick<ViewRow<'deal_board'>, (typeof DEAL_COLUMNS)[number]>;
 export type DealStage = Pick<PipelineStage, 'id' | 'key' | 'label' | 'kind' | 'position'>;
 
+export interface DealTotal {
+  readonly currency: string | null;
+  readonly value: number;
+}
+
 export interface DealColumn {
   readonly stage: DealStage;
   readonly deals: readonly DealCard[];
-  readonly total: number;
+  readonly totals: readonly DealTotal[];
+}
+
+export function dealTotals(deals: readonly Pick<DealCard, 'value' | 'currency'>[]): DealTotal[] {
+  const sums = new Map<string | null, number>();
+  for (const deal of deals) {
+    if (deal.value === null) continue;
+    sums.set(deal.currency, (sums.get(deal.currency) ?? 0) + deal.value);
+  }
+  return [...sums].map(([currency, value]) => ({ currency, value }));
 }
 
 export function dealColumns(stages: readonly DealStage[], deals: readonly DealCard[]): DealColumn[] {
@@ -21,7 +35,7 @@ export function dealColumns(stages: readonly DealStage[], deals: readonly DealCa
     .sort((a, b) => a.position - b.position)
     .map((stage) => {
       const inStage = deals.filter((d) => d.stage_key === stage.key);
-      return { stage, deals: inStage, total: inStage.reduce((sum, d) => sum + (d.value ?? 0), 0) };
+      return { stage, deals: inStage, totals: dealTotals(inStage) };
     });
 }
 

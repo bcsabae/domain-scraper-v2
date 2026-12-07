@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { missingPlaceholders, useAction, useView } from '@crm/vue';
+import { missingPlaceholders, useAction, useNotices, useView } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import ActionError from '../parts/ActionError.vue';
 
 const props = withDefaults(defineProps<{ enrollmentId: string; stepId?: string | null; label?: string }>(), { stepId: null, label: 'Draft email' });
 const emit = defineEmits<{ drafted: [messageId: string] }>();
 
-const draft = useAction('draft_message', { onSuccess: (id) => emit('drafted', id) });
+const notices = useNotices();
+const draft = useAction('draft_message', {
+  onSuccess: (id) => {
+    notices.show({ text: 'Draft ready for review under Drafts.' });
+    emit('drafted', id);
+  },
+});
 const missing = computed(() => (draft.error.value?.reason === 'empty_placeholder' ? missingPlaceholders(draft.error.value.details) : []));
 const definitions = useView('field_definitions', { columns: ['key', 'label'], count: null }, { enabled: () => missing.value.length > 0 });
 const labels = computed(() => new Map(definitions.rows.value.flatMap((d) => (d.key ? [[d.key, d.label] as const] : []))));

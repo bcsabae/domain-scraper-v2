@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue
 import { describe, expect, it } from 'vitest';
 import { DealBoard, MapsSearchForm } from '../../src';
 import { mockCrm, type RpcHandler } from '../mockCrm';
+import { findNotice, renderWithNotices } from './withNotices';
 import { viewFailure, viewRoutes, withCrm, type ViewAnswer } from '../review/fixtures';
 
 describe('MapsSearchForm', () => {
@@ -98,11 +99,38 @@ describe('DealBoard', () => {
     expect(screen.queryByRole('region', { name: 'Won' })).toBeNull();
   });
 
-  it('moves a deal to another stage', async () => {
+  it('moves a deal to another stage, says so and can move it back', async () => {
     const { crm, calls } = await setup();
-    render(DealBoard, { props: { pipelineId: 'p1' }, ...withCrm(crm) });
+    renderWithNotices(DealBoard, { pipelineId: 'p1' }, crm);
     await fireEvent.update(await screen.findByLabelText('Move Redesign'), 'negotiation');
     await waitFor(() => expect(calls).toEqual([{ name: 'move_deal', body: { p_deal_id: 'd1', p_stage_key: 'negotiation' } }]));
+    const notice = await findNotice('Redesign moved to Negotiation.');
+    await fireEvent.click(notice.action('Undo'));
+    await waitFor(() => expect(calls[1]).toEqual({ name: 'move_deal', body: { p_deal_id: 'd1', p_stage_key: 'proposal' } }));
+    expect(await screen.findByText('Redesign moved back to Proposal.')).toBeTruthy();
+  });
+
+  it('shows the value total of every column in one currency format', async () => {
+    const { crm } = await setup(undefined, {
+      deal_board: [
+        ...deals,
+        { ...deals[0], id: 'd2', name: 'Shop audit', value: 300 },
+        { ...deals[0], id: 'd3', name: 'Hosting', value: 50000, currency: 'HUF', stage_key: 'negotiation' },
+        { ...deals[0], id: 'd4', name: 'No value yet', value: null, stage_key: 'negotiation' },
+      ],
+    });
+    render(DealBoard, { props: { pipelineId: 'p1', locale: 'en-US' }, ...withCrm(crm) });
+    const proposal = await screen.findByRole('region', { name: 'Proposal' });
+    expect(within(proposal).getByRole('heading', { name: 'Proposal' }).nextElementSibling?.textContent).toBe('2 · €1,500');
+    expect(within(proposal).getByText('Shop · €300')).toBeTruthy();
+    const negotiation = screen.getByRole('region', { name: 'Negotiation' });
+    expect(within(negotiation).getByRole('heading', { name: 'Negotiation' }).nextElementSibling?.textContent).toBe(`2 · ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'HUF', maximumFractionDigits: 0 }).format(50000)}`);
+  });
+
+  it('offers Close as a proper button', async () => {
+    const { crm } = await setup();
+    render(DealBoard, { props: { pipelineId: 'p1' }, ...withCrm(crm) });
+    expect((await screen.findByRole('button', { name: 'Close…' })).className).toContain('border');
   });
 
   it('shows a refused move', async () => {
@@ -115,7 +143,7 @@ describe('DealBoard', () => {
 
   it('closes a deal as lost with a reason', async () => {
     const { crm, calls } = await setup();
-    render(DealBoard, { props: { pipelineId: 'p1', lostReasons: ['budget', 'timing'] }, ...withCrm(crm) });
+    renderWithNotices(DealBoard, { pipelineId: 'p1', lostReasons: ['budget', 'timing'] }, crm);
     await fireEvent.click(await screen.findByRole('button', { name: 'Close…' }));
     const submit = await screen.findByRole('button', { name: 'Close deal' });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
@@ -124,6 +152,7 @@ describe('DealBoard', () => {
     await fireEvent.click(submit);
     await waitFor(() => expect(calls).toEqual([{ name: 'close_deal', body: { p_deal_id: 'd1', p_won: false, p_reason: 'budget' } }]));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Close deal' })).toBeNull());
+    expect(await screen.findByText('Redesign closed as lost.')).toBeTruthy();
   });
 
   it('closes a deal as won without a reason', async () => {

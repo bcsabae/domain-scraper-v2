@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useAction } from '@crm/vue';
+import { useAction, useNotices } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import Dialog from '../primitives/Dialog.vue';
 import Select from '../primitives/Select.vue';
@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{ dealId: string; dealName: string; lostR
 const emit = defineEmits<{ closed: [won: boolean] }>();
 
 const close = useAction('close_deal');
+const notices = useNotices();
 const outcome = ref<'won' | 'lost' | null>(null);
 const reason = ref('');
 watch(open, (isOpen) => {
@@ -30,6 +31,7 @@ async function submit() {
   try {
     await close.run({ p_deal_id: props.dealId, p_won: won, ...(reason.value.trim() ? { p_reason: reason.value.trim() } : {}) });
     open.value = false;
+    notices.show({ text: `${props.dealName} closed as ${won ? 'won' : 'lost'}.` });
     emit('closed', won);
   } catch {
     return;
