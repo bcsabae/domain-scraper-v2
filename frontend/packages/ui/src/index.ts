@@ -19,3 +19,4 @@ export * from './leads';
 export * from './review';
 export * from './outreach';
 export * from './company';
+export * from './settings';

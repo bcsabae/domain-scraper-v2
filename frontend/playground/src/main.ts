@@ -7,6 +7,7 @@ import LeadsPage from './pages/LeadsPage.vue';
 import OutreachPage from './pages/OutreachPage.vue';
 import PartsPage from './pages/PartsPage.vue';
 import ReviewPage from './pages/ReviewPage.vue';
+import SettingsPage from './pages/SettingsPage.vue';
 
 const crm = createCrm({
   url: import.meta.env.VITE_SUPABASE_URL,
@@ -23,6 +24,7 @@ const router = createRouter({
     { path: '/leads', component: LeadsPage },
     { path: '/review', component: ReviewPage },
     { path: '/outreach', component: OutreachPage },
+    { path: '/settings', component: SettingsPage },
   ],
 });
 
