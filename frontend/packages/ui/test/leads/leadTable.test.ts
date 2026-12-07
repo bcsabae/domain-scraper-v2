@@ -193,7 +193,21 @@ describe('LeadTable selection and bulk actions', () => {
     await submitMove();
     expect(await within(bar).findByText('Moved 1 lead, then stopped: Your role is not allowed to do this.')).toBeTruthy();
     expect(rpcCalls().map((c) => c.body.p_enrollment_id)).toEqual(['lead-1', 'lead-2']);
-    expect(within(bar).getByText('3 leads selected')).toBeTruthy();
+    expect(within(bar).getByText('2 leads selected')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'Select Company 1', hidden: true }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Select Company 3', hidden: true }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('judges "already in the stage" by the current row, not the stage at selection time', async () => {
+    const rows = [lead(1), lead(2)];
+    await renderTable({ rows });
+    await screen.findByText('Company 1');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
+    rows[0] = lead(1, { stage_key: 'dead', stage_label: 'Dead', stage_kind: 'lost' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Company' }));
+    await waitFor(() => expect(screen.getAllByRole('row').some((r) => r.textContent?.includes('Company 1') && r.textContent.includes('Dead'))).toBe(true));
+    const bar = await chooseTarget('dead');
+    expect(await within(bar).findByText('All selected leads are already in Dead.')).toBeTruthy();
   });
 
   it('goes back to the previous page when a move empties the last one', async () => {

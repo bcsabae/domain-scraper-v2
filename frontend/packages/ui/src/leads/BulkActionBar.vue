@@ -57,8 +57,13 @@ async function moveSelection(reason: string | null) {
   reasonOpen.value = false;
   if (!result) return;
   message.value = moveNotice({ ...result, skipped });
-  if (result.failed.length) emit('narrow', result.failed.map((failure) => failure.args.p_enrollment_id));
-  else if (!result.stoppedBy) emit('done');
+  if (!result.failed.length && !result.stoppedBy) {
+    emit('done');
+    return;
+  }
+  const failed = result.failed.map((failure) => failure.args.p_enrollment_id);
+  const notTried = leads.slice(result.done + result.failed.length).map((lead) => lead.id);
+  emit('narrow', [...failed, ...notTried]);
 }
 
 const enrichers = useView(

@@ -71,6 +71,14 @@ watch(
   () => clearSelection(),
 );
 
+watch(rows, (current) => {
+  const fresh = current.filter((row) => selected.value.get(row.id)?.stage_key !== undefined && selected.value.get(row.id)?.stage_key !== row.stage_key);
+  if (fresh.length === 0) return;
+  const next = new Map(selected.value);
+  for (const row of fresh) next.set(row.id, { id: row.id, company_id: row.company_id, stage_key: row.stage_key });
+  selected.value = next;
+});
+
 function clearSelection() {
   selected.value = new Map();
 }
