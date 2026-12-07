@@ -15,3 +15,6 @@ export { default as StateView } from './parts/StateView.vue';
 export { default as StatusChip } from './parts/StatusChip.vue';
 export * from './parts/fieldFormat';
 export * from './parts/statusTone';
+export * from './review';
+export * from './outreach';
+export * from './company';

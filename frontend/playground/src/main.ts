@@ -3,7 +3,9 @@ import { createApp } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
 import { browserWorkspaceMemory, createCrm } from '@crm/vue';
 import App from './App.vue';
+import OutreachPage from './pages/OutreachPage.vue';
 import PartsPage from './pages/PartsPage.vue';
+import ReviewPage from './pages/ReviewPage.vue';
 
 const crm = createCrm({
   url: import.meta.env.VITE_SUPABASE_URL,
@@ -17,6 +19,8 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/parts' },
     { path: '/parts', component: PartsPage },
+    { path: '/review', component: ReviewPage },
+    { path: '/outreach', component: OutreachPage },
   ],
 });
 
