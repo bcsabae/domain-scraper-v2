@@ -71,6 +71,7 @@ exports[`the public API of @crm/ui > exports exactly these names, so a new expor
   "StateView",
   "StatusChip",
   "SuppressionList",
+  "Tabs",
   "TemplateEditor",
   "TemplatePreview",
   "Textarea",
