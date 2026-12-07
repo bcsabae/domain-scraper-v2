@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { placeholdersIn, templateToDraft, useDraft, useSavedNotice, useTemplateSave, useTemplates, validateTemplate, type TemplateErrors } from '@crm/vue';
+import {
+  placeholdersIn,
+  templateToDraft,
+  useDraft,
+  useSavedNotice,
+  useSettingsReport,
+  useTemplateSave,
+  useTemplates,
+  validateTemplate,
+  type TemplateErrors,
+} from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
@@ -38,16 +48,17 @@ function loadVersion(subject: string | null, body: string) {
   draft.value = { ...draft.value, subject: subject ?? '', body };
 }
 
-function submit() {
+async function submit(): Promise<boolean> {
   attempted.value = true;
-  if (hasErrors.value) return;
+  if (hasErrors.value) return false;
   const key = draft.value.key;
-  void save.submit(draft.value).then((id) => {
-    if (id === null) return;
-    selectedKey.value = key;
-    markSaved();
-  });
+  if ((await save.submit(draft.value)) === null) return false;
+  selectedKey.value = key;
+  markSaved();
+  return true;
 }
+
+useSettingsReport({ dirty, saved, save: submit });
 </script>
 
 <template>

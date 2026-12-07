@@ -60,6 +60,7 @@ exports[`the public API of @crm/ui > exports exactly these names, so a new expor
   "SenderIdentityPicker",
   "SequenceEditor",
   "SettingsSection",
+  "SettingsUnsavedDialog",
   "SignalEditor",
   "Spinner",
   "StageBadge",

@@ -128,7 +128,7 @@ watch(
     />
     <div class="flex items-start justify-between gap-3">
       <ul v-if="problems.length" class="flex flex-col gap-0.5 text-xs text-danger" :aria-label="`Problems in ${label}`">
-        <li v-for="p in problems" :key="`${p.from}-${p.message}`">Line {{ p.line }}: {{ p.message }}</li>
+        <li v-for="p in problems" :key="`${p.from}-${p.message}`">{{ p.text }}</li>
       </ul>
       <span v-else class="text-xs text-muted-foreground">No problems.</span>
       <Button v-if="!readonly" size="sm" variant="ghost" :disabled="!parsable" @click="format">Format</Button>

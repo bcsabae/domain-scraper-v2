@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { scrapeProfileConfigSchema, scrapeProfileSecretRefsSchema } from '@crm/core';
-import { useScrapeProfileEditor, useSession } from '@crm/vue';
+import { configKeyGroups, scrapeProfileConfigSchema, scrapeProfileSecretRefsSchema } from '@crm/core';
+import { scrapeProfileBase, useScrapeProfileEditor, useSession } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
@@ -14,6 +14,11 @@ const session = useSession();
 const { records: profiles, selectedId, selected, draft, dirty, saved, checks, save, submit } = useScrapeProfileEditor();
 
 const items = computed(() => profiles.rows.value.map((p) => ({ id: p.id, label: p.is_default ? `${p.name} (default)` : p.name })));
+const base = computed(() => scrapeProfileBase(profiles.rows.value, selectedId.value));
+const baseOrigin = computed(() =>
+  profiles.rows.value.some((p) => p.is_default && p.id !== selectedId.value) ? 'The built-in defaults with the workspace default profile on top.' : 'The built-in defaults.',
+);
+const keyGroups = configKeyGroups(scrapeProfileConfigSchema);
 const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(profiles.rows.value, draft.value.name, selectedId.value, 'profile') : 'Give the profile a name.'));
 </script>
 
@@ -35,6 +40,22 @@ const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(profiles
       <FormField label="Configuration" tag="div" hint="Only the differences from the default are needed. Lists replace, objects merge.">
         <JsonEditor v-model="draft.config" :schema="scrapeProfileConfigSchema" label="Configuration" :rows="14" @problems="checks.report('config')($event)" />
       </FormField>
+      <details :key="selectedId ?? 'new'" :open="!selectedId" class="rounded-md border border-border p-3 text-sm">
+        <summary class="cursor-pointer font-medium">Defaults this profile builds on</summary>
+        <div class="mt-3 flex flex-col gap-3">
+          <p class="text-muted-foreground">{{ baseOrigin }} Copy only the keys you want to change into the configuration above.</p>
+          <JsonEditor :model-value="base" :schema="scrapeProfileConfigSchema" label="Default configuration" readonly :rows="10" />
+          <div class="flex flex-col gap-1" aria-label="Available keys">
+            <span class="font-medium">Available keys</span>
+            <dl class="grid grid-cols-[12rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+              <template v-for="group in keyGroups" :key="group.section">
+                <dt class="font-mono">{{ group.section }}</dt>
+                <dd class="font-mono text-muted-foreground">{{ group.keys.length ? group.keys.join(', ') : 'any name' }}</dd>
+              </template>
+            </dl>
+          </div>
+        </div>
+      </details>
       <div class="flex flex-col gap-2 text-sm">
         <span class="font-medium">Secret references</span>
         <span class="text-muted-foreground">Stored: {{ selected?.secret_names?.length ? selected.secret_names.join(', ') : 'none' }}</span>

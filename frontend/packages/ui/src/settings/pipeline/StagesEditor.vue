@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   blankStage,
   campaignsUsingKeys,
@@ -17,6 +17,7 @@ import {
   usePipelineStages,
   usePipelines,
   useSavedNotice,
+  useSettingsReport,
 } from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Button from '../../primitives/Button.vue';
@@ -28,6 +29,7 @@ import RowControls from '../RowControls.vue';
 import SaveBar from '../../parts/SaveBar.vue';
 import Select from '../../primitives/Select.vue';
 import { nameClash } from '../nameClash';
+import AdvancedToggle from '../AdvancedToggle.vue';
 
 import { PIPELINE_PROBLEMS, PIPELINE_WARNINGS, STAGE_KEY_PROBLEMS } from '../settingsText';
 
@@ -76,10 +78,16 @@ function addStage() {
   draft.value.stages = [...draft.value.stages, blankStage()];
 }
 
-function submit() {
-  if (errors.value.length) return;
-  void save.submit(draft.value, pipelineId.value);
+async function submit(): Promise<boolean> {
+  if (errors.value.length) return false;
+  return (await save.submit(draft.value, pipelineId.value)) !== null;
 }
+
+useSettingsReport({ dirty, saved, save: submit });
+
+const showKeys = ref(false);
+const keysShown = computed(() => showKeys.value || draft.value.stages.some((stage) => !stage.saved));
+const keyVisible = (stage: { saved: boolean }) => !stage.saved || showKeys.value;
 </script>
 
 <template>
@@ -100,7 +108,7 @@ function submit() {
       <thead class="text-left text-muted-foreground">
         <tr class="border-b border-border">
           <th class="py-2 pr-2 font-medium">Label</th>
-          <th class="py-2 pr-2 font-medium">Key</th>
+          <th v-if="keysShown" class="py-2 pr-2 font-medium">Key</th>
           <th class="py-2 pr-2 font-medium">Kind</th>
           <th class="py-2 pr-2 font-medium">Automatic</th>
           <th class="py-2 font-medium"><span class="sr-only">Order and remove</span></th>
@@ -112,8 +120,9 @@ function submit() {
             <Input v-model="stage.label" :aria-label="`Label of stage ${index + 1}`" :placeholder="stage.key" />
             <Badge v-if="index === draft.stages.findIndex((s) => s.kind === 'open')" tone="info" class="mt-1">Start stage</Badge>
           </td>
-          <td class="py-2 pr-2">
+          <td v-if="keysShown" class="py-2 pr-2">
             <Input
+              v-if="keyVisible(stage)"
               v-model="stage.key"
               :aria-label="`Key of stage ${index + 1}`"
               :disabled="stage.saved"
@@ -143,8 +152,9 @@ function submit() {
         </tr>
       </tbody>
     </table>
-    <div>
+    <div class="flex items-center justify-between gap-3">
       <Button size="sm" @click="addStage">Add stage</Button>
+      <AdvancedToggle v-model="showKeys" label="Advanced: show stage keys" />
     </div>
     <ul v-if="warnings.length || removed.length" class="flex flex-col gap-1 text-sm">
       <li v-for="warning in warnings" :key="warning" class="text-muted-foreground">{{ warning }}</li>

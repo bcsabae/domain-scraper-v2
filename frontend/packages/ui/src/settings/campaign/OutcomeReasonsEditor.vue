@@ -8,7 +8,7 @@ import StateView from '../../parts/StateView.vue';
 import FormField from '../../parts/FormField.vue';
 import SaveBar from '../../parts/SaveBar.vue';
 import Select from '../../primitives/Select.vue';
-
+import AdvancedToggle from '../AdvancedToggle.vue';
 
 const props = defineProps<{ campaignId: string }>();
 
@@ -30,6 +30,7 @@ const addable = computed(() => {
   ];
 });
 const toAdd = ref('');
+const showKeys = ref(false);
 
 function add() {
   if (!toAdd.value) return;
@@ -41,11 +42,10 @@ function add() {
 <template>
   <StateView :loading="view.isLoading.value" :error="view.error.value">
     <div class="flex flex-col gap-4">
-      <p class="text-sm text-muted-foreground">What people are asked when they move a lead into these stages, such as the reason for a disqualification.</p>
       <p v-if="draft.length === 0" class="text-sm text-muted-foreground">No stage asks for a reason yet.</p>
       <div v-for="(row, index) in draft" :key="row.stage_key" class="flex flex-col gap-3 rounded-md border border-border p-3">
         <div class="flex items-center justify-between">
-          <span class="text-sm font-medium">{{ labelOf(row.stage_key) }} <span class="font-normal text-muted-foreground">({{ row.stage_key }})</span></span>
+          <span class="text-sm font-medium">{{ labelOf(row.stage_key) }}<span v-if="showKeys" class="font-normal text-muted-foreground"> ({{ row.stage_key }})</span></span>
           <Button size="sm" variant="ghost" @click="draft = removeItem(draft, index)">Remove reasons for {{ labelOf(row.stage_key) }}</Button>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -67,6 +67,7 @@ function add() {
       <div class="flex items-center gap-2">
         <Select v-model="toAdd" :options="addable" placeholder="Choose a stage…" class="max-w-xs" aria-label="Stage to ask a reason for" />
         <Button size="sm" :disabled="!toAdd" @click="add">Ask for a reason</Button>
+        <AdvancedToggle v-model="showKeys" label="Advanced: show stage keys" class="ml-auto" />
       </div>
       <SaveBar
         label="Save reasons"

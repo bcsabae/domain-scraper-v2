@@ -55,15 +55,3 @@ export function nodeAtPath(tree: Tree, path: readonly string[], text: string): S
   }
   return node;
 }
-
-export function firstSyntaxError(tree: Tree): { from: number; to: number } | null {
-  let found: { from: number; to: number } | null = null;
-  tree.iterate({
-    enter: (node) => {
-      if (found) return false;
-      if (node.type.isError) found = { from: node.from, to: node.to };
-      return undefined;
-    },
-  });
-  return found;
-}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useAction, useSuppressions } from '@crm/vue';
+import { useAction, useSettingsReport, useSuppressions } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import ActionButton from '../../parts/ActionButton.vue';
@@ -17,19 +17,23 @@ const list = useSuppressions(() => props.pageSize);
 const kind = ref<SuppressionKind>('email');
 const value = ref('');
 const reason = ref('');
-const attempted = ref(false);
-const problem = computed(() => (attempted.value ? suppressionProblem(kind.value, value.value) : null));
+const currentProblem = computed(() => suppressionProblem(kind.value, value.value));
+const problem = computed(() => (value.value.trim() ? currentProblem.value : null));
+const saved = ref(false);
 const add = useAction('add_suppression');
 const kindLabel = (k: string) => SUPPRESSION_KINDS.find((option) => option.value === k)?.label ?? k;
 
-async function submit() {
-  attempted.value = true;
-  if (suppressionProblem(kind.value, value.value)) return;
-  if ((await add.trigger({ p_kind: kind.value, p_value: value.value.trim(), ...(reason.value.trim() ? { p_reason: reason.value.trim() } : {}) })) === null) return;
+async function submit(): Promise<boolean> {
+  if (currentProblem.value) return false;
+  saved.value = false;
+  if ((await add.trigger({ p_kind: kind.value, p_value: value.value.trim(), ...(reason.value.trim() ? { p_reason: reason.value.trim() } : {}) })) === null) return false;
   value.value = '';
   reason.value = '';
-  attempted.value = false;
+  saved.value = true;
+  return true;
 }
+
+useSettingsReport({ dirty: () => !!value.value.trim(), saved, save: submit });
 </script>
 
 <template>
@@ -46,7 +50,14 @@ async function submit() {
           <Input v-model="reason" />
         </FormField>
       </div>
-      <SaveBar label="Add to do-not-contact" :pending="add.pending.value" :allowed="add.allowed.value" :error="add.error.value" @save="submit" />
+      <SaveBar
+        label="Add to do-not-contact"
+        :pending="add.pending.value"
+        :disabled="!!currentProblem"
+        :allowed="add.allowed.value"
+        :error="add.error.value"
+        @save="submit"
+      />
     </form>
     <StateView
       :loading="list.isLoading.value"

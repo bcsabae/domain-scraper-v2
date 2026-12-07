@@ -1,12 +1,14 @@
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import type { Json, JsonSchema } from '@crm/core';
-import { findProperty, firstSyntaxError, nodeAtPath, parseJsonTree } from './jsonLocation';
+import { findProperty, nodeAtPath, parseJsonTree } from './jsonLocation';
+import { findSyntaxError, lineAndColumn } from './jsonSyntax';
 
 export interface JsonProblem {
   readonly from: number;
   readonly to: number;
   readonly line: number;
   readonly message: string;
+  readonly text: string;
 }
 
 export interface JsonCheck {
@@ -79,12 +81,9 @@ function pathOf(error: ErrorObject): string[] {
     .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
 
-function lineAt(text: string, position: number): number {
-  return text.slice(0, position).split('\n').length;
-}
-
 function problem(text: string, from: number, to: number, message: string): JsonProblem {
-  return { from, to: Math.max(to, from), line: lineAt(text, from), message };
+  const { line } = lineAndColumn(text, from);
+  return { from, to: Math.max(to, from), line, message, text: `Line ${line}: ${message}` };
 }
 
 function schemaProblems(text: string, errors: readonly ErrorObject[]): JsonProblem[] {
@@ -109,10 +108,11 @@ function schemaProblems(text: string, errors: readonly ErrorObject[]): JsonProbl
 }
 
 function syntaxProblem(text: string): JsonProblem {
-  if (text.trim() === '') return problem(text, 0, 0, 'Enter a JSON value.');
-  const error = firstSyntaxError(parseJsonTree(text));
-  if (!error) return problem(text, text.length, text.length, 'The JSON is not complete.');
-  return problem(text, error.from, Math.min(error.to || error.from + 1, text.length), 'This is not valid JSON here.');
+  if (text.trim() === '') return { from: 0, to: 0, line: 1, message: 'Enter a JSON value.', text: 'Enter a JSON value.' };
+  const error = findSyntaxError(text) ?? { at: text.length, expected: 'valid JSON' };
+  const { line, column } = lineAndColumn(text, error.at);
+  const message = `Expected ${error.expected} at line ${line}, column ${column}.`;
+  return { from: error.at, to: Math.min(error.at + 1, text.length), line, message, text: message };
 }
 
 export function checkJson(text: string, schema: JsonSchema): JsonCheck {
