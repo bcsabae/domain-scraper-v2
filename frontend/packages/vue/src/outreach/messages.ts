@@ -1,7 +1,8 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import { asObject, type Filter, type Order, type ViewRow } from '@crm/core';
+import { asObject, fetchView, type Filter, type Order, type ViewRow } from '@crm/core';
+import { useCrmQuery } from '../useCrmQuery';
 import { useLatestJobs } from '../useLatestJobs';
-import { useCappedView, usePagedView } from '../useView';
+import { useCappedView, usePagedView, type PagedSpec } from '../useView';
 
 export const MESSAGE_STATES = ['drafts', 'follow_ups', 'queued', 'sent', 'replies', 'failed'] as const;
 
@@ -25,6 +26,7 @@ export const MESSAGE_COLUMNS = [
   'sent_at',
   'created_at',
   'step_id',
+  'template_id',
 ] as const;
 
 export type MessageRow = Pick<ViewRow<'inbox'>, (typeof MESSAGE_COLUMNS)[number]>;
@@ -76,11 +78,7 @@ export function followUpStepIds(steps: readonly StepRow[]): string[] {
   return steps.filter((s) => s.position > (first.get(s.campaign_id) ?? s.position)).map((s) => s.id);
 }
 
-export function useMessageQueue(
-  state: MaybeRefOrGetter<MessageState>,
-  campaignId: MaybeRefOrGetter<string | null | undefined> = null,
-  options: { readonly pageSize?: MaybeRefOrGetter<number> } = {},
-) {
+function useFollowUpSteps(campaignId: MaybeRefOrGetter<string | null | undefined>) {
   const steps = useCappedView('sequence_steps', () => ({
     columns: ['id', 'campaign_id', 'position'] as const,
     filters: [
@@ -88,33 +86,71 @@ export function useMessageQueue(
       ...(toValue(campaignId) ? [{ column: 'campaign_id', op: 'eq', value: toValue(campaignId) } as const] : []),
     ],
   }));
-  const followUps = computed(() => followUpStepIds(steps.rows.value));
-  const stepsReady = computed(() => !steps.isLoading.value);
-  const query = computed(() => messageStateQuery(toValue(state), followUps.value));
-  const messages = usePagedView(
-    'inbox',
-    () => {
-      const campaign = toValue(campaignId);
-      return {
-        columns: MESSAGE_COLUMNS,
-        filters: [...query.value.filters, ...(campaign ? [{ column: 'campaign_id', op: 'eq', value: campaign } as const] : [])],
-        ...(query.value.anyOf ? { anyOf: query.value.anyOf } : {}),
-        order: query.value.order,
-      };
-    },
-    {
-      enabled: () => stepsReady.value && !(toValue(state) === 'follow_ups' && followUps.value.length === 0),
-      ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
-    },
-  );
-  const noFollowUpSteps = computed(() => toValue(state) === 'follow_ups' && stepsReady.value && followUps.value.length === 0);
+  return {
+    steps,
+    ids: computed(() => followUpStepIds(steps.rows.value)),
+    ready: computed(() => !steps.isLoading.value),
+  };
+}
+
+function hasNoFollowUpSteps(state: MessageState, followUps: readonly string[]): boolean {
+  return state === 'follow_ups' && followUps.length === 0;
+}
+
+function inboxSpec(state: MessageState, followUps: readonly string[], campaignId: string | null | undefined): PagedSpec<'inbox', (typeof MESSAGE_COLUMNS)[number]> {
+  const query = messageStateQuery(state, followUps);
+  return {
+    columns: MESSAGE_COLUMNS,
+    filters: [...query.filters, ...(campaignId ? [{ column: 'campaign_id', op: 'eq', value: campaignId } as const] : [])],
+    ...(query.anyOf ? { anyOf: query.anyOf } : {}),
+    order: query.order,
+  };
+}
+
+export function useMessageQueue(
+  state: MaybeRefOrGetter<MessageState>,
+  campaignId: MaybeRefOrGetter<string | null | undefined> = null,
+  options: { readonly pageSize?: MaybeRefOrGetter<number> } = {},
+) {
+  const followUps = useFollowUpSteps(campaignId);
+  const messages = usePagedView('inbox', () => inboxSpec(toValue(state), followUps.ids.value, toValue(campaignId)), {
+    enabled: () => followUps.ready.value && !hasNoFollowUpSteps(toValue(state), followUps.ids.value),
+    ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
+  });
+  const noFollowUpSteps = computed(() => followUps.ready.value && hasNoFollowUpSteps(toValue(state), followUps.ids.value));
   return {
     ...messages,
     rows: computed(() => (noFollowUpSteps.value ? [] : messages.rows.value)),
-    isLoading: computed(() => steps.isLoading.value || (!noFollowUpSteps.value && messages.isLoading.value)),
-    error: computed(() => steps.error.value ?? messages.error.value),
-    stepsTruncated: steps.truncated,
-    stepTotal: steps.total,
+    isLoading: computed(() => followUps.steps.isLoading.value || (!noFollowUpSteps.value && messages.isLoading.value)),
+    error: computed(() => followUps.steps.error.value ?? messages.error.value),
+    stepsTruncated: followUps.steps.truncated,
+    stepTotal: followUps.steps.total,
+  };
+}
+
+export type MessageCounts = Readonly<Record<MessageState, number | null>>;
+
+export function useMessageCounts(campaignId: MaybeRefOrGetter<string | null | undefined> = null) {
+  const followUps = useFollowUpSteps(campaignId);
+  const query = useCrmQuery({
+    key: () => ['message-counts', toValue(campaignId) ?? null, followUps.ids.value],
+    fn: async ({ client }) => {
+      const totals = await Promise.all(
+        MESSAGE_STATES.map(async (state) => {
+          if (hasNoFollowUpSteps(state, followUps.ids.value)) return [state, 0] as const;
+          const { columns: _columns, order: _order, ...spec } = inboxSpec(state, followUps.ids.value, toValue(campaignId));
+          const page = await fetchView(client, { ...spec, view: 'inbox', columns: ['id'], page: { index: 0, size: 1 }, count: 'exact' });
+          return [state, page.total] as const;
+        }),
+      );
+      return Object.fromEntries(totals) as MessageCounts;
+    },
+    invalidatedBy: ['inbox', 'sequence_steps'],
+    enabled: followUps.ready,
+  });
+  return {
+    counts: computed<MessageCounts | null>(() => query.data.value ?? null),
+    error: query.error,
   };
 }
 
@@ -170,6 +206,18 @@ export function parseScheduleInput(local: string, now: Date = new Date()): Sched
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return { ok: false, problem: 'missing' };
   if (date.getTime() <= now.getTime()) return { ok: false, problem: 'past' };
   return { ok: true, sendAt: date.toISOString() };
+}
+
+const WORKING_MORNING_HOUR = 9;
+
+function twoDigits(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+export function nextWorkingMorning(now: Date = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, WORKING_MORNING_HOUR, 0);
+  while (day.getDay() === 0 || day.getDay() === 6) day.setDate(day.getDate() + 1);
+  return `${day.getFullYear()}-${twoDigits(day.getMonth() + 1)}-${twoDigits(day.getDate())}T${twoDigits(WORKING_MORNING_HOUR)}:00`;
 }
 
 export function missingPlaceholders(details: string): string[] {

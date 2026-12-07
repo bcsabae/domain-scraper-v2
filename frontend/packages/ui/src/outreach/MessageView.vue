@@ -6,7 +6,7 @@ import { formatDateTime, jobErrorText } from '../parts/format';
 import StateView from '../parts/StateView.vue';
 import SendChoices from './SendChoices.vue';
 import DraftMessageButton from './DraftMessageButton.vue';
-import { deliveryLabel, messageStatusLook } from './messageStatus';
+import { deliveryLabel, messageStatusLook, templateVersionLabel } from './messageStatus';
 
 const props = defineProps<{ messageId: string | null | undefined; now?: () => Date }>();
 const emit = defineEmits<{ done: [] }>();
@@ -18,6 +18,8 @@ const failed = computed(() => row.value?.status === 'failed');
 const sendJob = useSendJob(() => props.messageId, { enabled: failed });
 const failure = computed(() => jobErrorText(sendJob.latest.value?.last_error));
 const delivery = computed(() => deliveryLabel(row.value?.delivery));
+const template = useRow('templates', () => row.value?.template_id);
+const templateLabel = computed(() => (template.row.value ? templateVersionLabel(template.row.value) : null));
 const when = computed(() => {
   const m = row.value;
   if (!m) return null;
@@ -38,13 +40,17 @@ const when = computed(() => {
             <span v-if="when" class="text-xs text-muted-foreground">{{ when }}</span>
           </div>
           <h3 class="text-base font-semibold">{{ row.subject || '(no subject)' }}</h3>
-          <dl class="grid grid-cols-[4rem_1fr] gap-x-2 text-sm">
+          <dl class="grid grid-cols-[5rem_1fr] gap-x-2 text-sm">
             <dt class="text-muted-foreground">To</dt>
             <dd>{{ [row.contact_name, row.to_email].filter(Boolean).join(' · ') || '—' }}</dd>
             <dt class="text-muted-foreground">From</dt>
             <dd>{{ row.sender_email ?? '—' }}</dd>
             <dt class="text-muted-foreground">Lead</dt>
             <dd>{{ row.company_name ?? '—' }}</dd>
+            <template v-if="templateLabel">
+              <dt class="text-muted-foreground">Template</dt>
+              <dd>{{ templateLabel }}</dd>
+            </template>
           </dl>
         </header>
         <div class="max-h-[28rem] overflow-auto rounded-md bg-muted p-3 text-sm whitespace-pre-wrap">{{ row.body ?? '' }}</div>

@@ -134,9 +134,9 @@ describe('timeline, deals and maps', () => {
     ];
     const deal = (id: string, stage: string, value: number | null) => ({ id, name: id, company_id: 'c', company_name: 'C', stage_key: stage, stage_label: stage, value, currency: null, expected_close: null, pipeline_id: 'p' });
     const columns = dealColumns(stages, [deal('d1', 'proposal', 100), deal('d2', 'negotiation', null), deal('d3', 'proposal', 50)]);
-    expect(columns.map((c) => [c.stage.key, c.deals.map((d) => d.id), c.total])).toEqual([
-      ['proposal', ['d1', 'd3'], 150],
-      ['negotiation', ['d2'], 0],
+    expect(columns.map((c) => [c.stage.key, c.deals.map((d) => d.id), c.totals])).toEqual([
+      ['proposal', ['d1', 'd3'], [{ currency: null, value: 150 }]],
+      ['negotiation', ['d2'], []],
     ]);
   });
 

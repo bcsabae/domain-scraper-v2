@@ -61,17 +61,20 @@ export { useReviewSession, type ReviewOutcome, type ReviewOutcomes, type ReviewS
 export { useSignedScreenshots } from './review/useSignedScreenshots';
 export { useUnsavedGuard, type UnsavedSource } from './review/useUnsavedGuard';
 
-export { useDealBoard, type DealCard, type DealColumn, type DealStage } from './outreach/deals';
+export { dealTotals, useDealBoard, type DealCard, type DealColumn, type DealStage, type DealTotal } from './outreach/deals';
 export {
   approveMode,
   MESSAGE_STATES,
   missingPlaceholders,
+  nextWorkingMorning,
   parseScheduleInput,
   sendChoices,
+  useMessageCounts,
   useMessageQueue,
   useSendJob,
   type ApproveKind,
   type ApproveMode,
+  type MessageCounts,
   type MessageRow,
   type MessageState,
   type ScheduleInput,
