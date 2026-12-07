@@ -3,6 +3,7 @@ export type { SessionStore } from './sessionStore';
 export { useCrmQuery, type CrmQueryContext, type CrmQueryOptions } from './useCrmQuery';
 export { useCappedView, usePagedView, useRow, useView, type CappedSpec, type PagedSpec, type ViewOptions, type ViewSpec } from './useView';
 export { useJob } from './useJob';
+export { useNotices, type Notice, type NoticeAction, type NoticeInput, type NoticeTone } from './notices';
 export { useLatestJobs, type LatestJobsOptions } from './useLatestJobs';
 export { combineReads, type Read } from './combineReads';
 export { useAction, type ActionOptions } from './useAction';

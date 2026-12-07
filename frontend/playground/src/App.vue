@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useSession } from '@crm/vue';
 import { computed } from 'vue';
-import { Button, Select, StateView } from '@crm/ui';
+import { Button, Select, StateView, NoticeHost } from '@crm/ui';
 import SignIn from './SignIn.vue';
 import WorkspacePicker from './WorkspacePicker.vue';
 
@@ -31,5 +31,6 @@ const workspaceId = computed({ get: () => session.workspace?.id ?? '', set: (id:
     <main class="mx-auto max-w-5xl px-6 py-6">
       <RouterView />
     </main>
+    <NoticeHost />
   </div>
 </template>

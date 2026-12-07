@@ -43,6 +43,7 @@ exports[`the public API of @crm/ui > exports exactly these names, so a new expor
   "MessageList",
   "MessageReview",
   "MessageView",
+  "NoticeHost",
   "OutcomeActions",
   "OutcomeReasonsEditor",
   "PresetPicker",

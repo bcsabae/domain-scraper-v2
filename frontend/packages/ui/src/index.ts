@@ -17,6 +17,7 @@ export { default as FormField } from './parts/FormField.vue';
 export { default as ReasonDialog } from './parts/ReasonDialog.vue';
 export { default as RecordPicker } from './parts/RecordPicker.vue';
 export { default as SaveBar } from './parts/SaveBar.vue';
+export { default as NoticeHost } from './parts/NoticeHost.vue';
 export { default as StateView } from './parts/StateView.vue';
 export { default as StatusChip } from './parts/StatusChip.vue';
 export { default as TruncatedNotice } from './parts/TruncatedNotice.vue';

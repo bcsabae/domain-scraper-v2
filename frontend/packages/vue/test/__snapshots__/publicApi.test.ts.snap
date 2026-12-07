@@ -98,6 +98,7 @@ exports[`the public API of @crm/vue > exports exactly these names, so a new expo
   "useLeadPreview",
   "useMapsSearch",
   "useMessageQueue",
+  "useNotices",
   "useOutcomeReasonsEditor",
   "usePagedView",
   "usePipelineSave",
