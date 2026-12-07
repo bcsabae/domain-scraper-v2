@@ -15,6 +15,12 @@ export interface ReasonRequest {
   readonly reason: OutcomeReason;
 }
 
+export interface StageMoveTarget {
+  readonly enrollmentId: string;
+  readonly stageKey: string;
+  readonly reason?: string | null;
+}
+
 interface Waiting extends ReasonRequest {
   readonly settle: (moved: boolean) => void;
 }
@@ -79,6 +85,7 @@ export function useStageMove(campaignId: MaybeRefOrGetter<string | null | undefi
     reset: single.reset,
     moveMany: (enrollmentIds: readonly string[], stageKey: string, reason?: string | null) =>
       bulk.run(enrollmentIds.map((id) => stageMoveArgs(id, stageKey, reason))),
+    moveEach: (targets: readonly StageMoveTarget[]) => bulk.run(targets.map((target) => stageMoveArgs(target.enrollmentId, target.stageKey, target.reason))),
     bulk,
   };
 }

@@ -18,6 +18,7 @@ describe('one outcome flow', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Move to stage' })).toBeTruthy());
     await new Promise((resolve) => setTimeout(resolve, 0));
     await fireEvent.update(screen.getByRole('combobox', { name: 'Move to stage' }), 'disqualified');
+    await fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Why not this lead?')).toBeTruthy();
     expect(calls).toEqual([]);
@@ -32,6 +33,7 @@ describe('one outcome flow', () => {
     const { emitted } = render(StagePicker, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', stages: STAGES, currentKey: 'strong' }, global: { plugins: [crm] } });
     await new Promise((resolve) => setTimeout(resolve, 0));
     await fireEvent.update(screen.getByRole('combobox', { name: 'Move to stage' }), 'disqualified');
+    await fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     const dialog = await screen.findByRole('dialog');
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

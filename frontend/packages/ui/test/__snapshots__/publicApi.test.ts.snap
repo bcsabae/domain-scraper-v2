@@ -10,6 +10,7 @@ exports[`the public API of @crm/ui > exports exactly these names, so a new expor
   "BulkActionBar",
   "Button",
   "CampaignForm",
+  "CellText",
   "CloseDealDialog",
   "ColumnChooser",
   "CompanyData",

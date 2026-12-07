@@ -1,7 +1,7 @@
 import type { BadgeTone } from '../primitives/Badge.vue';
 
-export function stageTone(kind: string, automatic: boolean): BadgeTone {
-  if (kind === 'won') return 'success';
-  if (kind === 'lost') return automatic ? 'neutral' : 'danger';
-  return automatic ? 'info' : 'warning';
+const KIND_TONES: Readonly<Record<string, BadgeTone>> = { open: 'info', won: 'success', lost: 'danger' };
+
+export function stageTone(kind: string): BadgeTone {
+  return KIND_TONES[kind] ?? 'neutral';
 }

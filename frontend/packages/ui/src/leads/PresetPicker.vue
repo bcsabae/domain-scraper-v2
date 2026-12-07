@@ -11,9 +11,9 @@ import { describeSort } from './leadColumns';
 
 const columns = defineModel<readonly string[]>('columns', { required: true });
 const sort = defineModel<string>('sort', { required: true });
-const props = defineProps<{ campaignId: string }>();
+const props = defineProps<{ campaignId: string; tableId?: string | null }>();
 
-const presets = useLeadPresets(() => props.campaignId);
+const presets = useLeadPresets(() => props.campaignId, () => props.tableId);
 const active = ref('');
 const naming = ref(false);
 const name = ref('');
@@ -30,7 +30,7 @@ const options = computed(() =>
 const chosen = computed({ get: () => active.value, set: apply });
 
 watch(
-  () => props.campaignId,
+  () => [props.campaignId, props.tableId],
   () => {
     active.value = '';
   },
@@ -64,7 +64,9 @@ function save() {
 }
 
 function remove() {
-  presets.remove(active.value).then(
+  const preset = activePreset.value;
+  if (!preset) return;
+  presets.remove(preset).then(
     () => {
       active.value = '';
       deleting.value = false;
@@ -76,10 +78,10 @@ function remove() {
 
 <template>
   <div class="flex items-center gap-2">
-    <Select v-model="chosen" :options="options" :placeholder="options.length ? 'Presets…' : 'No presets yet'" size="sm" class="w-auto" aria-label="Column preset" />
+    <Select v-model="chosen" :options="options" :placeholder="options.length ? 'Presets…' : 'No presets yet'" size="sm" class="w-56" aria-label="Column preset" />
     <template v-if="presets.allowed.value">
       <Button size="sm" :disabled="!presets.ready.value" @click="naming = true">Save preset</Button>
-      <Button v-if="activePreset" size="sm" variant="ghost" @click="deleting = true">Delete preset</Button>
+      <Button size="sm" :disabled="!activePreset" :title="activePreset ? undefined : 'Choose a preset to delete it'" @click="deleting = true">Delete preset</Button>
     </template>
     <ActionError v-if="!naming && !deleting" :error="presets.saveError.value" />
     <Dialog v-model:open="naming" title="Save column preset" description="Saves the shown columns and the sort for everyone working on this campaign.">

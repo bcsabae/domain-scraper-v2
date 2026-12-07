@@ -25,6 +25,7 @@ function retry() {
   <span class="inline-flex flex-col gap-1">
     <StatusChip
       label="Crawl"
+      :show-label="false"
       :status="state.status"
       :error="jobErrorText(state.error)"
       :retryable="!!row.company_id && queue.allowed.value"

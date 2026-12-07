@@ -1,7 +1,7 @@
 import { asObject, type Json } from '@crm/core';
 import { parseSort, type BoardColumn, type BoardRow, type FieldDefinition } from '@crm/vue';
 
-export type LeadCellKind = 'text' | 'contact' | 'stage' | 'crawl' | 'enrichments' | 'datetime' | 'field' | 'custom';
+export type LeadCellKind = 'text' | 'contact' | 'stage' | 'move' | 'crawl' | 'enrichments' | 'datetime' | 'field' | 'custom';
 
 export type TextColumn = 'company_name' | 'domain' | 'outcome_reason';
 export type DateTimeColumn = 'next_action_at' | 'updated_at' | 'created_at';
@@ -15,7 +15,7 @@ interface ColumnBase {
 export type LeadColumn =
   | (ColumnBase & { readonly kind: 'text'; readonly source: TextColumn })
   | (ColumnBase & { readonly kind: 'datetime'; readonly source: DateTimeColumn })
-  | (ColumnBase & { readonly kind: 'contact' | 'stage' | 'crawl' | 'enrichments' | 'custom' })
+  | (ColumnBase & { readonly kind: 'contact' | 'stage' | 'move' | 'crawl' | 'enrichments' | 'custom' })
   | (ColumnBase & { readonly kind: 'field'; readonly source: 'company_attributes' | 'attributes'; readonly definition: FieldDefinition });
 
 export interface CustomColumn {
@@ -28,6 +28,7 @@ export const BUILT_IN_LEAD_COLUMNS: readonly LeadColumn[] = [
   { id: 'domain', label: 'Domain', kind: 'text', source: 'domain', sort: 'domain' },
   { id: 'contact', label: 'Contact', kind: 'contact', sort: 'contact_name' },
   { id: 'stage', label: 'Stage', kind: 'stage', sort: 'stage_position' },
+  { id: 'stage_move', label: 'Move stage', kind: 'move', sort: 'stage_position' },
   { id: 'crawl', label: 'Crawl', kind: 'crawl', sort: 'crawl_status' },
   { id: 'enrichments', label: 'Enrichments', kind: 'enrichments' },
   { id: 'outcome_reason', label: 'Reason', kind: 'text', source: 'outcome_reason', sort: 'outcome_reason' },
@@ -56,6 +57,8 @@ export function pickColumns(ids: readonly string[], available: readonly LeadColu
     return column ? [column] : [];
   });
 }
+
+export const INTERACTIVE_KINDS: ReadonlySet<LeadCellKind> = new Set(['move', 'crawl', 'enrichments']);
 
 export function fieldValue(row: Pick<BoardRow, 'company_attributes' | 'attributes'>, column: Extract<LeadColumn, { kind: 'field' }>): Json | undefined {
   return asObject(row[column.source])[column.definition.key ?? ''];

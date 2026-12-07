@@ -3,7 +3,7 @@ import type { ViewRow } from '@crm/core';
 import { crawlState, enrichmentStates, isInProgressStage, isTriageStage, parseSort, selectStages, stageKeys, sumCounts, toggleSort } from '../../src';
 import { boardFilters, boardOrder, formatSort } from '../../src/campaign/board';
 import { parseStageCounts } from '../../src/campaign/useCampaignStages';
-import { readPresets, withoutPreset, withPreset } from '../../src/leads/presets';
+import { presetsForTable, readPresets, withoutPreset, withPreset } from '../../src/leads/presets';
 import { withStartStage } from '../../src/pipeline';
 
 const stage = (key: string, position: number, kind: string, isAutomatic = false): ViewRow<'stages'> => ({
@@ -110,6 +110,34 @@ describe('presets', () => {
 
   it('removes a preset', () => {
     expect(withoutPreset(view.presets, 'A')).toEqual([]);
+  });
+
+  describe('per table', () => {
+    const stored = [
+      { name: 'Shared', columns: ['a'] },
+      { name: 'Mine', columns: ['b'], table: 'triage' },
+      { name: 'Theirs', columns: ['c'], table: 'in_progress' },
+      { name: 'Shared', columns: ['d'], table: 'triage' },
+    ];
+
+    it('reads the table id and keeps old entries without one', () => {
+      expect(readPresets({ presets: stored })).toEqual(stored);
+      expect(readPresets({ presets: [{ name: 'X', columns: [], table: '' }] })).toEqual([{ name: 'X', columns: [] }]);
+    });
+
+    it('shows a table its own presets and the shared ones, its own winning on a name clash', () => {
+      const presets = readPresets({ presets: stored });
+      expect(presetsForTable(presets, 'triage').map((p) => p.columns)).toEqual([['b'], ['d']]);
+      expect(presetsForTable(presets, 'in_progress').map((p) => p.name)).toEqual(['Shared', 'Theirs']);
+      expect(presetsForTable(presets, null).map((p) => p.name)).toEqual(['Shared']);
+    });
+
+    it('replaces and removes only within the same table', () => {
+      expect(withPreset(stored, { name: 'Mine', columns: ['z'], table: 'in_progress' })).toEqual([...stored, { name: 'Mine', columns: ['z'], table: 'in_progress' }]);
+      expect(withPreset(stored, { name: 'Mine', columns: ['z'], table: 'triage' })).toEqual([stored[0], stored[2], stored[3], { name: 'Mine', columns: ['z'], table: 'triage' }]);
+      expect(withoutPreset(stored, 'Shared', 'triage')).toEqual([stored[0], stored[1], stored[2]]);
+      expect(withoutPreset(stored, 'Shared')).toEqual([stored[1], stored[2], stored[3]]);
+    });
   });
 });
 
