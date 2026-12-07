@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { OutcomeReasonsEditor, outcomeReasonsValue, readOutcomeReasons } from '../../src';
+import { outcomeReasonsValue, readOutcomeReasons } from '@crm/vue';
+import { OutcomeReasonsEditor } from '../../src';
 import { ids, renderWith, views } from './fixtures';
 
 const stages = {

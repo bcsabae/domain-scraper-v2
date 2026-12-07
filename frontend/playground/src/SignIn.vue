@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { toCrmError, type CrmError } from '@crm/core';
 import { useSession } from '@crm/vue';
-import { Button, Input } from '@crm/ui';
+import { ActionError, Button, Input } from '@crm/ui';
 
 const session = useSession();
 const email = ref('');
@@ -29,7 +29,7 @@ async function submit() {
       <h1 class="text-lg font-semibold">Sign in</h1>
       <label class="flex flex-col gap-1 text-sm">Email<Input v-model="email" type="email" autocomplete="username" /></label>
       <label class="flex flex-col gap-1 text-sm">Password<Input v-model="password" type="password" autocomplete="current-password" /></label>
-      <p v-if="error" class="text-sm text-danger" role="alert">{{ error.userMessage }}</p>
+      <ActionError :error="error" variant="block" />
       <Button type="submit" variant="primary" :pending="pending">Sign in</Button>
     </form>
   </div>

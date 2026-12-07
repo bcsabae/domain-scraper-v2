@@ -22,7 +22,7 @@ describe('useDraft', () => {
   it('starts over when the identity changes', async () => {
     const id = ref('1');
     const source = ref({ name: 'A' });
-    const { draft, reset } = useDraft(source, (s) => ({ ...s }), id);
+    const { draft, reset } = useDraft(source, (s) => ({ ...s }), { identity: id });
     draft.value.name = 'Mine';
     id.value = '2';
     await nextTick();
@@ -61,5 +61,18 @@ describe('groupTemplates', () => {
       ['a', [2, 1], 2],
       ['b', [1], 1],
     ]);
+  });
+
+  it('rebases a draft key by key when asked to', async () => {
+    const source = ref({ a: 1, b: 1 });
+    const keepEdited = (draft: { a: number; b: number }, previous: { a: number; b: number }, next: { a: number; b: number }) => ({
+      a: draft.a === previous.a ? next.a : draft.a,
+      b: draft.b === previous.b ? next.b : draft.b,
+    });
+    const { draft } = useDraft(source, (s) => ({ ...s }), { rebase: keepEdited });
+    draft.value.a = 5;
+    source.value = { a: 2, b: 2 };
+    await nextTick();
+    expect(draft.value).toEqual({ a: 5, b: 2 });
   });
 });

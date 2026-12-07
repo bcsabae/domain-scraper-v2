@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { asArray, asObject, asText, contactCandidates, useAction, useLatestCrawl, useRow, type ContactCandidate } from '@crm/vue';
+import { asArray, asObject, asText } from '@crm/core';
+import { combineReads, contactCandidates, useAction, useLatestCrawl, useRow, type ContactCandidate } from '@crm/vue';
 import Badge from '../primitives/Badge.vue';
 import Button from '../primitives/Button.vue';
+import ActionError from '../parts/ActionError.vue';
 import StateView from '../parts/StateView.vue';
 
 const props = withDefaults(
@@ -20,6 +22,7 @@ const crawl = useLatestCrawl(() => props.companyId);
 const pick = useAction('pick_contact');
 const setPrimary = useAction('set_primary_contact');
 const showAll = ref(false);
+const reads = combineReads(company, crawl);
 const pickingKey = ref<string | null>(null);
 
 const ownDomains = computed(() =>
@@ -82,11 +85,11 @@ async function choose(candidate: ContactCandidate) {
       </button>
     </header>
     <StateView
-      :loading="company.isLoading.value || crawl.isLoading.value"
-      :error="company.error.value ?? crawl.error.value"
+      :loading="reads.isLoading.value"
+      :error="reads.error.value"
       :empty="visible.length === 0"
       :empty-text="hiddenCount > 0 ? 'Only likely noise was found. Use Show all to see it.' : 'No email or phone found yet.'"
-      @retry="company.refetch(); crawl.refetch()"
+      @retry="reads.refetch()"
     >
       <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
         <li
@@ -121,6 +124,6 @@ async function choose(candidate: ContactCandidate) {
         </li>
       </ul>
     </StateView>
-    <p v-if="error" class="text-xs text-danger" role="alert">{{ error.userMessage }}</p>
+    <ActionError :error="error" />
   </section>
 </template>

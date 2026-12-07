@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { EnricherEditor, enricherToDraft, enricherValues, ScrapeProfileEditor, SignalEditor, WebhookEditor, workspaceSettingsChange, WorkspaceSettingsEditor } from '../../src';
+import { enricherToDraft, enricherValues, workspaceSettingsChange } from '@crm/vue';
+import { EnricherEditor, ScrapeProfileEditor, SignalEditor, WebhookEditor, WorkspaceSettingsEditor } from '../../src';
 import { editorText, ids, refuse, renderWith, typeInto } from './fixtures';
 
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
@@ -170,7 +171,8 @@ describe('SignalEditor', () => {
       { name: 'backfill_signal', body: { p_signal_id: ids.signal } },
     ]);
     expect(screen.getByLabelText('Backfill jobs').textContent).toContain('Done');
-    expect(screen.getByText('raw_file_not_found')).toBeTruthy();
+    expect(screen.queryByText('raw_file_not_found')).toBeNull();
+    expect(screen.getByText(/failed for a reason the app cannot show/)).toBeTruthy();
   });
 });
 

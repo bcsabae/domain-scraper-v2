@@ -1,25 +1,17 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { useAction } from '../useAction';
 import { useJob } from '../useJob';
-import { useView } from '../useView';
+import { useLatestJobs } from '../useLatestJobs';
 
 export function useEnricherRun(enricherId: MaybeRefOrGetter<string | null | undefined>, companyId: MaybeRefOrGetter<string | null | undefined>) {
-  const latest = useView(
-    'jobs',
-    () => ({
-      columns: ['id', 'status', 'last_error', 'updated_at'] as const,
-      filters: [
-        { column: 'enricher_id', op: 'eq', value: toValue(enricherId) },
-        { column: 'company_id', op: 'eq', value: toValue(companyId) },
-      ],
-      order: [{ column: 'created_at', ascending: false }],
-      page: { index: 0, size: 1 },
-      count: null,
-    }),
+  const latest = useLatestJobs(
+    () => [
+      { column: 'enricher_id', op: 'eq', value: toValue(enricherId) },
+      { column: 'company_id', op: 'eq', value: toValue(companyId) },
+    ],
     { enabled: () => !!toValue(enricherId) && !!toValue(companyId) },
   );
-  const latestId = computed(() => latest.rows.value[0]?.id ?? null);
-  const job = useJob(latestId);
+  const job = useJob(() => latest.latest.value?.id ?? null);
   const queued = ref<number | null>(null);
   const action = useAction('run_enricher', {
     onSuccess: (count) => {
@@ -38,13 +30,14 @@ export function useEnricherRun(enricherId: MaybeRefOrGetter<string | null | unde
 
   return {
     run,
+    trigger: () => run().catch(() => null),
     pending: action.pending,
     error: action.error,
     allowed: action.allowed,
     queued: computed(() => queued.value),
     nothingQueued: computed(() => queued.value === 0),
-    status: computed(() => job.status.value ?? latest.rows.value[0]?.status ?? null),
-    lastError: computed(() => job.lastError.value ?? latest.rows.value[0]?.last_error ?? null),
+    status: computed(() => job.status.value ?? latest.latest.value?.status ?? null),
+    lastError: computed(() => job.lastError.value ?? latest.latest.value?.last_error ?? null),
     finished: job.finished,
   };
 }

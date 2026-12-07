@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useSenderIdentities } from '@crm/vue';
-import SelectInput from '../parts/SelectInput.vue';
+import Select from '../../primitives/Select.vue';
 
 defineOptions({ inheritAttrs: false });
 const model = defineModel<string>({ required: true });
@@ -25,7 +25,7 @@ const warning = computed(() => {
 
 <template>
   <div class="flex flex-col gap-1">
-    <SelectInput
+    <Select
       v-model="model"
       :options="options"
       :invalid="invalid"

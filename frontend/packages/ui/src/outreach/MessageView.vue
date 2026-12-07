@@ -2,10 +2,11 @@
 import { computed } from 'vue';
 import { useRow, useSendJob } from '@crm/vue';
 import Badge from '../primitives/Badge.vue';
+import { formatDateTime, jobErrorText } from '../parts/format';
 import StateView from '../parts/StateView.vue';
 import SendChoices from './SendChoices.vue';
 import DraftMessageButton from './DraftMessageButton.vue';
-import { deliveryLabel, failureText, formatWhen, messageStatusLook } from './messageStatus';
+import { deliveryLabel, messageStatusLook } from './messageStatus';
 
 const props = defineProps<{ messageId: string | null | undefined; now?: () => Date }>();
 const emit = defineEmits<{ done: [] }>();
@@ -15,14 +16,14 @@ const row = computed(() => message.row.value);
 const look = computed(() => (row.value ? messageStatusLook(row.value.status) : null));
 const failed = computed(() => row.value?.status === 'failed');
 const sendJob = useSendJob(() => props.messageId, { enabled: failed });
-const failure = computed(() => failureText(sendJob.job.value?.last_error));
+const failure = computed(() => jobErrorText(sendJob.latest.value?.last_error));
 const delivery = computed(() => deliveryLabel(row.value?.delivery));
 const when = computed(() => {
   const m = row.value;
   if (!m) return null;
-  if (m.status === 'scheduled') return formatWhen(m.scheduled_at) ? `Goes out ${formatWhen(m.scheduled_at)}` : null;
-  if (m.sent_at) return `${m.direction === 'in' ? 'Received' : 'Sent'} ${formatWhen(m.sent_at)}`;
-  return `Created ${formatWhen(m.created_at)}`;
+  if (m.status === 'scheduled') return formatDateTime(m.scheduled_at) ? `Goes out ${formatDateTime(m.scheduled_at)}` : null;
+  if (m.sent_at) return `${m.direction === 'in' ? 'Received' : 'Sent'} ${formatDateTime(m.sent_at)}`;
+  return `Created ${formatDateTime(m.created_at)}`;
 });
 </script>
 

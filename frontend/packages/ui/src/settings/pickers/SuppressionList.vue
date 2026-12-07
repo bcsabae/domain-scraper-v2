@@ -5,9 +5,10 @@ import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import ActionButton from '../../parts/ActionButton.vue';
 import StateView from '../../parts/StateView.vue';
-import FormField from '../parts/FormField.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
+import { formatDate } from '../../parts/format';
+import FormField from '../../parts/FormField.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
 import { SUPPRESSION_KINDS, suppressionProblem, type SuppressionKind } from './suppressionInput';
 
 const props = withDefaults(defineProps<{ pageSize?: number }>(), { pageSize: 25 });
@@ -24,14 +25,10 @@ const kindLabel = (k: string) => SUPPRESSION_KINDS.find((option) => option.value
 async function submit() {
   attempted.value = true;
   if (suppressionProblem(kind.value, value.value)) return;
-  try {
-    await add.run({ p_kind: kind.value, p_value: value.value.trim(), ...(reason.value.trim() ? { p_reason: reason.value.trim() } : {}) });
-    value.value = '';
-    reason.value = '';
-    attempted.value = false;
-  } catch {
-    return;
-  }
+  if ((await add.trigger({ p_kind: kind.value, p_value: value.value.trim(), ...(reason.value.trim() ? { p_reason: reason.value.trim() } : {}) })) === null) return;
+  value.value = '';
+  reason.value = '';
+  attempted.value = false;
 }
 </script>
 
@@ -40,7 +37,7 @@ async function submit() {
     <form class="flex flex-col gap-3" novalidate @submit.prevent="submit">
       <div class="grid grid-cols-[12rem_1fr_1fr] gap-3">
         <FormField label="Kind">
-          <SelectInput v-model="kind" :options="SUPPRESSION_KINDS" />
+          <Select v-model="kind" :options="SUPPRESSION_KINDS" />
         </FormField>
         <FormField label="Value" :error="problem">
           <Input v-model="value" :invalid="!!problem" />
@@ -73,7 +70,7 @@ async function submit() {
             <td class="py-2 pr-2">{{ kindLabel(entry.kind) }}</td>
             <td class="py-2 pr-2 font-medium">{{ entry.value }}</td>
             <td class="py-2 pr-2 text-muted-foreground">{{ entry.reason ?? '—' }}</td>
-            <td class="py-2 pr-2 text-muted-foreground">{{ new Date(entry.created_at).toLocaleDateString() }}</td>
+            <td class="py-2 pr-2 text-muted-foreground">{{ formatDate(entry.created_at) }}</td>
             <td class="py-2 text-right">
               <ActionButton
                 action="remove_suppression"

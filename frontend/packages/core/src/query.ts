@@ -3,16 +3,20 @@ import { forWorkspace, type CrmClient } from './client';
 import { withAuthRetry } from './authRetry';
 import { CrmError, toCrmError } from './errors';
 
-export type FilterOp = 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in' | 'is' | 'ilike';
+export type FilterOp = 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in' | 'not_in' | 'is' | 'ilike';
 
-export interface Filter {
-  readonly column: string;
+export type FilterColumn<V extends ViewName> = ViewColumn<V> | `${ViewColumn<V>}->>${string}`;
+
+interface ColumnFilter<C extends string> {
+  readonly column: C;
   readonly op: FilterOp;
   readonly value: unknown;
 }
 
-export interface Order {
-  readonly column: string;
+export type Filter<V extends ViewName> = ColumnFilter<FilterColumn<V>>;
+
+export interface Order<V extends ViewName> {
+  readonly column: ViewColumn<V>;
   readonly ascending?: boolean;
   readonly nullsFirst?: boolean;
 }
@@ -27,9 +31,9 @@ export type CountMode = 'exact' | 'planned' | 'estimated';
 export interface ViewQuery<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>> {
   readonly view: V;
   readonly columns?: readonly C[];
-  readonly filters?: readonly Filter[];
-  readonly or?: string;
-  readonly order?: readonly Order[];
+  readonly filters?: readonly Filter<V>[];
+  readonly anyOf?: readonly Filter<V>[];
+  readonly order?: readonly Order<V>[];
   readonly page?: Page;
   readonly count?: CountMode | null;
 }
@@ -58,25 +62,71 @@ interface FilterTarget<T> {
   gt(column: string, value: unknown): T;
   gte(column: string, value: unknown): T;
   in(column: string, values: readonly unknown[]): T;
+  not(column: string, operator: string, value: unknown): T;
   is(column: string, value: boolean | null): T;
   ilike(column: string, pattern: string): T;
+  or(filters: string): T;
 }
 
-export function applyFilter<T extends FilterTarget<T>>(target: T, filter: Filter): T {
-  const { column, op, value } = filter;
+type AnyFilter = ColumnFilter<string>;
+
+const PLAIN_LITERAL = /^[A-Za-z0-9_\-+@*%]+$/;
+
+export function postgrestLiteral(value: unknown): string {
+  const text = String(value);
+  return PLAIN_LITERAL.test(text) ? text : `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function listOf(filter: AnyFilter): readonly unknown[] {
+  if (!Array.isArray(filter.value)) throw new CrmError('invalid', 'client', 'filter_in_needs_list', filter.column);
+  return filter.value;
+}
+
+function nullOrBoolean(filter: AnyFilter): boolean | null {
+  if (filter.value !== null && typeof filter.value !== 'boolean') throw new CrmError('invalid', 'client', 'filter_is_needs_null_or_boolean', filter.column);
+  return filter.value;
+}
+
+function text(filter: AnyFilter): string {
+  if (typeof filter.value !== 'string') throw new CrmError('invalid', 'client', 'filter_ilike_needs_text', filter.column);
+  return filter.value;
+}
+
+const literalList = (values: readonly unknown[]) => `(${values.map(postgrestLiteral).join(',')})`;
+
+export function encodeCondition(filter: AnyFilter): string {
+  switch (filter.op) {
+    case 'in':
+      return `${filter.column}.in.${literalList(listOf(filter))}`;
+    case 'not_in':
+      return `${filter.column}.not.in.${literalList(listOf(filter))}`;
+    case 'is':
+      return `${filter.column}.is.${String(nullOrBoolean(filter))}`;
+    case 'ilike':
+      return `${filter.column}.ilike.${postgrestLiteral(text(filter))}`;
+    default:
+      return `${filter.column}.${filter.op}.${postgrestLiteral(filter.value)}`;
+  }
+}
+
+export function applyFilter<T extends FilterTarget<T>>(target: T, filter: AnyFilter): T {
+  const { column, op } = filter;
   switch (op) {
     case 'in':
-      if (!Array.isArray(value)) throw new CrmError('invalid', 'client', 'filter_in_needs_list', column);
-      return target.in(column, value);
+      return target.in(column, listOf(filter));
+    case 'not_in':
+      return target.not(column, 'in', literalList(listOf(filter)));
     case 'is':
-      if (value !== null && typeof value !== 'boolean') throw new CrmError('invalid', 'client', 'filter_is_needs_null_or_boolean', column);
-      return target.is(column, value);
+      return target.is(column, nullOrBoolean(filter));
     case 'ilike':
-      if (typeof value !== 'string') throw new CrmError('invalid', 'client', 'filter_ilike_needs_text', column);
-      return target.ilike(column, value);
+      return target.ilike(column, text(filter));
     default:
-      return target[op](column, value);
+      return target[op](column, filter.value);
   }
+}
+
+export function applyAnyOf<T extends FilterTarget<T>>(target: T, filters: readonly AnyFilter[]): T {
+  return filters.length ? target.or(filters.map(encodeCondition).join(',')) : target;
 }
 
 export function fetchView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
@@ -95,7 +145,7 @@ async function readView<V extends ViewName, C extends ViewColumn<V> = ViewColumn
   const countMode = query.count === undefined ? 'exact' : query.count;
   let builder = client.supabase.from(query.view).select(select, countMode ? { count: countMode } : {});
   for (const filter of query.filters ?? []) builder = applyFilter(builder as never, filter) as typeof builder;
-  if (query.or) builder = builder.or(query.or);
+  builder = applyAnyOf(builder as never, query.anyOf ?? []) as typeof builder;
   for (const order of query.order ?? []) {
     builder = builder.order(order.column, {
       ascending: order.ascending ?? true,

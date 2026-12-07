@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { OutcomeActions, StageBadge, StagePicker, StageTabs, stageTone } from '../../src';
-import { boardCrm } from './boardCrm';
-import { STAGES } from './fixtures';
+import { OutcomeActions, StageBadge, StagePicker, StageTabs } from '../../src';
+import { stageTone } from '../../src/leads/stageTone';
+import { mockCrm } from '../mockCrm';
+import { boardHandler, CAMPAIGN_ID, STAGES } from './fixtures';
 
 const outcomes = [
   { stageKey: 'qualified', label: 'Qualify', variant: 'primary' as const },
@@ -49,16 +50,16 @@ describe('StageTabs', () => {
 
 describe('StagePicker', () => {
   it('moves the lead to the chosen stage', async () => {
-    const { crm, rpcCalls } = await boardCrm('member', () => undefined);
-    const { emitted } = render(StagePicker, { props: { enrollmentId: 'e1', stages: STAGES, currentKey: 'strong' }, global: { plugins: [crm] } });
+    const { crm, calls } = await mockCrm('member', () => undefined, boardHandler({}));
+    const { emitted } = render(StagePicker, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', stages: STAGES, currentKey: 'strong' }, global: { plugins: [crm] } });
     await fireEvent.update(screen.getByRole('combobox', { name: 'Move to stage' }), 'qualified');
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'qualified' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'qualified' } }]));
     await waitFor(() => expect(emitted('moved')).toEqual([['qualified']]));
   });
 
   it('shows the error when the move is refused', async () => {
-    const { crm } = await boardCrm('member', () => ({ status: 400, body: { code: '22023', message: 'stage_not_found', details: '', hint: null } }));
-    render(StagePicker, { props: { enrollmentId: 'e1', stages: STAGES, currentKey: 'strong' }, global: { plugins: [crm] } });
+    const { crm } = await mockCrm('member', () => ({ status: 400, body: { code: '22023', message: 'stage_not_found', details: '', hint: null } }), boardHandler({}));
+    render(StagePicker, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', stages: STAGES, currentKey: 'strong' }, global: { plugins: [crm] } });
     await fireEvent.update(screen.getByRole('combobox', { name: 'Move to stage' }), 'dead');
     expect((await screen.findByRole('alert')).textContent).toBe('This stage does not exist in the pipeline.');
   });
@@ -66,16 +67,16 @@ describe('StagePicker', () => {
 
 describe('OutcomeActions', () => {
   it('qualifies without a reason', async () => {
-    const { crm, rpcCalls } = await boardCrm('member', () => undefined);
-    const { emitted } = render(OutcomeActions, { props: { enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
+    const { crm, calls } = await mockCrm('member', () => undefined, boardHandler({}));
+    const { emitted } = render(OutcomeActions, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Qualify' }));
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'qualified' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'qualified' } }]));
     await waitFor(() => expect(emitted('done')).toEqual([['qualified']]));
   });
 
   it('disqualifies with a required reason from the given choices', async () => {
-    const { crm, rpcCalls } = await boardCrm('member', () => undefined);
-    render(OutcomeActions, { props: { enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
+    const { crm, calls } = await mockCrm('member', () => undefined, boardHandler({}));
+    render(OutcomeActions, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Disqualify' }));
     expect(await screen.findByText('Why not?')).toBeTruthy();
     const submit = screen.getAllByRole('button', { name: 'Disqualify' }).at(-1) as HTMLButtonElement;
@@ -83,24 +84,24 @@ describe('OutcomeActions', () => {
     await fireEvent.update(screen.getByRole('combobox'), 'Wrong niche');
     await fireEvent.click(submit);
     await waitFor(() =>
-      expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'disqualified', p_reason: 'Wrong niche' } }]),
+      expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'disqualified', p_reason: 'Wrong niche' } }]),
     );
   });
 
   it('sends an optional free-text reason for the alternative outcome', async () => {
-    const { crm, rpcCalls } = await boardCrm('member', () => undefined);
-    render(OutcomeActions, { props: { enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
+    const { crm, calls } = await mockCrm('member', () => undefined, boardHandler({}));
+    render(OutcomeActions, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', outcomes }, global: { plugins: [crm] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Alternative services' }));
     await fireEvent.update(await screen.findByRole('textbox', { name: 'What they need instead' }), 'Wants a new website');
     await fireEvent.click(screen.getAllByRole('button', { name: 'Alternative services' }).at(-1) as HTMLElement);
     await waitFor(() =>
-      expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'alternative', p_reason: 'Wants a new website' } }]),
+      expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'e1', p_stage_key: 'alternative', p_reason: 'Wants a new website' } }]),
     );
   });
 
   it('disables the outcome the lead is already in', async () => {
-    const { crm } = await boardCrm('member', () => undefined);
-    render(OutcomeActions, { props: { enrollmentId: 'e1', outcomes, currentStageKey: 'qualified' }, global: { plugins: [crm] } });
+    const { crm } = await mockCrm('member', () => undefined, boardHandler({}));
+    render(OutcomeActions, { props: { campaignId: CAMPAIGN_ID, enrollmentId: 'e1', outcomes, currentStageKey: 'qualified' }, global: { plugins: [crm] } });
     expect((screen.getByRole('button', { name: 'Qualify' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Disqualify' }) as HTMLButtonElement).disabled).toBe(false);
   });

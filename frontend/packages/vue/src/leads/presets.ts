@@ -1,4 +1,5 @@
-import type { Json } from '@crm/core';
+import { asArray, asObject, asTexts, type Json, type JsonObject } from '@crm/core';
+import { PRESETS_KEY } from '../campaign/campaignView';
 
 export interface LeadPreset {
   readonly name: string;
@@ -6,24 +7,20 @@ export interface LeadPreset {
   readonly sort?: string;
 }
 
-type JsonObject = { [key: string]: Json | undefined };
-
-function asObject(value: Json | null | undefined): JsonObject {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-function asPreset(value: Json | undefined): LeadPreset | null {
-  const entry = asObject(value ?? null);
+function asPreset(value: Json): LeadPreset | null {
+  const entry = asObject(value);
   const name = typeof entry.name === 'string' ? entry.name.trim() : '';
   if (!name || !Array.isArray(entry.columns)) return null;
-  const columns = entry.columns.filter((c): c is string => typeof c === 'string');
+  const columns = asTexts(entry.columns);
   return typeof entry.sort === 'string' ? { name, columns, sort: entry.sort } : { name, columns };
 }
 
+export function presetList(value: Json | undefined): LeadPreset[] {
+  return asArray(value).map(asPreset).filter((preset): preset is LeadPreset => preset !== null);
+}
+
 export function readPresets(view: Json | null | undefined): LeadPreset[] {
-  const presets = asObject(view).presets;
-  if (!Array.isArray(presets)) return [];
-  return presets.map(asPreset).filter((preset): preset is LeadPreset => preset !== null);
+  return presetList(asObject(view)[PRESETS_KEY]);
 }
 
 function toJson(preset: LeadPreset): JsonObject {
@@ -32,16 +29,11 @@ function toJson(preset: LeadPreset): JsonObject {
     : { name: preset.name, columns: [...preset.columns], sort: preset.sort };
 }
 
-function withPresets(view: Json | null | undefined, presets: readonly LeadPreset[]): JsonObject {
-  return { ...asObject(view), presets: presets.map(toJson) };
-}
-
-export function withPreset(view: Json | null | undefined, preset: LeadPreset): JsonObject {
+export function withPreset(presets: Json | undefined, preset: LeadPreset): Json {
   const name = preset.name.trim();
-  const others = readPresets(view).filter((p) => p.name !== name);
-  return withPresets(view, [...others, { ...preset, name }]);
+  return [...presetList(presets).filter((p) => p.name !== name), { ...preset, name }].map(toJson) as Json;
 }
 
-export function withoutPreset(view: Json | null | undefined, name: string): JsonObject {
-  return withPresets(view, readPresets(view).filter((p) => p.name !== name));
+export function withoutPreset(presets: Json | undefined, name: string): Json {
+  return presetList(presets).filter((p) => p.name !== name).map(toJson) as Json;
 }

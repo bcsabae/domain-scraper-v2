@@ -22,6 +22,7 @@ export interface CrmOptions extends CrmConfig {
   readonly queryClient?: QueryClient;
   readonly pinia?: Pinia;
   readonly onEvent?: (event: WorkspaceEvent) => void;
+  readonly onRealtimeStatus?: (status: string) => void;
   readonly realtime?: boolean;
 }
 
@@ -38,18 +39,19 @@ export interface Crm {
 
 export const CRM_KEY: InjectionKey<Crm> = Symbol('crm');
 
-export function browserWorkspaceMemory(key = 'crm.workspace'): WorkspaceMemory {
+export function browserWorkspaceMemory(prefix = 'crm.workspace'): WorkspaceMemory {
+  const storage = globalThis.localStorage;
+  storage?.removeItem(prefix);
+  const key = (userId: string) => `${prefix}:${userId}`;
   return {
-    read: () => globalThis.localStorage?.getItem(key) ?? null,
-    write: (id) => (id ? globalThis.localStorage?.setItem(key, id) : globalThis.localStorage?.removeItem(key)),
+    read: (userId) => storage?.getItem(key(userId)) ?? null,
+    write: (userId, workspaceId) => (workspaceId ? storage?.setItem(key(userId), workspaceId) : storage?.removeItem(key(userId))),
   };
 }
 
-function followWorkspace(
-  crm: Omit<Crm, 'install' | 'start' | 'stop'>,
-  realtime: boolean,
-  onEvent?: (event: WorkspaceEvent) => void,
-): () => void {
+type RealtimeOptions = Pick<CrmOptions, 'onEvent' | 'onRealtimeStatus'> & { readonly realtime: boolean };
+
+function followWorkspace(crm: Omit<Crm, 'install' | 'start' | 'stop'>, options: RealtimeOptions): () => void {
   let followed: string | null = null;
   let unsubscribe: (() => void) | null = null;
 
@@ -61,13 +63,14 @@ function followWorkspace(
     if (followed) crm.queryClient.removeQueries({ queryKey: scopeKey(followed) });
     followed = next;
     const workspaceId = state.workspace?.id;
-    if (!next || !workspaceId || !realtime) return;
+    if (!next || !workspaceId || !options.realtime) return;
     unsubscribe = subscribeToWorkspace(crm.client, workspaceId, {
       onEvent: (event) => {
         void refreshViews(crm.queryClient, next, refreshesForEvent(event.type));
-        onEvent?.(event);
+        options.onEvent?.(event);
       },
       onResync: () => void refreshViews(crm.queryClient, next, 'all'),
+      ...(options.onRealtimeStatus ? { onStatus: options.onRealtimeStatus } : {}),
     });
   };
 
@@ -102,7 +105,11 @@ export function createCrm(options: CrmOptions): Crm {
   const pinia = options.pinia ?? createPinia();
   const useSessionStore = defineSessionStore(session);
   const base = { client, session, queryClient, pinia, useSessionStore: () => useSessionStore(pinia) };
-  const stopFollowing = followWorkspace(base, options.realtime ?? true, options.onEvent);
+  const stopFollowing = followWorkspace(base, {
+    realtime: options.realtime ?? true,
+    ...(options.onEvent ? { onEvent: options.onEvent } : {}),
+    ...(options.onRealtimeStatus ? { onRealtimeStatus: options.onRealtimeStatus } : {}),
+  });
   const stopErrors = reportErrorsToSession(queryClient, session);
 
   return {

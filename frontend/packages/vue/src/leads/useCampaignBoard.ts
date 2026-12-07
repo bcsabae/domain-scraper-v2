@@ -1,14 +1,13 @@
 import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue';
-import type { Filter } from '@crm/core';
 import { usePagedView } from '../useView';
-import { boardFilters, boardOrder } from './board';
+import { boardFilters, boardOrder, type BoardFilter } from './board';
 import { selectStages, stageKeys, type StageFilter } from './stages';
-import { useCampaignStages } from './useCampaignStages';
+import { useCampaignStages } from '../campaign/useCampaignStages';
 
 export interface CampaignBoardOptions {
   readonly campaignId: MaybeRefOrGetter<string | null | undefined>;
   readonly stageFilter?: Ref<StageFilter | null | undefined> | (() => StageFilter | null | undefined);
-  readonly filters?: MaybeRefOrGetter<readonly Filter[] | undefined>;
+  readonly filters?: MaybeRefOrGetter<readonly BoardFilter[] | undefined>;
   readonly sort?: MaybeRefOrGetter<string | null | undefined>;
   readonly pageSize?: MaybeRefOrGetter<number | undefined>;
 }

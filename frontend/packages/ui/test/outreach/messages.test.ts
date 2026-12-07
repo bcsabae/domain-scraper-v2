@@ -245,12 +245,13 @@ describe('MessageView', () => {
     expect(screen.queryByRole('group', { name: 'Send choices' })).toBeNull();
   });
 
-  it('shows an unknown send error as it is, and explains a cancelled message', async () => {
+  it('never shows a raw send error, and explains a cancelled message', async () => {
     const { crm } = await setup([message('m6', 'failed'), message('m7', 'cancelled')], undefined, {
-      jobs: [{ id: 'j1', status: 'dead', last_error: 'gmail_token_revoked: invalid_grant', updated_at: '2026-12-02T00:00:00Z' }],
+      jobs: [{ id: 'j1', status: 'dead', last_error: 'gmail_token_revoked: invalid_grant at https://oauth2.example/x', updated_at: '2026-12-02T00:00:00Z' }],
     });
     const { unmount } = render(MessageView, { props: { messageId: 'm6' }, ...withCrm(crm) });
-    expect(await screen.findByText('This email was not sent: gmail_token_revoked: invalid_grant')).toBeTruthy();
+    expect(await screen.findByText(/This email was not sent: It failed for a reason the app cannot show/)).toBeTruthy();
+    expect(screen.queryByText(/invalid_grant/)).toBeNull();
     unmount();
     render(MessageView, { props: { messageId: 'm7' }, ...withCrm(crm) });
     expect(await screen.findByText(/still waiting when the lead replied/)).toBeTruthy();

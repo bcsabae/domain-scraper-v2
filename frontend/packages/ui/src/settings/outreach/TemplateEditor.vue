@@ -1,33 +1,36 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { placeholdersIn, useAction, useDraft, useSavedNotice, useTemplates } from '@crm/vue';
+import { placeholdersIn, templateToDraft, templateValues, useAction, useDraft, useSavedNotice, useTemplates, validateTemplate, type TemplateErrors } from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import Textarea from '../../primitives/Textarea.vue';
 import ActionButton from '../../parts/ActionButton.vue';
 import StateView from '../../parts/StateView.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import { nameClash } from '../parts/nameClash';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import { nameClash } from '../nameClash';
 import TemplatePreview from './TemplatePreview.vue';
-import { templateToDraft, templateValues, validateTemplate, type TemplateErrors } from './templateDraft';
+import { formatDateTime } from '../../parts/format';
+import { templateProblemText } from '../settingsText';
 
 const props = defineProps<{ previewCampaignId?: string | null }>();
 
 const templates = useTemplates();
 const selectedKey = ref<string | null>(null);
 const family = computed(() => templates.families.value.find((f) => f.key === selectedKey.value) ?? null);
-const { draft, dirty } = useDraft(family, templateToDraft, selectedKey);
+const { draft, dirty } = useDraft(family, templateToDraft, { identity: selectedKey });
 const { saved, markSaved } = useSavedNotice(dirty);
 
 const items = computed(() => templates.families.value.map((f) => ({ id: f.key, label: f.active ? `${f.key} (v${f.active.version})` : `${f.key} (no active version)` })));
 const keyClash = computed(() => nameClash(templates.families.value.map((f) => ({ id: f.key, name: f.key })), draft.value.key, selectedKey.value, 'template'));
-const errors = computed<TemplateErrors>(() => ({ ...validateTemplate(draft.value), ...(keyClash.value ? { key: keyClash.value } : {}) }));
+const problems = computed<TemplateErrors>(() => validateTemplate(draft.value));
+const errorText = (field: keyof TemplateErrors) => (field === 'key' && keyClash.value) || templateProblemText(problems.value[field], field);
+const hasErrors = computed(() => Object.keys(problems.value).length > 0 || !!keyClash.value);
 const placeholders = computed(() => placeholdersIn(draft.value.subject, draft.value.body));
 const attempted = ref(false);
-const shown = (field: keyof TemplateErrors) => (attempted.value || dirty.value ? (errors.value[field] ?? null) : null);
+const shown = (field: keyof TemplateErrors) => (attempted.value || dirty.value ? errorText(field) : null);
 
 const save = useAction('save_template');
 
@@ -37,15 +40,13 @@ function loadVersion(subject: string | null, body: string) {
 
 function submit() {
   attempted.value = true;
-  if (Object.keys(errors.value).length) return;
+  if (hasErrors.value) return;
   const key = draft.value.key;
-  void save
-    .run({ p_values: templateValues(draft.value) })
-    .then(() => {
-      selectedKey.value = key;
-      markSaved();
-    })
-    .catch(() => undefined);
+  void save.trigger({ p_values: templateValues(draft.value) }).then((id) => {
+    if (id === null) return;
+    selectedKey.value = key;
+    markSaved();
+  });
 }
 </script>
 
@@ -93,7 +94,7 @@ function submit() {
               <td class="py-2 pr-2">
                 <Badge v-if="version.active" tone="success">Active</Badge>
               </td>
-              <td class="py-2 pr-2 text-muted-foreground">{{ new Date(version.created_at).toLocaleString() }}</td>
+              <td class="py-2 pr-2 text-muted-foreground">{{ formatDateTime(version.created_at) }}</td>
               <td class="py-2 pr-2 text-muted-foreground">{{ version.subject }}</td>
               <td class="flex justify-end gap-2 py-2">
                 <Button size="sm" variant="ghost" @click="loadVersion(version.subject, version.body)">Load text</Button>

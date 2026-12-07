@@ -11,7 +11,10 @@ export function isBoardColumn(column: string): column is BoardColumn {
   return BOARD_COLUMNS.has(column);
 }
 
-export function parseSort(text: string | null | undefined): Order[] {
+export type BoardOrder = Order<'campaign_board'>;
+export type BoardFilter = Filter<'campaign_board'>;
+
+export function parseSort(text: string | null | undefined): BoardOrder[] {
   return (text ?? '')
     .split(',')
     .map((part) => part.trim())
@@ -21,10 +24,10 @@ export function parseSort(text: string | null | undefined): Order[] {
       const column = part.replace(/\.(asc|desc)$/, '');
       return { column, ascending: !descending };
     })
-    .filter((order) => isBoardColumn(order.column));
+    .flatMap((order) => (isBoardColumn(order.column) ? [{ column: order.column, ascending: order.ascending }] : []));
 }
 
-export function formatSort(orders: readonly Order[]): string {
+export function formatSort(orders: readonly BoardOrder[]): string {
   return orders.map((order) => (order.ascending === false ? `${order.column}.desc` : order.column)).join(',');
 }
 
@@ -36,14 +39,14 @@ export function toggleSort(current: string, column: BoardColumn): string {
   return formatSort(column === SECONDARY_SORT ? [{ column, ascending }] : [{ column, ascending }, { column: SECONDARY_SORT }]);
 }
 
-export function boardOrder(sort: string | null | undefined): Order[] {
+export function boardOrder(sort: string | null | undefined): BoardOrder[] {
   const orders = parseSort(sort);
   const base = orders.length ? orders : parseSort(DEFAULT_BOARD_SORT);
   return base.some((order) => order.column === 'id') ? base : [...base, { column: 'id' }];
 }
 
-export function boardFilters(campaignId: string, stageKeys: readonly string[] | null, extra: readonly Filter[] = []): Filter[] {
-  const filters: Filter[] = [{ column: 'campaign_id', op: 'eq', value: campaignId }];
+export function boardFilters(campaignId: string, stageKeys: readonly string[] | null, extra: readonly BoardFilter[] = []): BoardFilter[] {
+  const filters: BoardFilter[] = [{ column: 'campaign_id', op: 'eq', value: campaignId }];
   if (stageKeys) filters.push({ column: 'stage_key', op: 'in', value: [...stageKeys] });
   return [...filters, ...extra];
 }

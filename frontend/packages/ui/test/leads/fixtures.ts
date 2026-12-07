@@ -1,6 +1,6 @@
 import type { Json, ViewRow } from '@crm/core';
 import { withStartStage, type BoardRow } from '@crm/vue';
-import type { ApiCall, ApiHandler } from './boardCrm';
+import type { Answer, ApiCall, Answering } from '../mockCrm';
 
 export const CAMPAIGN_ID = 'camp-1';
 const PIPELINE_ID = 'pipe-1';
@@ -100,11 +100,11 @@ export interface BoardSetup {
   readonly rows?: readonly BoardRow[];
   readonly view?: NonNullable<Json>;
   readonly campaigns?: () => readonly ViewRow<'campaigns'>[];
-  readonly board?: (call: ApiCall) => ReturnType<ApiHandler>;
-  readonly rpc?: ApiHandler;
+  readonly board?: (call: ApiCall) => Answer | undefined;
+  readonly rpc?: Answering;
 }
 
-export function boardHandler(setup: BoardSetup): ApiHandler {
+export function boardHandler(setup: BoardSetup): Answering {
   return (call) => {
     if (call.kind === 'rpc') return setup.rpc?.(call);
     switch (call.name) {

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useAction } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import Input from '../primitives/Input.vue';
+import ActionError from '../parts/ActionError.vue';
 
 export interface ContactFormValues {
   readonly full_name: string;
@@ -29,11 +30,8 @@ function payload() {
 
 async function submit() {
   if (!filled.value) return;
-  try {
-    emit('saved', await save.run({ p_values: payload() }));
-  } catch {
-    return;
-  }
+  const id = await save.trigger({ p_values: payload() });
+  if (id !== null) emit('saved', id);
 }
 </script>
 
@@ -45,7 +43,7 @@ async function submit() {
       <Input v-model="values.email" type="email" aria-label="Email" placeholder="Email" />
       <Input v-model="values.phone_e164" aria-label="Phone" placeholder="Phone, e.g. +441234567890" />
     </div>
-    <p v-if="save.error.value" class="text-xs text-danger" role="alert">{{ save.error.value.userMessage }}</p>
+    <ActionError :error="save.error.value" variant="block" class="text-xs" />
     <div class="flex justify-end gap-2">
       <Button size="sm" :disabled="save.pending.value" @click="emit('cancel')">Cancel</Button>
       <Button type="submit" size="sm" variant="primary" :disabled="!filled" :pending="save.pending.value">{{ contactId ? 'Save contact' : 'Add contact' }}</Button>

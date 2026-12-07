@@ -1,4 +1,4 @@
-import type { Json } from '@crm/core';
+import { asObject, isJsonObject, type Json } from '@crm/core';
 import type { BoardRow } from './board';
 
 export interface JobState {
@@ -23,8 +23,7 @@ interface JobInfo {
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
 function entries(value: Json | null): [string, JobInfo][] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  return Object.entries(value).flatMap(([key, info]) => (info && typeof info === 'object' && !Array.isArray(info) ? [[key, info as JobInfo]] : []));
+  return Object.entries(asObject(value)).flatMap(([key, info]) => (isJsonObject(info) ? [[key, info as JobInfo]] : []));
 }
 
 const BUSY = new Set(['queued', 'running']);

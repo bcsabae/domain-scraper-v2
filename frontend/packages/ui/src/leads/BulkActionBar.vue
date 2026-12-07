@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useBulkAction, useView, type PipelineStage } from '@crm/vue';
+import { useStageMove, useView, type OutcomeReason, type OutcomeReasons, type PipelineStage } from '@crm/vue';
 import Button from '../primitives/Button.vue';
+import Select from '../primitives/Select.vue';
 import ActionButton from '../parts/ActionButton.vue';
+import ActionError from '../parts/ActionError.vue';
 import ReasonDialog from '../parts/ReasonDialog.vue';
 import StageSelect from './StageSelect.vue';
-import type { OutcomeReason } from '@crm/vue';
 import { moveNotice, plural, queuedNotice } from './notices';
 
 export type BuiltInBulkAction = 'move' | 'crawl' | 'enrich';
@@ -18,12 +19,13 @@ export interface LeadRef {
 
 const props = withDefaults(
   defineProps<{
+    campaignId: string;
     selection: readonly LeadRef[];
     stages: readonly PipelineStage[];
     actions?: readonly BuiltInBulkAction[];
-    stageReasons?: Readonly<Record<string, OutcomeReason>>;
+    stageReasons?: OutcomeReasons | null;
   }>(),
-  { actions: () => ['move', 'crawl', 'enrich'], stageReasons: () => ({}) },
+  { actions: () => ['move', 'crawl', 'enrich'], stageReasons: null },
 );
 const emit = defineEmits<{ clear: []; done: []; narrow: [ids: string[]] }>();
 
@@ -32,10 +34,11 @@ const message = ref<string | null>(null);
 
 const targetStage = ref<string | null>(null);
 const target = computed(() => props.stages.find((stage) => stage.key === targetStage.value) ?? null);
-const targetReason = computed<OutcomeReason>(() => (targetStage.value ? (props.stageReasons[targetStage.value] ?? {}) : {}));
+const stageMove = useStageMove(() => props.campaignId, { reasons: () => props.stageReasons });
+const move = stageMove.bulk;
+const targetReason = computed<OutcomeReason>(() => (targetStage.value ? (stageMove.reasonFor(targetStage.value) ?? {}) : {}));
 const toMove = computed(() => props.selection.filter((lead) => lead.stage_key !== targetStage.value));
 const reasonOpen = ref(false);
-const move = useBulkAction('move_stage');
 
 function startMove() {
   message.value = null;
@@ -52,8 +55,7 @@ async function moveSelection(reason: string | null) {
   if (!stageKey) return;
   const leads = toMove.value;
   const skipped = props.selection.length - leads.length;
-  const extra = reason === null ? {} : { p_reason: reason };
-  const result = await move.run(leads.map((lead) => ({ p_enrollment_id: lead.id, p_stage_key: stageKey, ...extra }))).catch(() => null);
+  const result = await stageMove.moveMany(leads.map((lead) => lead.id), stageKey, reason).catch(() => null);
   reasonOpen.value = false;
   if (!result) return;
   message.value = moveNotice({ ...result, skipped });
@@ -80,6 +82,7 @@ const enrichers = useView(
   { enabled: () => props.actions.includes('enrich') },
 );
 const enricherId = ref('');
+const enricherOptions = computed(() => enrichers.rows.value.map((enricher) => ({ value: enricher.id, label: enricher.name })));
 
 function queued(count: number) {
   message.value = queuedNotice(count);
@@ -109,10 +112,7 @@ function queued(count: number) {
         Crawl again
       </ActionButton>
       <span v-if="actions.includes('enrich') && enrichers.rows.value.length" class="flex items-center gap-2">
-        <select v-model="enricherId" aria-label="Enricher" class="h-8 rounded-md border border-border bg-surface px-2 text-sm">
-          <option value="">Re-run…</option>
-          <option v-for="enricher in enrichers.rows.value" :key="enricher.id" :value="enricher.id">{{ enricher.name }}</option>
-        </select>
+        <Select v-model="enricherId" :options="enricherOptions" placeholder="Re-run…" size="sm" class="w-auto" aria-label="Enricher" />
         <ActionButton
           action="run_enricher"
           :args="() => ({ p_enricher_id: enricherId, p_company_ids: companyIds })"
@@ -125,7 +125,7 @@ function queued(count: number) {
       </span>
       <slot :selection="selection" :clear="() => emit('clear')" />
     </div>
-    <p v-if="move.error.value" class="text-danger" role="alert">{{ move.error.value.userMessage }}</p>
+    <ActionError v-if="move.error.value" :error="move.error.value" variant="block" />
     <p v-else-if="message" role="status">{{ message }}</p>
     <ReasonDialog
       v-model:open="reasonOpen"

@@ -1,21 +1,15 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { PipelineStage } from '@crm/vue';
+import Select from '../primitives/Select.vue';
 
 const model = defineModel<string | null>({ default: null });
-defineProps<{ stages: readonly PipelineStage[]; label?: string; placeholder?: string; disabled?: boolean }>();
+const props = defineProps<{ stages: readonly PipelineStage[]; label?: string; placeholder?: string; disabled?: boolean }>();
+
+const options = computed(() => props.stages.flatMap((stage) => (stage.key ? [{ value: stage.key, label: stage.label }] : [])));
+const value = computed({ get: () => model.value ?? '', set: (next: string) => (model.value = next || null) });
 </script>
 
 <template>
-  <select
-    :aria-label="label ?? 'Stage'"
-    :value="model ?? ''"
-    :disabled="disabled"
-    class="h-8 rounded-md border border-border bg-surface px-2 text-sm disabled:opacity-50"
-    @change="model = ($event.target as HTMLSelectElement).value || null"
-  >
-    <option v-if="placeholder" value="">{{ placeholder }}</option>
-    <template v-for="stage in stages" :key="stage.id">
-      <option v-if="stage.key" :value="stage.key">{{ stage.label }}</option>
-    </template>
-  </select>
+  <Select v-model="value" :options="options" :placeholder="placeholder" :disabled="disabled" size="sm" class="w-auto" :aria-label="label ?? 'Stage'" />
 </template>

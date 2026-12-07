@@ -108,7 +108,27 @@ const MESSAGES: Readonly<Record<string, string>> = {
   session_expired: 'Your session has expired. Sign in again.',
   network_error: 'The server cannot be reached. Check the connection and try again.',
   call_not_allowed: 'This action is not available in the app.',
+  campaign_required: 'Choose a campaign first.',
+  campaign_view_not_object: 'The saved table and reason settings of this campaign are damaged. Ask the owner to reset them.',
+  blocked_by_signal: 'A signal marked this website as blocked.',
+  invalid_country: 'The country is not a valid two-letter code.',
+  mailbox_reauth_required: 'The mailbox must be connected again.',
+  mailbox_not_connected: 'The mailbox is not connected.',
+  mailbox_account_mismatch: 'The connected mailbox is a different account than the sender.',
+  gmail_unreachable: 'Gmail could not be reached. It is tried again later.',
+  gmail_token_refresh_rejected: 'Gmail refused the connection. Connect the mailbox again.',
+  gmail_token_refresh_unavailable: 'Gmail could not renew the connection right now. It is tried again later.',
+  serpapi_search_failed: 'The Maps search service failed. Try again later.',
+  registry_identifier_missing: 'The company has no tax or registration number to look up.',
 };
+
+const USER_DETAIL_REASONS: ReadonlySet<string> = new Set([
+  'empty_placeholder',
+  'unknown_campaign_stage',
+  'invalid_profile_config',
+  'invalid_placeholder',
+  'unknown_field',
+]);
 
 const KIND_MESSAGES: Readonly<Record<ErrorKind, string>> = {
   invalid: 'This cannot be done with these values.',
@@ -129,14 +149,16 @@ export class CrmError extends Error {
   readonly code: string;
   readonly reason: string;
   readonly details: string;
+  readonly debugMessage: string;
 
-  constructor(kind: ErrorKind, code: string, reason: string, details = '') {
+  constructor(kind: ErrorKind, code: string, reason: string, details = '', debugMessage = '') {
     super(reason);
     this.name = 'CrmError';
     this.kind = kind;
     this.code = code;
     this.reason = reason;
     this.details = details;
+    this.debugMessage = debugMessage;
   }
 
   get userMessage(): string {
@@ -155,24 +177,31 @@ const isSnakeCode = (text: string) => /^[a-z][a-z0-9_]*$/.test(text);
 
 function fromAuthError(body: ErrorBody): CrmError {
   const code = typeof body.code === 'string' ? body.code : 'auth_error';
-  if (body.name === 'AuthRetryableFetchError') return new CrmError('network', code, 'network_error');
-  if (code === 'invalid_credentials') return new CrmError('auth', code, 'invalid_credentials');
-  return new CrmError('auth', code, 'session_expired');
+  const debugMessage = typeof body.message === 'string' ? body.message : '';
+  if (body.name === 'AuthRetryableFetchError') return new CrmError('network', code, 'network_error', '', debugMessage);
+  if (code === 'invalid_credentials') return new CrmError('auth', code, 'invalid_credentials', '', debugMessage);
+  return new CrmError('auth', code, 'session_expired', '', debugMessage);
+}
+
+export function errorReasonOf(text: string | null | undefined): string | null {
+  const reason = text?.split(':')[0]?.trim() ?? '';
+  return isSnakeCode(reason) ? reason : null;
 }
 
 export function toCrmError(error: unknown): CrmError {
   if (error instanceof CrmError) return error;
-  if (error instanceof TypeError) return new CrmError('network', 'network', 'network_error', error.message);
-  if (typeof error !== 'object' || error === null) return new CrmError('unknown', 'unknown', 'unknown_error', String(error));
+  if (error instanceof TypeError) return new CrmError('network', 'network', 'network_error', '', error.message);
+  if (typeof error !== 'object' || error === null) return new CrmError('unknown', 'unknown', 'unknown_error', '', String(error));
   const body = error as ErrorBody;
   if (typeof body.name === 'string' && body.name.startsWith('Auth')) return fromAuthError(body);
   const code = typeof body.code === 'string' ? body.code : 'unknown';
   const message = typeof body.message === 'string' ? body.message : '';
   const details = typeof body.details === 'string' ? body.details : '';
   if (message.startsWith('TypeError: Failed to fetch') || message.startsWith('FetchError')) {
-    return new CrmError('network', code, 'network_error', message);
+    return new CrmError('network', code, 'network_error', '', message);
   }
   const kind = KIND_BY_CODE[code] ?? 'unknown';
   const reason = isSnakeCode(message) ? message : code;
-  return new CrmError(kind, code, reason, details || (reason === message ? '' : message));
+  const debugMessage = [reason === message ? '' : message, details].filter(Boolean).join(' | ');
+  return new CrmError(kind, code, reason, USER_DETAIL_REASONS.has(reason) ? details : '', debugMessage);
 }

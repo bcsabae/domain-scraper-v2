@@ -116,14 +116,14 @@ describe('presets', () => {
     expect(readPresets({ presets: {} })).toEqual([]);
   });
 
-  it('adds or replaces a preset by name and keeps the other keys', () => {
-    expect(withPreset(view, { name: ' B ', columns: ['y'] })).toEqual({ other: 1, presets: [{ name: 'A', columns: ['x'], sort: 'domain' }, { name: 'B', columns: ['y'] }] });
-    expect(withPreset(view, { name: 'A', columns: ['z'], sort: 'updated_at.desc' })).toEqual({ other: 1, presets: [{ name: 'A', columns: ['z'], sort: 'updated_at.desc' }] });
-    expect(withPreset([], { name: 'A', columns: [] })).toEqual({ presets: [{ name: 'A', columns: [] }] });
+  it('adds or replaces a preset by name and drops invalid entries', () => {
+    expect(withPreset(view.presets, { name: ' B ', columns: ['y'] })).toEqual([{ name: 'A', columns: ['x'], sort: 'domain' }, { name: 'B', columns: ['y'] }]);
+    expect(withPreset(view.presets, { name: 'A', columns: ['z'], sort: 'updated_at.desc' })).toEqual([{ name: 'A', columns: ['z'], sort: 'updated_at.desc' }]);
+    expect(withPreset(undefined, { name: 'A', columns: [] })).toEqual([{ name: 'A', columns: [] }]);
   });
 
   it('removes a preset', () => {
-    expect(withoutPreset(view, 'A')).toEqual({ other: 1, presets: [] });
+    expect(withoutPreset(view.presets, 'A')).toEqual([]);
   });
 });
 

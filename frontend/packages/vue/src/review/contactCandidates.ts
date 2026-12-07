@@ -1,5 +1,5 @@
-import type { Json } from '@crm/core';
-import { asArray, asObject, asText, isWebUrl } from './json';
+
+import { asArray, asObject, asText, isWebUrl, type Json } from '@crm/core';
 
 export interface ContactCandidate {
   readonly key: string;

@@ -8,3 +8,6 @@ export * from './query';
 export * from './realtime';
 export * from './rpc';
 export * from './session';
+export * from './json';
+export * from './storage';
+export * from './authRetry';

@@ -4,6 +4,8 @@ import { useLeadPresets } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import Dialog from '../primitives/Dialog.vue';
 import Input from '../primitives/Input.vue';
+import Select from '../primitives/Select.vue';
+import ActionError from '../parts/ActionError.vue';
 import ConfirmDialog from '../parts/ConfirmDialog.vue';
 import { describeSort } from './leadColumns';
 
@@ -22,6 +24,10 @@ watch(naming, (open) => {
 });
 
 const activePreset = computed(() => presets.presets.value.find((preset) => preset.name === active.value) ?? null);
+const options = computed(() =>
+  presets.presets.value.map((preset) => ({ value: preset.name, label: preset.sort ? `${preset.name} (${describeSort(preset.sort)})` : preset.name })),
+);
+const chosen = computed({ get: () => active.value, set: apply });
 
 watch(
   () => props.campaignId,
@@ -48,51 +54,41 @@ function apply(chosen: string) {
 function save() {
   const trimmed = name.value.trim();
   if (!trimmed) return;
-  presets
-    .save({ name: trimmed, columns: columns.value, sort: sort.value })
-    .then(() => {
+  presets.save({ name: trimmed, columns: columns.value, sort: sort.value }).then(
+    () => {
       active.value = trimmed;
       naming.value = false;
-    })
-    .catch(() => undefined);
+    },
+    () => undefined,
+  );
 }
 
 function remove() {
-  presets
-    .remove(active.value)
-    .then(() => {
+  presets.remove(active.value).then(
+    () => {
       active.value = '';
       deleting.value = false;
-    })
-    .catch(() => undefined);
+    },
+    () => undefined,
+  );
 }
 </script>
 
 <template>
   <div class="flex items-center gap-2">
-    <select
-      aria-label="Column preset"
-      :value="active"
-      class="h-8 rounded-md border border-border bg-surface px-2 text-sm"
-      @change="apply(($event.target as HTMLSelectElement).value)"
-    >
-      <option value="">{{ presets.presets.value.length ? 'Presets…' : 'No presets yet' }}</option>
-      <option v-for="preset in presets.presets.value" :key="preset.name" :value="preset.name">
-        {{ preset.sort ? `${preset.name} (${describeSort(preset.sort)})` : preset.name }}
-      </option>
-    </select>
+    <Select v-model="chosen" :options="options" :placeholder="options.length ? 'Presets…' : 'No presets yet'" size="sm" class="w-auto" aria-label="Column preset" />
     <template v-if="presets.allowed.value">
       <Button size="sm" :disabled="!presets.ready.value" @click="naming = true">Save preset</Button>
       <Button v-if="activePreset" size="sm" variant="ghost" @click="deleting = true">Delete preset</Button>
     </template>
-    <span v-if="presets.saveError.value && !naming && !deleting" class="text-xs text-danger" role="alert">{{ presets.saveError.value.userMessage }}</span>
+    <ActionError v-if="!naming && !deleting" :error="presets.saveError.value" />
     <Dialog v-model:open="naming" title="Save column preset" description="Saves the shown columns and the sort for everyone working on this campaign.">
       <form class="flex flex-col gap-3" @submit.prevent="save">
         <label class="flex flex-col gap-1 text-sm">
           <span>Name</span>
           <Input v-model="name" aria-label="Preset name" />
         </label>
-        <p v-if="presets.saveError.value" class="text-sm text-danger" role="alert">{{ presets.saveError.value.userMessage }}</p>
+        <ActionError :error="presets.saveError.value" variant="block" />
         <div class="flex justify-end gap-2">
           <Button :disabled="presets.saving.value" @click="naming = false">Cancel</Button>
           <Button type="submit" variant="primary" :disabled="!name.trim() || !presets.ready.value" :pending="presets.saving.value">Save</Button>
@@ -107,7 +103,7 @@ function remove() {
       :pending="presets.saving.value"
       @confirm="remove"
     >
-      <p v-if="presets.saveError.value" class="text-sm text-danger" role="alert">{{ presets.saveError.value.userMessage }}</p>
+      <ActionError :error="presets.saveError.value" variant="block" />
     </ConfirmDialog>
   </div>
 </template>

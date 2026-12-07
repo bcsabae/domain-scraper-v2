@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useAction, useDraft, useSavedNotice, useSequenceSteps, useTemplates } from '@crm/vue';
+import {
+  blankStep,
+  combineReads,
+  moveItem,
+  removeItem,
+  sequenceWarnings,
+  stepProblem,
+  stepsPayload,
+  stepsToDraft,
+  useAction,
+  useDraft,
+  useSavedNotice,
+  useSequenceSteps,
+  useTemplates,
+} from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
-import RowControls from '../parts/RowControls.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
-import { moveItem, removeItem } from '../parts/listEdit';
-import { blankStep, sequenceWarnings, stepProblem, stepsPayload, stepsToDraft } from './sequenceDraft';
+import RowControls from '../RowControls.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
+
+import { SEQUENCE_WARNINGS, STEP_PROBLEMS } from '../settingsText';
 
 const props = defineProps<{ campaignId: string }>();
 
@@ -17,8 +31,9 @@ const templates = useTemplates();
 const { draft, dirty } = useDraft(
   () => ({ steps: steps.rows.value, versions: templates.rows.value }),
   (source) => stepsToDraft(source.steps, source.versions),
-  () => props.campaignId,
+  { identity: () => props.campaignId },
 );
+const reads = combineReads(steps, templates);
 const { saved, markSaved } = useSavedNotice(dirty);
 
 const templateOptions = computed(() =>
@@ -28,34 +43,39 @@ const channelOptions = [
   { value: 'email', label: 'Email' },
   { value: 'call', label: 'Call task' },
 ];
-const problems = computed(() => draft.value.map(stepProblem));
-const warnings = computed(() => sequenceWarnings(draft.value));
+const problems = computed(() =>
+  draft.value.map((step) => {
+    const problem = stepProblem(step);
+    return problem ? STEP_PROBLEMS[problem] : null;
+  }),
+);
+const warnings = computed(() => sequenceWarnings(draft.value).map((warning) => SEQUENCE_WARNINGS[warning]));
 const hasSavedSteps = computed(() => steps.rows.value.length > 0);
 
 const save = useAction('save_sequence_steps', { onSuccess: markSaved });
 
 function submit() {
   if (problems.value.some(Boolean)) return;
-  void save.run({ p_campaign_id: props.campaignId, p_steps: stepsPayload(draft.value, templates.families.value) }).catch(() => undefined);
+  void save.trigger({ p_campaign_id: props.campaignId, p_steps: stepsPayload(draft.value, templates.families.value) });
 }
 </script>
 
 <template>
   <div class="flex flex-col gap-4">
-    <StateView :loading="steps.isLoading.value || templates.isLoading.value" :error="steps.error.value ?? templates.error.value" @retry="steps.refetch()">
+    <StateView :loading="reads.isLoading.value" :error="reads.error.value" @retry="reads.refetch()">
       <p v-if="draft.length === 0" class="text-sm text-muted-foreground">No steps yet. Add the first email.</p>
       <ol class="flex flex-col gap-2">
         <li v-for="(step, index) in draft" :key="index" class="flex flex-col gap-1 rounded-md border border-border p-3">
           <div class="flex items-center gap-3 text-sm">
             <span class="w-14 font-medium">Step {{ index + 1 }}</span>
-            <SelectInput v-model="step.channel" :options="channelOptions" class="w-36" :aria-label="`Channel of step ${index + 1}`" />
+            <Select v-model="step.channel" :options="channelOptions" class="w-36" :aria-label="`Channel of step ${index + 1}`" />
             <template v-if="index > 0">
               <span class="text-muted-foreground">after</span>
               <Input v-model="step.delay_days" inputmode="numeric" class="w-16" :aria-label="`Days before step ${index + 1}`" />
               <span class="text-muted-foreground">days</span>
             </template>
             <span v-else class="text-muted-foreground">drafted by hand</span>
-            <SelectInput
+            <Select
               v-if="step.channel === 'email'"
               v-model="step.template_key"
               :options="templateOptions"

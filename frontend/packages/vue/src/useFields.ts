@@ -1,5 +1,5 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import type { Json, ViewRow } from '@crm/core';
+import { asObject, asTexts, type ViewRow } from '@crm/core';
 import { useView } from './useView';
 
 export type FieldEntity = 'company' | 'contact' | 'enrollment' | 'deal';
@@ -13,8 +13,7 @@ export function fieldType(definition: Pick<FieldDefinition, 'type'>): FieldType 
 }
 
 export function fieldChoices(definition: Pick<FieldDefinition, 'options'>): string[] {
-  const options = definition.options as { choices?: Json } | null;
-  return Array.isArray(options?.choices) ? options.choices.filter((c): c is string => typeof c === 'string') : [];
+  return asTexts(asObject(definition.options).choices);
 }
 
 export function useFieldDefinitions(
@@ -25,7 +24,7 @@ export function useFieldDefinitions(
     const campaign = toValue(campaignId);
     return {
       filters: [{ column: 'entity', op: 'eq', value: toValue(entity) }],
-      or: campaign ? `campaign_id.is.null,campaign_id.eq.${campaign}` : 'campaign_id.is.null',
+      anyOf: [{ column: 'campaign_id', op: 'is', value: null }, ...(campaign ? [{ column: 'campaign_id', op: 'eq', value: campaign } as const] : [])],
       order: [{ column: 'label' }],
       count: null,
     };

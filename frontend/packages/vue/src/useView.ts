@@ -1,10 +1,8 @@
-import { keepPreviousData, useQuery } from '@tanstack/vue-query';
-import { computed, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
+import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue';
 import {
+  MAX_PAGE_SIZE,
   fetchRow,
   fetchView,
-  toCrmError,
-  type CrmError,
   type Filter,
   type Order,
   type ViewColumn,
@@ -13,8 +11,7 @@ import {
   type ViewRow,
   type ViewWithId,
 } from '@crm/core';
-import { viewQueryKey } from './keys';
-import { useCrm } from './plugin';
+import { useCrmQuery } from './useCrmQuery';
 
 export type ViewSpec<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>> = Omit<ViewQuery<V, C>, 'view'>;
 
@@ -26,21 +23,16 @@ interface KeepOptions {
   readonly keepWhilePaging?: boolean;
 }
 
-function sameRows(spec: unknown): string {
+const SPEC_POSITION = 4;
+
+function sameList(spec: unknown): string {
   if (typeof spec !== 'object' || spec === null) return JSON.stringify(spec);
   const { page: _page, order: _order, ...rest } = spec as Record<string, unknown>;
   return JSON.stringify(rest);
 }
 
-function useScope() {
-  const crm = useCrm();
-  const store = crm.useSessionStore();
-  const scope = computed(() => store.scope);
-  return { crm, scope };
-}
-
-function asCrmError(error: Ref<unknown>) {
-  return computed<CrmError | null>(() => (error.value ? toCrmError(error.value) : null));
+function sameListAndScope(previous: readonly unknown[], next: readonly unknown[]): boolean {
+  return previous[1] === next[1] && sameList(previous[SPEC_POSITION]) === sameList(next[SPEC_POSITION]);
 }
 
 export function useView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
@@ -48,34 +40,42 @@ export function useView<V extends ViewName, C extends ViewColumn<V> = ViewColumn
   spec: MaybeRefOrGetter<ViewSpec<V, C>> = {},
   options: ViewOptions & KeepOptions = {},
 ) {
-  const { crm, scope } = useScope();
-  const query = useQuery({
-    queryKey: computed(() => viewQueryKey(scope.value, view, toValue(spec))),
-    queryFn: () => fetchView<V, C>(crm.client, { ...toValue(spec), view }),
-    enabled: computed(() => scope.value !== null && (toValue(options.enabled) ?? true)),
-    placeholderData: (previous, previousQuery) =>
-      options.keepWhilePaging &&
-      previousQuery?.queryKey[1] === scope.value &&
-      sameRows(previousQuery.queryKey[4]) === sameRows(toValue(spec))
-        ? keepPreviousData(previous)
-        : undefined,
+  const query = useCrmQuery({
+    key: () => ['view', view, toValue(spec)],
+    fn: ({ client }) => fetchView<V, C>(client, { ...toValue(spec), view }),
+    invalidatedBy: [view],
+    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
+    ...(options.keepWhilePaging ? { keepPrevious: sameListAndScope } : {}),
   });
-  const page = computed(() => (scope.value === null ? undefined : query.data.value));
   return {
-    rows: computed(() => page.value?.rows ?? []),
-    total: computed(() => page.value?.total ?? null),
+    rows: computed(() => query.data.value?.rows ?? []),
+    total: computed(() => query.data.value?.total ?? null),
     isLoading: query.isLoading,
     isFetching: query.isFetching,
-    error: asCrmError(query.error),
+    error: query.error,
     refetch: query.refetch,
+  };
+}
+
+export type CappedSpec<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>> = Omit<ViewSpec<V, C>, 'page' | 'count'>;
+
+export function useCappedView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
+  view: V,
+  spec: MaybeRefOrGetter<CappedSpec<V, C>> = {},
+  options: ViewOptions = {},
+) {
+  const result = useView<V, C>(view, () => ({ ...toValue(spec), page: { index: 0, size: MAX_PAGE_SIZE }, count: 'exact' }), options);
+  return {
+    ...result,
+    truncated: computed(() => result.total.value !== null && result.total.value > result.rows.value.length),
   };
 }
 
 export interface PagedSpec<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>> {
   readonly columns?: readonly C[];
-  readonly filters?: readonly Filter[];
-  readonly or?: string;
-  readonly order?: readonly Order[];
+  readonly filters?: readonly Filter<V>[];
+  readonly anyOf?: readonly Filter<V>[];
+  readonly order?: readonly Order<V>[];
 }
 
 export function usePagedView<V extends ViewName, C extends ViewColumn<V> = ViewColumn<V>>(
@@ -117,17 +117,17 @@ export function usePagedView<V extends ViewName, C extends ViewColumn<V> = ViewC
 }
 
 export function useRow<V extends ViewWithId>(view: V, id: MaybeRefOrGetter<string | null | undefined>, options: ViewOptions = {}) {
-  const { crm, scope } = useScope();
-  const query = useQuery({
-    queryKey: computed(() => viewQueryKey(scope.value, view, { id: toValue(id) })),
-    queryFn: () => fetchRow(crm.client, view, toValue(id) as string),
-    enabled: computed(() => scope.value !== null && !!toValue(id) && (toValue(options.enabled) ?? true)),
+  const query = useCrmQuery({
+    key: () => ['view', view, { id: toValue(id) }],
+    fn: ({ client }) => fetchRow(client, view, toValue(id) as string),
+    invalidatedBy: [view],
+    enabled: () => !!toValue(id) && (toValue(options.enabled) ?? true),
   });
   return {
-    row: computed<ViewRow<V> | null>(() => (scope.value === null ? null : (query.data.value ?? null))),
+    row: computed<ViewRow<V> | null>(() => query.data.value ?? null),
     isLoading: query.isLoading,
     isFetching: query.isFetching,
-    error: asCrmError(query.error),
+    error: query.error,
     refetch: query.refetch,
   };
 }

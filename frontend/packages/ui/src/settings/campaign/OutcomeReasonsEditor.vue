@@ -1,32 +1,42 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useCampaignViewKey, useDraft, useSavedNotice, useStages, OUTCOME_REASONS_KEY } from '@crm/vue';
+import {
+  blankOutcomeReason,
+  isOutcomeStage,
+  outcomeReasonsValue,
+  readOutcomeReasons,
+  removeItem,
+  useCampaignView,
+  useDraft,
+  usePipelineStages,
+  useSavedNotice,
+  OUTCOME_REASONS_KEY,
+} from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import Textarea from '../../primitives/Textarea.vue';
 import StateView from '../../parts/StateView.vue';
-import FormField from '../parts/FormField.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
-import { removeItem } from '../parts/listEdit';
-import { blankOutcomeReason, isOutcomeStage, outcomeReasonsValue, readOutcomeReasons } from './outcomeReasons';
+import FormField from '../../parts/FormField.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
+
 
 const props = defineProps<{ campaignId: string }>();
 
-const view = useCampaignViewKey(() => props.campaignId);
-const stages = useStages(() => view.campaign.value?.pipeline_id ?? null);
-const { draft } = useDraft(() => view.campaign.value?.view ?? null, readOutcomeReasons, () => props.campaignId);
+const view = useCampaignView(() => props.campaignId);
+const pipeline = usePipelineStages(() => view.campaign.value?.pipeline_id ?? null);
+const stages = computed(() => pipeline.stages.value);
+const { draft } = useDraft(() => view.campaign.value?.view ?? null, readOutcomeReasons, { identity: () => props.campaignId });
 const baseline = computed(() => JSON.stringify(outcomeReasonsValue(readOutcomeReasons(view.campaign.value?.view ?? null))));
 const dirty = computed(() => JSON.stringify(outcomeReasonsValue(draft.value)) !== baseline.value);
 const { saved, markSaved } = useSavedNotice(dirty);
 
-const startId = computed(() => stages.rows.value.find((s) => s.kind === 'open')?.id ?? null);
-const labelOf = (key: string) => stages.rows.value.find((s) => s.key === key)?.label ?? key;
+const labelOf = (key: string) => stages.value.find((s) => s.key === key)?.label ?? key;
 const addable = computed(() => {
   const used = new Set(draft.value.map((row) => row.stage_key));
-  const free = stages.rows.value.filter((s) => s.key && !used.has(s.key));
+  const free = stages.value.filter((s) => s.key && !used.has(s.key));
   const outcome = free
-    .filter((s) => isOutcomeStage(s, s.id === startId.value))
+    .filter((s) => isOutcomeStage(s, s.isStart))
     .sort((a, b) => Number(b.kind === 'lost') - Number(a.kind === 'lost'));
   const other = free.filter((s) => !outcome.includes(s));
   return [
@@ -43,10 +53,7 @@ function add() {
 }
 
 function submit() {
-  void view
-    .write(OUTCOME_REASONS_KEY, outcomeReasonsValue(draft.value))
-    .then(markSaved)
-    .catch(() => undefined);
+  view.write(OUTCOME_REASONS_KEY, outcomeReasonsValue(draft.value)).then(markSaved, () => undefined);
 }
 </script>
 
@@ -77,7 +84,7 @@ function submit() {
         </label>
       </div>
       <div class="flex items-center gap-2">
-        <SelectInput v-model="toAdd" :options="addable" placeholder="Choose a stage…" class="max-w-xs" aria-label="Stage to ask a reason for" />
+        <Select v-model="toAdd" :options="addable" placeholder="Choose a stage…" class="max-w-xs" aria-label="Stage to ask a reason for" />
         <Button size="sm" :disabled="!toAdd" @click="add">Ask for a reason</Button>
       </div>
       <SaveBar

@@ -1,37 +1,49 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useAction, useCampaigns, useDraft, usePipelines, useSavedNotice, useStages } from '@crm/vue';
-import Badge from '../../primitives/Badge.vue';
-import Button from '../../primitives/Button.vue';
-import Input from '../../primitives/Input.vue';
-import StateView from '../../parts/StateView.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import RowControls from '../parts/RowControls.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
-import { nameClash } from '../parts/nameClash';
-import { moveItem, removeItem } from '../parts/listEdit';
 import {
   blankStage,
   campaignsUsingKeys,
+  moveItem,
   pipelineErrors,
   pipelineToDraft,
   pipelineValues,
   pipelineWarnings,
   removedStageKeys,
+  removeItem,
   STAGE_KINDS,
   stageKeyError,
-} from './stagesDraft';
+  useAction,
+  useCampaigns,
+  useDraft,
+  usePipelineStages,
+  usePipelines,
+  useSavedNotice,
+} from '@crm/vue';
+import Badge from '../../primitives/Badge.vue';
+import Button from '../../primitives/Button.vue';
+import Input from '../../primitives/Input.vue';
+import StateView from '../../parts/StateView.vue';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import RowControls from '../RowControls.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
+import { nameClash } from '../nameClash';
+
+import { PIPELINE_PROBLEMS, PIPELINE_WARNINGS, STAGE_KEY_PROBLEMS } from '../settingsText';
 
 const pipelineId = defineModel<string | null>('pipelineId', { default: null });
 
 const pipelines = usePipelines();
-const stages = useStages(pipelineId);
+const stages = usePipelineStages(pipelineId);
 const campaigns = useCampaigns();
 const pipeline = computed(() => pipelines.rows.value.find((p) => p.id === pipelineId.value) ?? null);
 const isNew = computed(() => !pipelineId.value);
-const { draft, dirty } = useDraft(() => ({ pipeline: pipeline.value, stages: isNew.value ? [] : stages.rows.value }), (source) => pipelineToDraft(source.pipeline, source.stages), pipelineId);
+const { draft, dirty } = useDraft(
+  () => ({ pipeline: pipeline.value, stages: isNew.value ? [] : stages.stages.value }),
+  (source) => pipelineToDraft(source.pipeline, source.stages),
+  { identity: pipelineId },
+);
 const { saved, markSaved } = useSavedNotice(dirty);
 
 const items = computed(() => pipelines.rows.value.map((p) => ({ id: p.id, label: `${p.name} (${p.kind})` })));
@@ -42,9 +54,14 @@ const pipelineKinds = [
 ];
 
 const nameError = computed(() => nameClash(pipelines.rows.value, draft.value.name, pipelineId.value, 'pipeline'));
-const errors = computed(() => [...pipelineErrors(draft.value, isNew.value), ...(nameError.value ? [nameError.value] : [])]);
-const warnings = computed(() => pipelineWarnings(draft.value));
-const removed = computed(() => (isNew.value ? [] : removedStageKeys(draft.value, stages.rows.value)));
+const problems = computed(() => pipelineErrors(draft.value, isNew.value).map((problem) => PIPELINE_PROBLEMS[problem]));
+const errors = computed(() => [...problems.value, ...(nameError.value ? [nameError.value] : [])]);
+const warnings = computed(() => pipelineWarnings(draft.value).map((warning) => PIPELINE_WARNINGS[warning]));
+const keyProblem = (index: number) => {
+  const problem = stageKeyError(draft.value.stages, index);
+  return problem ? STAGE_KEY_PROBLEMS[problem] : null;
+};
+const removed = computed(() => (isNew.value ? [] : removedStageKeys(draft.value, stages.stages.value)));
 const affectedCampaigns = computed(() =>
   campaignsUsingKeys(campaigns.rows.value.filter((c) => c.pipeline_id === pipelineId.value), removed.value),
 );
@@ -62,7 +79,7 @@ function addStage() {
 
 function submit() {
   if (errors.value.length) return;
-  void save.run({ p_values: pipelineValues(draft.value, pipelineId.value) }).catch(() => undefined);
+  void save.trigger({ p_values: pipelineValues(draft.value, pipelineId.value) });
 }
 </script>
 
@@ -76,7 +93,7 @@ function submit() {
         <Input v-model="draft.name" :invalid="!!nameError" />
       </FormField>
       <FormField label="Kind" :hint="isNew ? null : 'The kind cannot change after creation.'">
-        <SelectInput v-model="draft.kind" :options="pipelineKinds" :disabled="!isNew" />
+        <Select v-model="draft.kind" :options="pipelineKinds" :disabled="!isNew" />
       </FormField>
     </div>
     <StateView v-if="!isNew" :loading="stages.isLoading.value" :error="stages.error.value" @retry="stages.refetch()" />
@@ -101,13 +118,13 @@ function submit() {
               v-model="stage.key"
               :aria-label="`Key of stage ${index + 1}`"
               :disabled="stage.saved"
-              :invalid="!!stageKeyError(draft.stages, index)"
+              :invalid="!!keyProblem(index)"
               :title="stage.saved ? 'Saved keys stay: rules, settings and leads use them.' : undefined"
             />
-            <span v-if="stageKeyError(draft.stages, index)" class="text-xs text-danger">{{ stageKeyError(draft.stages, index) }}</span>
+            <span v-if="keyProblem(index)" class="text-xs text-danger">{{ keyProblem(index) }}</span>
           </td>
           <td class="py-2 pr-2">
-            <SelectInput v-model="stage.kind" :options="kindOptions" :aria-label="`Kind of stage ${index + 1}`" />
+            <Select v-model="stage.kind" :options="kindOptions" :aria-label="`Kind of stage ${index + 1}`" />
           </td>
           <td class="py-2 pr-2">
             <label class="flex h-9 items-center gap-2">
@@ -137,7 +154,7 @@ function submit() {
         These campaigns move leads into a removed stage and stop doing so: {{ affectedCampaigns.join(', ') }}.
       </li>
     </ul>
-    <p v-if="errors.length && dirty" class="text-sm text-danger">{{ errors.filter((e) => e !== nameError).join(' ') }}</p>
+    <p v-if="problems.length && dirty" class="text-sm text-danger">{{ problems.join(' ') }}</p>
     <SaveBar
       :label="isNew ? 'Create pipeline' : 'Save stages'"
       :pending="save.pending.value"

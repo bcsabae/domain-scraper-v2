@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import type { OutcomeReason } from '@crm/vue';
-import ActionButton from '../parts/ActionButton.vue';
+import { computed } from 'vue';
+import { useStageMove, type OutcomeReason, type PipelineStage } from '@crm/vue';
+import Button from '../primitives/Button.vue';
+import ActionError from '../parts/ActionError.vue';
+import StageReasonDialog from './StageReasonDialog.vue';
 
 export interface OutcomeSpec {
   readonly stageKey: string;
@@ -9,35 +12,40 @@ export interface OutcomeSpec {
   readonly reason?: OutcomeReason;
 }
 
-defineProps<{ enrollmentId: string; outcomes: readonly OutcomeSpec[]; currentStageKey?: string | null; size?: 'sm' | 'md' }>();
+const props = defineProps<{
+  campaignId: string;
+  enrollmentId: string;
+  outcomes: readonly OutcomeSpec[];
+  currentStageKey?: string | null;
+  size?: 'sm' | 'md';
+}>();
 const emit = defineEmits<{ done: [stageKey: string] }>();
+
+const overrides = computed(() => Object.fromEntries(props.outcomes.flatMap((outcome) => (outcome.reason ? [[outcome.stageKey, outcome.reason]] : []))));
+const move = useStageMove(() => props.campaignId, { reasons: overrides });
+const labels = computed<Pick<PipelineStage, 'key' | 'label'>[]>(() => props.outcomes.map((outcome) => ({ key: outcome.stageKey, label: outcome.label })));
+
+async function choose(stageKey: string) {
+  if (await move.request(props.enrollmentId, stageKey)) emit('done', stageKey);
+}
 </script>
 
 <template>
-  <div class="flex flex-wrap items-start gap-2">
-    <ActionButton
-      v-for="outcome in outcomes"
-      :key="outcome.stageKey"
-      action="move_stage"
-      :args="{ p_enrollment_id: enrollmentId, p_stage_key: outcome.stageKey }"
-      :reason="
-        outcome.reason
-          ? {
-              arg: 'p_reason',
-              title: outcome.reason.title ?? outcome.label,
-              label: outcome.reason.label,
-              required: outcome.reason.required,
-              choices: outcome.reason.choices,
-              submitLabel: outcome.label,
-            }
-          : undefined
-      "
-      :variant="outcome.variant ?? 'secondary'"
-      :size="size ?? 'md'"
-      :disabled="currentStageKey === outcome.stageKey"
-      @done="emit('done', outcome.stageKey)"
-    >
-      {{ outcome.label }}
-    </ActionButton>
+  <div v-if="move.allowed.value" class="flex flex-col gap-1">
+    <div class="flex flex-wrap items-start gap-2">
+      <Button
+        v-for="outcome in outcomes"
+        :key="outcome.stageKey"
+        :variant="outcome.variant ?? 'secondary'"
+        :size="size ?? 'md'"
+        :disabled="currentStageKey === outcome.stageKey || (move.pending.value && move.asking.value === null)"
+        :pending="move.pending.value && move.asking.value === null"
+        @click="choose(outcome.stageKey)"
+      >
+        {{ outcome.label }}
+      </Button>
+    </div>
+    <ActionError v-if="!move.asking.value" :error="move.error.value" />
+    <StageReasonDialog :move="move" :stages="labels" />
   </div>
 </template>

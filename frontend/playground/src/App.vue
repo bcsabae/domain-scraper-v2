@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { useSession } from '@crm/vue';
-import { Button, StateView } from '@crm/ui';
+import { computed } from 'vue';
+import { Button, Select, StateView } from '@crm/ui';
 import SignIn from './SignIn.vue';
 import WorkspacePicker from './WorkspacePicker.vue';
 
 const session = useSession();
+const workspaceOptions = computed(() => session.workspaces.map((w) => ({ value: w.id, label: w.name })));
+const workspaceId = computed({ get: () => session.workspace?.id ?? '', set: (id: string) => session.selectWorkspace(id) });
 </script>
 
 <template>
@@ -19,15 +22,7 @@ const session = useSession();
     <header class="flex items-center justify-between border-b border-border bg-surface px-6 py-3">
       <span class="font-semibold">CRM playground</span>
       <div class="flex items-center gap-3 text-sm">
-        <select
-          v-if="session.workspaces.length > 1"
-          aria-label="Workspace"
-          class="h-8 rounded-md border border-border bg-surface px-2"
-          :value="session.workspace?.id"
-          @change="session.selectWorkspace(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="w in session.workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
-        </select>
+        <Select v-if="session.workspaces.length > 1" v-model="workspaceId" :options="workspaceOptions" size="sm" class="w-auto" aria-label="Workspace" />
         <span v-else>{{ session.workspace?.name }}</span>
         <span class="text-muted-foreground">{{ session.user?.email }} · {{ session.role }}</span>
         <Button size="sm" @click="session.signOut()">Sign out</Button>

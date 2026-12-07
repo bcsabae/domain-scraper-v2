@@ -1,38 +1,32 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { WEBHOOK_EVENTS, webhookFilterSchema, webhookOptionsSchema } from '@crm/core';
-import { useAction, useProblemFlags, useRecordDraft, useSavedNotice, useSession, useWebhooks } from '@crm/vue';
+import { isPublicHttpsUrl, useRecordEditor, useSession, useWebhooks, webhookToDraft, webhookValues } from '@crm/vue';
 import Badge from '../../primitives/Badge.vue';
 import Input from '../../primitives/Input.vue';
 import ActionButton from '../../parts/ActionButton.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
-import { webhookToDraft, webhookUrlProblem, webhookValues } from './webhookDraft';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
+import { WEBHOOK_URL_PROBLEM } from '../settingsText';
 
 const webhooks = useWebhooks();
 const session = useSession();
-const { selectedId, selected, draft, dirty } = useRecordDraft(webhooks.rows, webhookToDraft);
-const { saved, markSaved } = useSavedNotice(dirty);
-const checks = useProblemFlags();
+const { selectedId, selected, draft, dirty, saved, checks, save, submit } = useRecordEditor({
+  rows: webhooks.rows,
+  toDraft: webhookToDraft,
+  action: 'save_webhook',
+  toArgs: (values, id) => ({ p_values: webhookValues(values, id, session.isOwner) }),
+});
 
 const items = computed(() => webhooks.rows.value.map((w) => ({ id: w.id, label: `${w.event} → ${w.url}` })));
 const eventOptions = WEBHOOK_EVENTS.map((event) => ({ value: event, label: event === 'manual' ? 'manual (sent by hand)' : event }));
 const urlLocked = computed(() => !!selected.value?.has_secret && !session.isOwner);
-const urlProblem = computed(() => (dirty.value ? webhookUrlProblem(draft.value.url) : null));
-const save = useAction('save_webhook', {
-  onSuccess: (id) => {
-    selectedId.value = id;
-    markSaved();
-  },
-});
-
-function submit() {
-  void save.run({ p_values: webhookValues(draft.value, selectedId.value, session.isOwner) }).catch(() => undefined);
-}
+const urlValid = computed(() => isPublicHttpsUrl(draft.value.url));
+const urlProblem = computed(() => (dirty.value && !urlValid.value ? WEBHOOK_URL_PROBLEM : null));
 </script>
 
 <template>
@@ -43,7 +37,7 @@ function submit() {
           <RecordPicker v-model="selectedId" label="Webhook" :items="items" new-label="New webhook…" />
         </FormField>
         <FormField label="Event">
-          <SelectInput v-model="draft.event" :options="eventOptions" />
+          <Select v-model="draft.event" :options="eventOptions" />
         </FormField>
       </div>
       <FormField label="Address" :error="urlProblem" :hint="urlLocked ? 'This webhook is signed; only the owner changes its address.' : null">
@@ -76,7 +70,7 @@ function submit() {
       <SaveBar
         :label="selectedId ? 'Save webhook' : 'Create webhook'"
         :pending="save.pending.value"
-        :disabled="!!webhookUrlProblem(draft.url) || checks.any.value || (!!selectedId && !dirty)"
+        :disabled="!urlValid || checks.any.value || (!!selectedId && !dirty)"
         :allowed="save.allowed.value"
         :saved="saved"
         :error="save.error.value"

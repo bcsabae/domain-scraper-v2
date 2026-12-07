@@ -4,7 +4,6 @@ import { callRpc, fetchView, type CrmClient, type CrmError } from '@crm/core';
 import {
   contactCandidates,
   createCrm,
-  timelineSummary,
   useAction,
   useMessageQueue,
   useRow,
@@ -89,7 +88,7 @@ describe('lead review against the stack', () => {
     await expect.poll(() => timeline.isLoading.value).toBe(false);
     const note = run(() => useAction('add_note'));
     await note.run({ p_subject: { company_id: companyId }, p_text: 'Called, call back after the holidays' });
-    await expect.poll(() => timeline.rows.value.map((row) => timelineSummary(row))).toContain('Called, call back after the holidays');
+    await expect.poll(() => timeline.rows.value.map((row) => (row.payload as { text?: string }).text)).toContain('Called, call back after the holidays');
   });
 
   it('drafts, names missing placeholders, approves, schedules and marks a message sent', async () => {
@@ -115,7 +114,7 @@ describe('lead review against the stack', () => {
     await expect.poll(() => queued.rows.value.map((m) => [m.id, m.status, m.delivery])).toEqual([[messageId, 'approved', 'gmail_draft']]);
     await expect.poll(() => drafts.rows.value).toEqual([]);
     const sendJob = run(() => useSendJob(messageId));
-    await expect.poll(() => sendJob.job.value?.status).toBe('queued');
+    await expect.poll(() => sendJob.latest.value?.status).toBe('queued');
 
     const sendAt = new Date(Date.now() + 86400000).toISOString();
     await run(() => useAction('schedule_message')).run({ p_message_id: messageId, p_send_at: sendAt });

@@ -2,35 +2,42 @@
 import { computed } from 'vue';
 import { conditionSchema } from '@crm/core';
 import {
+  blankRule,
+  combineReads,
+  moveItem,
+  removeItem,
+  rulesComparable,
+  rulesPayload,
+  rulesToDraft,
+  toBuilder,
   useAction,
   useCampaign,
   useDraft,
   useFieldDefinitions,
+  usePipelineStages,
   useProblemFlags,
   useQualificationRules,
   useSavedNotice,
-  useStages,
 } from '@crm/vue';
 import Button from '../../primitives/Button.vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
-import FormField from '../parts/FormField.vue';
-import RowControls from '../parts/RowControls.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
-import { moveItem, removeItem } from '../parts/listEdit';
+import FormField from '../../parts/FormField.vue';
+import RowControls from '../RowControls.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
+
 import ConditionBuilder from './ConditionBuilder.vue';
 import { definitionFields, LEAD_BUILT_IN_FIELDS, mergeFields } from './conditionFields';
-import { toBuilder } from './conditionModel';
-import { blankRule, rulesComparable, rulesPayload, rulesToDraft } from './rulesDraft';
 
 const props = defineProps<{ campaignId: string }>();
 
 const campaign = useCampaign(() => props.campaignId);
 const pipelineId = computed(() => campaign.row.value?.pipeline_id ?? null);
-const stages = useStages(pipelineId);
+const stages = usePipelineStages(pipelineId);
 const rules = useQualificationRules(() => props.campaignId);
+const reads = combineReads(campaign, rules, stages);
 const companyFields = useFieldDefinitions('company');
 const contactFields = useFieldDefinitions('contact');
 const enrollmentFields = useFieldDefinitions('enrollment', () => props.campaignId);
@@ -44,11 +51,15 @@ const fields = computed(() =>
   ),
 );
 const stageOptions = computed(() =>
-  stages.rows.value.filter((s) => s.key).map((s) => ({ value: s.key as string, label: `${s.label}${s.is_automatic ? ' (automatic)' : ''}` })),
+  stages.stages.value.filter((s) => s.key).map((s) => ({ value: s.key as string, label: `${s.label}${s.is_automatic ? ' (automatic)' : ''}` })),
 );
 
-const { draft } = useDraft(() => ({ rules: rules.rows.value, stages: stages.rows.value }), (source) => rulesToDraft(source.rules, source.stages), () => props.campaignId);
-const baseline = computed(() => rulesComparable(rulesToDraft(rules.rows.value, stages.rows.value)));
+const { draft } = useDraft(
+  () => ({ rules: rules.rows.value, stages: stages.stages.value }),
+  (source) => rulesToDraft(source.rules, source.stages),
+  { identity: () => props.campaignId },
+);
+const baseline = computed(() => rulesComparable(rulesToDraft(rules.rows.value, stages.stages.value)));
 const dirty = computed(() => rulesComparable(draft.value) !== baseline.value);
 const { saved, markSaved } = useSavedNotice(dirty);
 const checks = useProblemFlags();
@@ -56,16 +67,16 @@ const missingStage = computed(() => draft.value.some((rule) => !rule.stage_key))
 const save = useAction('save_qualification_rules', { onSuccess: markSaved });
 
 function submit() {
-  void save.run({ p_campaign_id: props.campaignId, p_rules: rulesPayload(draft.value) }).catch(() => undefined);
+  void save.trigger({ p_campaign_id: props.campaignId, p_rules: rulesPayload(draft.value) });
 }
 </script>
 
 <template>
   <div class="flex flex-col gap-4">
     <StateView
-      :loading="campaign.isLoading.value || rules.isLoading.value || stages.isLoading.value"
-      :error="campaign.error.value ?? rules.error.value ?? stages.error.value"
-      @retry="rules.refetch()"
+      :loading="reads.isLoading.value"
+      :error="reads.error.value"
+      @retry="reads.refetch()"
     >
       <p class="text-sm text-muted-foreground">
         Rules are checked from top to bottom; the first that matches moves the lead. They only move leads in the first stage or in automatic stages.
@@ -84,7 +95,7 @@ function submit() {
           </div>
           <div class="grid grid-cols-2 gap-3">
             <FormField :label="`Stage of rule ${index + 1}`" :error="rule.stage_key ? null : 'Choose a stage.'">
-              <SelectInput v-model="rule.stage_key" :options="stageOptions" placeholder="Choose a stage…" :invalid="!rule.stage_key" />
+              <Select v-model="rule.stage_key" :options="stageOptions" placeholder="Choose a stage…" :invalid="!rule.stage_key" />
             </FormField>
             <FormField :label="`Outcome reason of rule ${index + 1}`" optional>
               <Input v-model="rule.outcome_reason" />

@@ -1,6 +1,7 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import type { ViewRow } from '@crm/core';
 import { useSession } from '../plugin';
+import { useLatestJobs } from '../useLatestJobs';
 import { usePagedView, useRow, useView } from '../useView';
 
 type Id = MaybeRefOrGetter<string | null | undefined>;
@@ -21,14 +22,6 @@ export function usePipelines(kind: MaybeRefOrGetter<PipelineKind | null> = null)
     const wanted = toValue(kind);
     return { filters: wanted ? [{ column: 'kind', op: 'eq', value: wanted }] : [], order: [{ column: 'name' }], count: null };
   });
-}
-
-export function useStages(pipelineId: Id) {
-  return useView(
-    'stages',
-    () => ({ filters: [{ column: 'pipeline_id', op: 'eq', value: toValue(pipelineId) }], order: [{ column: 'position' }], count: null }),
-    { enabled: has(pipelineId) },
-  );
 }
 
 export function useCampaigns() {
@@ -104,19 +97,15 @@ export function useSuppressions(pageSize: MaybeRefOrGetter<number> = 25) {
   return usePagedView('suppressions', { order: [{ column: 'created_at', ascending: false }] }, { pageSize });
 }
 
+export const BACKFILL_JOBS_SHOWN = 100;
+
 export function useBackfillJobs(signalId: Id) {
-  return useView(
-    'jobs',
-    () => ({
-      columns: ['id', 'status', 'last_error', 'company_id', 'updated_at'],
-      filters: [
-        { column: 'kind', op: 'eq', value: 'backfill' },
-        { column: 'payload->>signal_id', op: 'eq', value: toValue(signalId) },
-      ],
-      order: [{ column: 'updated_at', ascending: false }],
-      page: { index: 0, size: 100 },
-    }),
-    { enabled: has(signalId) },
+  return useLatestJobs(
+    () => [
+      { column: 'kind', op: 'eq', value: 'backfill' },
+      { column: 'payload->>signal_id', op: 'eq', value: toValue(signalId) },
+    ],
+    { enabled: has(signalId), limit: BACKFILL_JOBS_SHOWN },
   );
 }
 

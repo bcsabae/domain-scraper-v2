@@ -1,4 +1,4 @@
-import { knownErrorText } from '@crm/core';
+import type { ApproveMode, MessageState, ScheduleProblem } from '@crm/vue';
 import type { BadgeTone } from '../primitives/Badge.vue';
 
 export interface MessageStatusLook {
@@ -21,6 +21,20 @@ const DELIVERY_LABELS: Readonly<Record<string, string>> = {
   app_send: 'Sent by the app',
 };
 
+export const MESSAGE_STATE_LABELS: Readonly<Record<MessageState, string>> = {
+  drafts: 'Drafts',
+  follow_ups: 'Follow-ups due',
+  queued: 'Approved and scheduled',
+  sent: 'Sent',
+  replies: 'Replies',
+  failed: 'Failed',
+};
+
+export const SCHEDULE_PROBLEMS: Readonly<Record<ScheduleProblem, string>> = {
+  missing: 'Choose a date and time.',
+  past: 'Choose a time in the future.',
+};
+
 export function messageStatusLook(status: string): MessageStatusLook {
   return STATUS_LOOKS[status] ?? { tone: 'neutral', label: status };
 }
@@ -29,13 +43,16 @@ export function deliveryLabel(delivery: string | null | undefined): string | nul
   return delivery ? (DELIVERY_LABELS[delivery] ?? delivery) : null;
 }
 
-export function formatWhen(value: string | null | undefined, locale?: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
-
-export function failureText(lastError: string | null | undefined): string | null {
-  if (!lastError) return null;
-  return knownErrorText(lastError.split(':')[0]?.trim() ?? '') ?? lastError;
+export function approveLabel(mode: ApproveMode): string {
+  switch (mode.kind) {
+    case 'draft':
+      return 'Approve: Gmail draft';
+    case 'send_now':
+      return 'Approve: send now';
+    case 'send_later':
+      return `Approve: send in ${mode.delayMinutes} min`;
+    case 'no_campaign':
+    case 'unknown':
+      return 'Approve';
+  }
 }

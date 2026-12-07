@@ -1,5 +1,5 @@
 import type { Role } from './api';
-import type { CrmClient } from './client';
+import { setClientScope, type CrmClient } from './client';
 import { CrmError, toCrmError } from './errors';
 
 export type SessionStatus = 'loading' | 'signed_out' | 'no_access' | 'choosing_workspace' | 'ready';
@@ -23,8 +23,8 @@ export interface SessionState {
 }
 
 export interface WorkspaceMemory {
-  read(): string | null;
-  write(id: string | null): void;
+  read(userId: string): string | null;
+  write(userId: string, workspaceId: string | null): void;
 }
 
 export const noWorkspaceMemory: WorkspaceMemory = { read: () => null, write: () => {} };
@@ -95,7 +95,7 @@ export class CrmSession {
   selectWorkspace(id: string): SessionState {
     const workspace = this.current.workspaces.find((w) => w.id === id);
     if (!workspace) throw new CrmError('forbidden', '42501', 'not_a_member', id);
-    this.memory.write(workspace.id);
+    if (this.current.user) this.memory.write(this.current.user.id, workspace.id);
     return this.apply({ ...this.current, status: 'ready', workspace });
   }
 
@@ -157,13 +157,13 @@ export class CrmSession {
       .map(({ id, name, role }) => ({ id, name, role }));
     if (workspaces.length === 0) return this.apply({ status: 'no_access', user, workspaces, workspace: null });
     const sameUser = this.current.user?.id === user.id;
-    const choice = this.pickWorkspace(workspaces, sameUser ? this.current.workspace?.id : undefined);
+    const choice = this.pickWorkspace(workspaces, user.id, sameUser ? this.current.workspace?.id : undefined);
     if (!choice) return this.apply({ status: 'choosing_workspace', user, workspaces, workspace: null });
     return this.apply({ status: 'ready', user, workspaces, workspace: choice });
   }
 
-  private pickWorkspace(workspaces: readonly Workspace[], currentId: string | undefined): Workspace | null {
-    for (const id of [currentId, this.memory.read()]) {
+  private pickWorkspace(workspaces: readonly Workspace[], userId: string, currentId: string | undefined): Workspace | null {
+    for (const id of [currentId, this.memory.read(userId)]) {
       const match = workspaces.find((w) => w.id === id);
       if (match) return match;
     }
@@ -172,11 +172,13 @@ export class CrmSession {
 
   private reset(): SessionState {
     this.loadToken += 1;
+    if (this.current.user) this.memory.write(this.current.user.id, null);
     return this.apply(SIGNED_OUT);
   }
 
   private apply(state: SessionState): SessionState {
-    this.client.setWorkspace(state.status === 'ready' ? (state.workspace?.id ?? null) : null);
+    const ready = state.status === 'ready';
+    setClientScope(this.client, { workspaceId: ready ? (state.workspace?.id ?? null) : null, ready });
     this.current = state;
     for (const listener of this.listeners) listener(state);
     return state;

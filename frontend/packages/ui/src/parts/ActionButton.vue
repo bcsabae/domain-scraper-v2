@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import type { CrmError, RpcArgs, RpcName, RpcResult } from '@crm/core';
 import { useAction } from '@crm/vue';
 import Button from '../primitives/Button.vue';
+import ActionError from './ActionError.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import ReasonDialog from './ReasonDialog.vue';
 
@@ -13,8 +14,8 @@ export interface ConfirmSpec {
   readonly destructive?: boolean;
 }
 
-export interface ReasonSpec {
-  readonly arg: string;
+export interface ReasonSpec<R extends RpcName> {
+  readonly arg: keyof RpcArgs<R> & string;
   readonly title: string;
   readonly label?: string;
   readonly required?: boolean;
@@ -27,7 +28,7 @@ const props = withDefaults(
     action: R;
     args: RpcArgs<R> | (() => RpcArgs<R>);
     confirm?: ConfirmSpec;
-    reason?: ReasonSpec;
+    reason?: ReasonSpec<R>;
     variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
     size?: 'sm' | 'md' | 'icon';
     disabled?: boolean;
@@ -83,7 +84,7 @@ function submitReason(reason: string | null) {
     >
       <slot />
     </Button>
-    <span v-if="action.error.value && !confirmOpen && !reasonOpen" class="text-xs text-danger" role="alert">{{ action.error.value.userMessage }}</span>
+    <ActionError v-if="!confirmOpen && !reasonOpen" :error="action.error.value" />
     <ConfirmDialog
       v-if="confirm"
       v-model:open="confirmOpen"
@@ -94,7 +95,7 @@ function submitReason(reason: string | null) {
       :pending="action.pending.value"
       @confirm="run()"
     >
-      <p v-if="action.error.value" class="text-sm text-danger" role="alert">{{ action.error.value.userMessage }}</p>
+      <ActionError :error="action.error.value" variant="block" />
     </ConfirmDialog>
     <ReasonDialog
       v-if="reason"
@@ -106,7 +107,8 @@ function submitReason(reason: string | null) {
       :submit-label="reason.submitLabel"
       :pending="action.pending.value"
       @submit="submitReason"
-    />
-    <p v-if="reason && reasonOpen && action.error.value" class="sr-only" role="alert">{{ action.error.value.userMessage }}</p>
+    >
+      <ActionError :error="action.error.value" />
+    </ReasonDialog>
   </span>
 </template>

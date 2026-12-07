@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ArrowDown, ArrowUp } from 'lucide-vue-next';
-import type { Filter } from '@crm/core';
-import { DEFAULT_BOARD_SORT, parseSort, toggleSort, useCampaignBoard, useFieldDefinitions, type BoardColumn, type BoardRow, type StageFilter } from '@crm/vue';
+import {
+  DEFAULT_BOARD_SORT,
+  parseSort,
+  toggleSort,
+  useCampaignBoard,
+  useFieldDefinitions,
+  type BoardColumn,
+  type BoardFilter,
+  type BoardRow,
+  type OutcomeReasons,
+  type StageFilter,
+} from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import StateView from '../parts/StateView.vue';
 import BulkActionBar, { type BuiltInBulkAction, type LeadRef } from './BulkActionBar.vue';
-import { outcomeReasonsOf, type OutcomeReason } from '@crm/vue';
 import ColumnChooser from './ColumnChooser.vue';
 import LeadCell from './LeadCell.vue';
 import PresetPicker from './PresetPicker.vue';
@@ -19,12 +28,12 @@ const props = withDefaults(
   defineProps<{
     campaignId: string;
     stageFilter?: StageFilter | null;
-    filters?: readonly Filter[];
+    filters?: readonly BoardFilter[];
     pageSize?: number;
     extraColumns?: readonly CustomColumn[];
     selectable?: boolean;
     bulkActions?: readonly BuiltInBulkAction[];
-    stageReasons?: Readonly<Record<string, OutcomeReason>>;
+    stageReasons?: OutcomeReasons | null;
     presets?: boolean;
     emptyText?: string;
   }>(),
@@ -34,6 +43,7 @@ const props = withDefaults(
     pageSize: 50,
     extraColumns: () => [],
     selectable: true,
+    stageReasons: null,
     bulkActions: () => ['move', 'crawl', 'enrich'],
     presets: true,
     emptyText: 'No leads here.',
@@ -63,7 +73,6 @@ const sortedBy = computed(() => parseSort(sort.value)[0] ?? null);
 const selected = ref(new Map<string, LeadRef>());
 const selection = computed(() => [...selected.value.values()]);
 const rows = computed(() => board.rows.value);
-const reasons = computed(() => props.stageReasons ?? outcomeReasonsOf(board.stages.campaign.value?.view));
 const pageSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selected.value.has(row.id)));
 
 watch(
@@ -110,7 +119,17 @@ function sortBy(column: BoardColumn) {
         <ColumnChooser v-model="columns" :available="available" />
       </div>
     </div>
-    <BulkActionBar v-if="selectable" :selection="selection" :stages="board.stages.stages.value" :actions="bulkActions" :stage-reasons="reasons" @clear="clearSelection" @done="clearSelection" @narrow="narrowSelection">
+    <BulkActionBar
+      v-if="selectable"
+      :campaign-id="campaignId"
+      :selection="selection"
+      :stages="board.stages.stages.value"
+      :actions="bulkActions"
+      :stage-reasons="stageReasons"
+      @clear="clearSelection"
+      @done="clearSelection"
+      @narrow="narrowSelection"
+    >
       <template #default="scope"><slot name="bulk-actions" v-bind="scope" /></template>
     </BulkActionBar>
     <div class="overflow-x-auto rounded-md border border-border bg-surface">

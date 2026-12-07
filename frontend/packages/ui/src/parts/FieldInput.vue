@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { Json } from '@crm/core';
 import { fieldChoices, fieldType, type FieldDefinition } from '@crm/vue';
 import Input from '../primitives/Input.vue';
+import Select from '../primitives/Select.vue';
 import { inputText, parseFieldInput } from './fieldFormat';
 
 const props = defineProps<{ definition: Pick<FieldDefinition, 'type' | 'options' | 'label'>; id?: string }>();
@@ -33,38 +34,25 @@ function commitText(next: string) {
   model.value = parsed.value;
 }
 
-const boolValue = computed(() => (model.value === true ? 'true' : model.value === false ? 'false' : ''));
-
-function commitBool(next: string) {
-  model.value = next === '' ? null : next === 'true';
-}
+const YES_NO = [
+  { value: 'true', label: 'Yes' },
+  { value: 'false', label: 'No' },
+];
+const choiceOptions = computed(() => choices.value.map((choice) => ({ value: choice, label: choice })));
+const boolValue = computed({
+  get: () => (model.value === true ? 'true' : model.value === false ? 'false' : ''),
+  set: (next: string) => (model.value = next === '' ? null : next === 'true'),
+});
+const choiceValue = computed({
+  get: () => (typeof model.value === 'string' ? model.value : ''),
+  set: (next: string) => (model.value = next || null),
+});
 </script>
 
 <template>
   <div class="flex flex-col gap-1">
-    <select
-      v-if="type === 'boolean'"
-      :id="id"
-      :aria-label="definition.label"
-      :value="boolValue"
-      class="h-9 rounded-md border border-border bg-surface px-2 text-sm"
-      @change="commitBool(($event.target as HTMLSelectElement).value)"
-    >
-      <option value="">—</option>
-      <option value="true">Yes</option>
-      <option value="false">No</option>
-    </select>
-    <select
-      v-else-if="type === 'select'"
-      :id="id"
-      :aria-label="definition.label"
-      :value="typeof model === 'string' ? model : ''"
-      class="h-9 rounded-md border border-border bg-surface px-2 text-sm"
-      @change="model = ($event.target as HTMLSelectElement).value || null"
-    >
-      <option value="">—</option>
-      <option v-for="choice in choices" :key="choice" :value="choice">{{ choice }}</option>
-    </select>
+    <Select v-if="type === 'boolean'" :id="id" v-model="boolValue" :options="YES_NO" placeholder="—" class="w-auto" :aria-label="definition.label" />
+    <Select v-else-if="type === 'select'" :id="id" v-model="choiceValue" :options="choiceOptions" placeholder="—" class="w-auto" :aria-label="definition.label" />
     <Input
       v-else
       :id="id"

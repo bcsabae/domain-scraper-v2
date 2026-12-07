@@ -8,7 +8,6 @@ import {
   crawlScreenshots,
   cursorIndex,
   dealColumns,
-  DEFAULT_SITE_LINK_RULES,
   factsByField,
   followUpStepIds,
   messageStateQuery,
@@ -19,7 +18,6 @@ import {
   sendChoices,
   siteHome,
   siteLinks,
-  timelineSummary,
 } from '../../src';
 
 const run = {
@@ -45,12 +43,12 @@ describe('crawl helpers', () => {
   });
 
   it('finds quick links by configurable path rules, http(s) only', () => {
-    expect(siteLinks(run, DEFAULT_SITE_LINK_RULES)).toEqual([{ label: 'Contact', url: 'https://shop.example/contact-us' }]);
-    expect(siteLinks(run, [{ label: 'Kapcsolat', pattern: /kapcsolat/ }, { label: 'ÁSZF', pattern: /aszf/ }])).toEqual([
-      { label: 'Kapcsolat', url: 'https://shop.example/kapcsolat' },
-      { label: 'ÁSZF', url: 'https://shop.example/aszf' },
+    expect(siteLinks(run, [{ type: 'contact', pattern: /contact/ }])).toEqual([{ type: 'contact', url: 'https://shop.example/contact-us' }]);
+    expect(siteLinks(run, [{ type: 'contact', pattern: /kapcsolat/ }, { type: 'terms', pattern: /aszf/ }])).toEqual([
+      { type: 'contact', url: 'https://shop.example/kapcsolat' },
+      { type: 'terms', url: 'https://shop.example/aszf' },
     ]);
-    expect(siteLinks(null, DEFAULT_SITE_LINK_RULES)).toEqual([]);
+    expect(siteLinks(null, [{ type: 'contact', pattern: /contact/ }])).toEqual([]);
   });
 
   it('builds the home link from the crawled identifier', () => {
@@ -95,8 +93,11 @@ describe('keyboard shortcut map', () => {
 
 describe('message states', () => {
   it('filters drafts without follow-up steps, and follow-ups by their steps', () => {
-    expect(messageStateQuery('drafts', ['s2']).or).toBe('step_id.is.null,step_id.not.in.(s2)');
-    expect(messageStateQuery('drafts', []).or).toBeUndefined();
+    expect(messageStateQuery('drafts', ['s2']).anyOf).toEqual([
+      { column: 'step_id', op: 'is', value: null },
+      { column: 'step_id', op: 'not_in', value: ['s2'] },
+    ]);
+    expect(messageStateQuery('drafts', []).anyOf).toBeUndefined();
     expect(messageStateQuery('follow_ups', ['s2', 's3']).filters).toContainEqual({ column: 'step_id', op: 'in', value: ['s2', 's3'] });
     expect(messageStateQuery('queued', []).filters).toContainEqual({ column: 'status', op: 'in', value: ['approved', 'scheduled'] });
     expect(messageStateQuery('replies', []).filters).toEqual([{ column: 'direction', op: 'eq', value: 'in' }]);
@@ -123,9 +124,9 @@ describe('message states', () => {
 
   it('validates the schedule time', () => {
     const now = new Date(2026, 11, 7, 10, 0);
-    expect(parseScheduleInput('', now)).toEqual({ ok: false, reason: 'Choose a date and time.' });
-    expect(parseScheduleInput('2026-02-30T10:00', now)).toEqual({ ok: false, reason: 'Choose a date and time.' });
-    expect(parseScheduleInput('2026-12-07T09:59', now)).toEqual({ ok: false, reason: 'Choose a time in the future.' });
+    expect(parseScheduleInput('', now)).toEqual({ ok: false, problem: 'missing' });
+    expect(parseScheduleInput('2026-02-30T10:00', now)).toEqual({ ok: false, problem: 'missing' });
+    expect(parseScheduleInput('2026-12-07T09:59', now)).toEqual({ ok: false, problem: 'past' });
     expect(parseScheduleInput('2026-12-08T08:30', now)).toEqual({ ok: true, sendAt: new Date(2026, 11, 8, 8, 30).toISOString() });
   });
 
@@ -136,14 +137,6 @@ describe('message states', () => {
 });
 
 describe('timeline, deals and maps', () => {
-  it('summarises timeline entries', () => {
-    expect(timelineSummary({ type: 'note', payload: { text: 'Called' } })).toBe('Called');
-    expect(timelineSummary({ type: 'enrollment.stage_changed', payload: { from_stage_key: 'new', to_stage_key: 'qualified', reason: null } })).toBe('Moved from new to qualified');
-    expect(timelineSummary({ type: 'fields.changed', payload: { source: 'manual', changes: { brand_name: {} } } })).toBe('Changed brand_name (manual)');
-    expect(timelineSummary({ type: 'deal.closed', payload: { won: false, reason: 'budget' } })).toBe('Deal lost (budget)');
-    expect(timelineSummary({ type: 'custom.thing', payload: {} })).toBe('custom.thing');
-  });
-
   it('groups open deals into open stage columns', () => {
     const stages = [
       { id: '2', key: 'negotiation', label: 'Negotiation', kind: 'open', position: 2 },
@@ -173,21 +166,20 @@ describe('timeline, deals and maps', () => {
 });
 
 describe('review fixes', () => {
-  it('builds link rules from the profile page types, falling back per type, skipping bad patterns', () => {
+  it('builds link rules only from the profile page types, skipping bad patterns and types without a rule', () => {
     const rules = profileLinkRules({ page_classification: { rules: [{ pattern: '/(kapcsolat|contact)', type: 'contact' }, { pattern: '/aszf', type: 'terms' }, { pattern: '([', type: 'terms' }] } });
-    expect(rules.map((r) => r.label)).toEqual(['Contact', 'Imprint', 'Terms']);
+    expect(rules.map((r) => r.type)).toEqual(['contact', 'terms']);
     expect(rules[0]?.pattern.test('/kapcsolat')).toBe(true);
-    expect(rules[1]?.pattern.test('/impressum')).toBe(true);
-    expect(rules[2]?.pattern.test('/ASZF')).toBe(true);
-    expect(profileLinkRules(null).map((r) => r.pattern.source)).toEqual(DEFAULT_SITE_LINK_RULES.map((r) => r.pattern.source));
+    expect(rules[1]?.pattern.test('/ASZF')).toBe(true);
+    expect(profileLinkRules(null)).toEqual([]);
   });
 
-  it('names Approve after the campaign send mode', () => {
-    expect(approveMode(null)).toEqual({ label: 'Approve', sends: false, delayMinutes: 0, known: true });
-    expect(approveMode(null, true)).toEqual({ label: 'Approve', sends: true, delayMinutes: 0, known: false });
-    expect(approveMode({ default_send_mode: 'draft_only', settings: {} })).toMatchObject({ label: 'Approve: Gmail draft', sends: false });
-    expect(approveMode({ default_send_mode: 'scheduled', settings: {} })).toEqual({ label: 'Approve: send now', sends: true, delayMinutes: 0, known: true });
-    expect(approveMode({ default_send_mode: 'scheduled', settings: { send_delay_minutes: 15 } })).toEqual({ label: 'Approve: send in 15 min', sends: true, delayMinutes: 15, known: true });
+  it('reads the Approve mode from the campaign send mode', () => {
+    expect(approveMode(null)).toEqual({ kind: 'no_campaign', sends: false, delayMinutes: 0 });
+    expect(approveMode(null, true)).toEqual({ kind: 'unknown', sends: true, delayMinutes: 0 });
+    expect(approveMode({ default_send_mode: 'draft_only', settings: {} })).toMatchObject({ kind: 'draft', sends: false });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: {} })).toEqual({ kind: 'send_now', sends: true, delayMinutes: 0 });
+    expect(approveMode({ default_send_mode: 'scheduled', settings: { send_delay_minutes: 15 } })).toEqual({ kind: 'send_later', sends: true, delayMinutes: 15 });
   });
 
   it('treats companies created before the search, or in other campaigns, as known', () => {

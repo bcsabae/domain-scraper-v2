@@ -1,17 +1,17 @@
 import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue';
-import { MAX_PAGE_SIZE, type Filter, type Order, type ViewRow } from '@crm/core';
-import { useView } from '../useView';
+import type { Filter, Order, ViewRow } from '@crm/core';
+import { boardOrder } from '../leads/board';
+import { useCappedView } from '../useView';
 
 export const LEAD_CURSOR_COLUMNS = ['id', 'company_id', 'company_name', 'domain', 'stage_key', 'stage_label'] as const;
 
-export const BOARD_ORDER: readonly Order[] = [{ column: 'stage_position' }, { column: 'company_name' }, { column: 'id' }];
 
 export type CursorLead = Pick<ViewRow<'campaign_board'>, (typeof LEAD_CURSOR_COLUMNS)[number]>;
 
 export interface LeadCursorOptions {
   readonly campaignId: MaybeRefOrGetter<string | null | undefined>;
-  readonly filters?: MaybeRefOrGetter<readonly Filter[]>;
-  readonly order?: MaybeRefOrGetter<readonly Order[]>;
+  readonly filters?: MaybeRefOrGetter<readonly Filter<'campaign_board'>[]>;
+  readonly order?: MaybeRefOrGetter<readonly Order<'campaign_board'>[]>;
   readonly startId?: MaybeRefOrGetter<string | null | undefined>;
 }
 
@@ -27,14 +27,12 @@ export function cursorIndex(ids: readonly string[], state: CursorState): number 
 }
 
 export function useLeadCursor(options: LeadCursorOptions) {
-  const leads = useView(
+  const leads = useCappedView(
     'campaign_board',
     () => ({
       columns: LEAD_CURSOR_COLUMNS,
       filters: [{ column: 'campaign_id', op: 'eq', value: toValue(options.campaignId) }, ...(toValue(options.filters) ?? [])],
-      order: toValue(options.order) ?? BOARD_ORDER,
-      page: { index: 0, size: MAX_PAGE_SIZE },
-      count: null,
+      order: toValue(options.order) ?? boardOrder(null),
     }),
     { enabled: () => !!toValue(options.campaignId) },
   );
@@ -78,6 +76,8 @@ export function useLeadCursor(options: LeadCursorOptions) {
     current,
     index,
     count: computed(() => ids.value.length),
+    total: leads.total,
+    truncated: leads.truncated,
     hasNext: computed(() => index.value >= 0 && index.value < ids.value.length - 1),
     hasPrevious: computed(() => index.value > 0),
     next: () => goTo(index.value + 1),

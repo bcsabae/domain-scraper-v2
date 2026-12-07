@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CrmError, toCrmError } from '../src';
+import { CrmError, errorReasonOf, toCrmError } from '../src';
 
 describe('toCrmError', () => {
   it('reads a product error', () => {
@@ -18,11 +18,24 @@ describe('toCrmError', () => {
     expect(toCrmError({ code, message }).kind).toBe(kind);
   });
 
-  it('keeps a database message that is not a product code as details', () => {
+  it('keeps a database message that is not a product code for debugging only, never as details', () => {
     const error = toCrmError({ code: '23514', message: 'new row for relation "segments" violates check constraint' });
-    expect(error).toMatchObject({ kind: 'invalid', reason: '23514' });
-    expect(error.details).toContain('violates check constraint');
+    expect(error).toMatchObject({ kind: 'invalid', reason: '23514', details: '' });
+    expect(error.debugMessage).toContain('violates check constraint');
     expect(error.userMessage).toBe('This cannot be done with these values.');
+  });
+
+  it('keeps server details only for the reasons whose details are documented for the user', () => {
+    expect(toCrmError({ code: '22023', message: 'unknown_campaign_stage', details: 'won' }).details).toBe('won');
+    const raw = toCrmError({ code: '22023', message: 'invalid_field_value', details: 'revenue expects number' });
+    expect(raw.details).toBe('');
+    expect(raw.debugMessage).toBe('revenue expects number');
+  });
+
+  it('reads the reason at the start of a worker error text', () => {
+    expect(errorReasonOf('send_in_progress: try later')).toBe('send_in_progress');
+    expect(errorReasonOf('Gmail said: 500 Internal error')).toBeNull();
+    expect(errorReasonOf(null)).toBeNull();
   });
 
   it('falls back to a message per kind for unknown codes', () => {

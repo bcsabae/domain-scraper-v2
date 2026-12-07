@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { Json } from '@crm/core';
+import { isWebUrl, type Json } from '@crm/core';
 import { fieldType, type FieldDefinition } from '@crm/vue';
 import { EMPTY_TEXT, formatFieldValue } from './fieldFormat';
 
@@ -8,7 +8,7 @@ const props = defineProps<{ definition: Pick<FieldDefinition, 'type'>; value: Js
 
 const type = computed(() => fieldType(props.definition));
 const text = computed(() => formatFieldValue(type.value, props.value, props.locale));
-const href = computed(() => (type.value === 'url' && typeof props.value === 'string' && /^https?:\/\//i.test(props.value) ? props.value : null));
+const href = computed(() => (type.value === 'url' && isWebUrl(props.value) ? props.value : null));
 </script>
 
 <template>

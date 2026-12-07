@@ -48,9 +48,14 @@ const facts = [
   { id: 'fa2', field_key: 'legal_name', value: 'Shop Ltd', source: 'registry', source_url: 'https://registry.example/1', observed_at: '2026-12-01T00:00:00Z', priority: 3 },
 ];
 
+const linkProfile = {
+  id: 'sp0',
+  config: { page_classification: { rules: [{ pattern: '/contact', type: 'contact' }, { pattern: '/imprint', type: 'imprint' }] } },
+};
+
 const views = (overrides: Record<string, ViewAnswer> = {}) =>
   viewRoutes(
-    { company_detail: [company], crawl_runs: [crawlRun], field_definitions: definitions, facts, jobs: [], ...overrides },
+    { company_detail: [company], crawl_runs: [crawlRun], field_definitions: definitions, facts, jobs: [], scrape_profiles: [linkProfile], ...overrides },
     { 'ws/job/home.jpg': '/object/sign/crawls/ws/job/home.jpg?token=t1', 'ws/job/product.jpg': '/object/sign/crawls/ws/job/product.jpg?token=t2' },
   );
 
@@ -78,14 +83,15 @@ describe('ScreenshotPane', () => {
     const { crm } = await setup(undefined, { crawl_runs: (url) => (url.searchParams.get('status') === 'eq.done' ? [crawlRun] : [failed]) });
     render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
     expect(await screen.findByAltText('Screenshot of the home page')).toBeTruthy();
-    expect((await screen.findByText('Last recrawl failed: run_crashed: timeout')).getAttribute('role')).toBe('status');
+    expect((await screen.findByText(/^Last recrawl failed: It failed for a reason the app cannot show/)).getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/run_crashed/)).toBeNull();
   });
 
   it('says when the only crawl failed', async () => {
     const failed = { ...crawlRun, status: 'failed', error: 'blocked_by_signal: parked', screenshots: [] };
     const { crm } = await setup(undefined, { crawl_runs: (url) => (url.searchParams.get('status') === 'eq.done' ? [] : [failed]) });
     render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
-    expect(await screen.findByText('Last crawl failed: blocked_by_signal: parked')).toBeTruthy();
+    expect(await screen.findByText('Last crawl failed: A signal marked this website as blocked.')).toBeTruthy();
     expect(screen.getByText('No screenshot from this crawl.')).toBeTruthy();
   });
 
@@ -97,7 +103,7 @@ describe('ScreenshotPane', () => {
     await waitFor(() => expect(screen.getByRole('link', { name: 'Contact' }).getAttribute('href')).toBe('https://shop.example/kapcsolat'));
 
     const other = await setup(undefined, { crawl_runs: [localized], scrape_profiles: [profile] });
-    render(ScreenshotPane, { props: { companyId: 'co-1', linkRules: [{ label: 'Reach us', pattern: /contact/ }] }, ...withCrm(other.crm) });
+    render(ScreenshotPane, { props: { companyId: 'co-1', linkRules: [{ type: 'Reach us', pattern: /contact/ }] }, ...withCrm(other.crm) });
     expect((await screen.findByRole('link', { name: 'Reach us' })).getAttribute('href')).toBe('https://shop.example/contact');
   });
 

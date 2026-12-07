@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { EnricherEditor, nameClash, ScrapeProfileEditor, SignalEditor, StagesEditor, TemplateEditor } from '../../src';
+import { EnricherEditor, ScrapeProfileEditor, SignalEditor, StagesEditor, TemplateEditor } from '../../src';
+import { nameClash } from '../../src/settings/nameClash';
 import { ids, renderWith } from './fixtures';
 
 const named = {

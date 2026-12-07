@@ -77,14 +77,14 @@ describe('CampaignForm', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('The campaign settings name a stage the pipeline does not have.');
   });
 
-  it('shows other refusals with their details', async () => {
+  it('shows other refusals with their user text only, never raw server details', async () => {
     await renderWith(CampaignForm, { props: { campaignId: ids.campaign }, handler: refuse('invalid_campaign_settings', 'send_delay_minutes') });
     await waitFor(() => expect(field('Name').value).toBe('Spring outreach'));
     await fireEvent.update(field('Name'), 'Renamed');
     await fireEvent.click(screen.getByRole('button', { name: 'Save campaign' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('The campaign settings are not valid.');
-    expect(alert.textContent).toContain('Details: send_delay_minutes');
+    expect(alert.textContent).not.toContain('send_delay_minutes');
   });
 
   it('locks the pipeline once the campaign has leads', async () => {

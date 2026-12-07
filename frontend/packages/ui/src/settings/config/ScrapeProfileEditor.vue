@@ -1,34 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { scrapeProfileConfigSchema, scrapeProfileSecretRefsSchema } from '@crm/core';
-import { useAction, useProblemFlags, useRecordDraft, useSavedNotice, useScrapeProfiles, useSession } from '@crm/vue';
+import { scrapeProfileToDraft, scrapeProfileValues, useRecordEditor, useScrapeProfiles, useSession } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import { nameClash } from '../parts/nameClash';
-import { scrapeProfileToDraft, scrapeProfileValues } from './scrapeProfileDraft';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import { nameClash } from '../nameClash';
 
 const profiles = useScrapeProfiles();
 const session = useSession();
-const { selectedId, selected, draft, dirty } = useRecordDraft(profiles.rows, (row) => scrapeProfileToDraft(row, profiles.rows.value.length === 0));
-const { saved, markSaved } = useSavedNotice(dirty);
-const checks = useProblemFlags();
+const { selectedId, selected, draft, dirty, saved, checks, save, submit } = useRecordEditor({
+  rows: profiles.rows,
+  toDraft: (row) => scrapeProfileToDraft(row, profiles.rows.value.length === 0),
+  action: 'save_scrape_profile',
+  toArgs: (values, id) => ({ p_values: scrapeProfileValues(values, id, session.isOwner) }),
+});
 
 const items = computed(() => profiles.rows.value.map((p) => ({ id: p.id, label: p.is_default ? `${p.name} (default)` : p.name })));
 const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(profiles.rows.value, draft.value.name, selectedId.value, 'profile') : 'Give the profile a name.'));
-const save = useAction('save_scrape_profile', {
-  onSuccess: (id) => {
-    selectedId.value = id;
-    markSaved();
-  },
-});
-
-function submit() {
-  void save.run({ p_values: scrapeProfileValues(draft.value, selectedId.value, session.isOwner) }).catch(() => undefined);
-}
 </script>
 
 <template>

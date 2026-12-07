@@ -44,6 +44,14 @@ describe('withAuthRetry', () => {
     await expect(withAuthRetry(client, run)).rejects.toMatchObject({ kind: 'network' });
   });
 
+  it('refreshes only once when one retrying call wraps another', async () => {
+    const { client, refreshSession } = clientWith(null);
+    const inner = vi.fn().mockRejectedValue(expired);
+    await expect(withAuthRetry(client, () => withAuthRetry(client, inner))).rejects.toMatchObject({ code: 'PGRST303' });
+    expect(refreshSession).toHaveBeenCalledOnce();
+    expect(inner).toHaveBeenCalledTimes(2);
+  });
+
   it('does not retry other errors', async () => {
     const { client, refreshSession } = clientWith(null);
     const run = vi.fn().mockRejectedValue({ code: '22023', message: 'no_recipient' });

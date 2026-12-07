@@ -63,7 +63,7 @@ describe('MapsSearchForm', () => {
     render(MapsSearchForm, { props: { campaignId: 'camp-1' }, ...withCrm(crm) });
     await fireEvent.update(screen.getByLabelText('What to search for'), 'bakery');
     await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('invalid_country');
+    expect((await screen.findByRole('alert')).textContent).toBe('The country is not a valid two-letter code.');
     expect(screen.getByText('Failed')).toBeTruthy();
   });
 

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
 import type { Json } from '@crm/core';
-import { FactSource, FieldInput, FieldValue, formatFieldValue, parseFieldInput } from '../src';
+import { FactSource, FieldInput, FieldValue } from '../src';
+import { formatFieldValue, parseFieldInput } from '../src/parts/fieldFormat';
 
 const def = (type: string, options: { [key: string]: Json } = {}) => ({ type, options, label: 'Field' });
 

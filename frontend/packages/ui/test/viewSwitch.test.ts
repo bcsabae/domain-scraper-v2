@@ -8,7 +8,7 @@ const rows = { companies: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }
 
 describe('useView when the query changes', () => {
   it('never shows the previous record while the next one loads', async () => {
-    const { crm } = await mockCrm('member', undefined, async (url) => {
+    const { crm } = await mockCrm('member', undefined, async ({ url }) => {
       if (!url.pathname.endsWith('/companies')) return undefined;
       const wanted = url.searchParams.get('id')?.slice(3);
       if (wanted === 'b') await new Promise((resolve) => setTimeout(resolve, 50));

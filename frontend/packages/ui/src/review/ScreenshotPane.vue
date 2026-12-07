@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ExternalLink } from 'lucide-vue-next';
-import { crawlScreenshots, siteHome, siteLinks, useLatestCrawl, useSignedScreenshots, useSiteLinkRules, type SiteLinkRule } from '@crm/vue';
+import { combineReads, crawlScreenshots, siteHome, siteLinks, useLatestCrawl, useSignedScreenshots, useSiteLinkRules, type SiteLinkRule } from '@crm/vue';
 import StateView from '../parts/StateView.vue';
 import StatusChip from '../parts/StatusChip.vue';
+import { jobErrorText } from '../parts/format';
+import { siteLinkLabel } from './siteLinks';
 
 const props = withDefaults(defineProps<{ companyId: string | null | undefined; linkRules?: readonly SiteLinkRule[] | null }>(), { linkRules: null });
 
@@ -24,14 +26,14 @@ const attemptText = computed(() => {
   const run = attempt.value;
   if (!run) return null;
   const prefix = crawl.run.value ? 'Last recrawl' : 'Last crawl';
-  return `${prefix} ${run.status === 'failed' ? 'failed' : `ended ${run.status}`}${run.error ? `: ${run.error}` : '.'}`;
+  return `${prefix} ${run.status === 'failed' ? 'failed' : `ended ${run.status}`}${run.error ? `: ${jobErrorText(run.error)}` : '.'}`;
 });
-const error = computed(() => crawl.error.value ?? signed.error.value);
+const reads = combineReads(crawl, signed);
 </script>
 
 <template>
   <section class="flex flex-col gap-3" aria-label="Website preview">
-    <StateView :loading="crawl.isLoading.value" :error="error" :empty="!crawl.latest.value" empty-text="The website has not been crawled yet." @retry="crawl.refetch(); signed.refetch()">
+    <StateView :loading="crawl.isLoading.value" :error="reads.error.value" :empty="!crawl.latest.value" empty-text="The website has not been crawled yet." @retry="reads.refetch()">
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <StatusChip v-if="crawl.run.value" label="Crawl" :status="crawl.run.value.status" />
         <a v-if="home" :href="home" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
@@ -39,12 +41,12 @@ const error = computed(() => crawl.error.value ?? signed.error.value);
         </a>
         <a
           v-for="link in links"
-          :key="link.label"
+          :key="link.type"
           :href="link.url"
           target="_blank"
           rel="noopener noreferrer"
           class="rounded-full bg-muted px-2 py-0.5 text-xs hover:underline"
-        >{{ link.label }}</a>
+        >{{ siteLinkLabel(link.type) }}</a>
       </div>
       <p v-if="attemptText" class="rounded-md bg-warning/18 px-2 py-1 text-xs" role="status">{{ attemptText }}</p>
       <div v-if="shots.length > 1" class="flex gap-1" role="tablist" aria-label="Screenshots">

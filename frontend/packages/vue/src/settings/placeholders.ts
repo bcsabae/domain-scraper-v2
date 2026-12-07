@@ -1,4 +1,4 @@
-import type { Json } from '@crm/core';
+import { asObject, type Json } from '@crm/core';
 
 const PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
 const BRACED = /\{\{[^}]*\}\}/g;
@@ -41,19 +41,15 @@ function pick(record: Record_ | null | undefined, keys: readonly string[]): Reco
   return Object.fromEntries(keys.filter((key) => record && key in record).map((key) => [key, record?.[key]]));
 }
 
-function attributesOf(value: Json | null | undefined): Record<string, Json | undefined> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
 export function leadPlaceholderValues(data: LeadData): Record<string, Json | undefined> {
   const sender = data.sender ? { sender_name: data.sender.display_name, sender_email: data.sender.email } : {};
   return {
     ...pick(data.company, COMPANY_PLACEHOLDERS),
     ...(data.crawlStatus ? { crawl_status: data.crawlStatus } : {}),
-    ...attributesOf(data.company?.attributes),
+    ...asObject(data.company?.attributes),
     ...pick(data.contact, CONTACT_PLACEHOLDERS),
-    ...attributesOf(data.contact?.attributes),
-    ...attributesOf(data.enrollmentAttributes),
+    ...asObject(data.contact?.attributes),
+    ...asObject(data.enrollmentAttributes),
     ...Object.fromEntries(Object.entries(sender).filter(([, value]) => value !== null)),
   };
 }

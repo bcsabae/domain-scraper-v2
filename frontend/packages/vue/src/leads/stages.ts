@@ -1,8 +1,4 @@
-import type { Json, ViewRow } from '@crm/core';
-
-export type StageKind = 'open' | 'won' | 'lost';
-
-export type PipelineStage = ViewRow<'stages'> & { readonly isStart: boolean };
+import type { PipelineStage, StageKind } from '../pipeline';
 
 export type StagePredicate = (stage: PipelineStage) => boolean;
 
@@ -13,12 +9,6 @@ export interface StageMatch {
 }
 
 export type StageFilter = StageMatch | StagePredicate;
-
-export function withStartStage(rows: readonly ViewRow<'stages'>[]): PipelineStage[] {
-  const sorted = [...rows].sort((a, b) => a.position - b.position);
-  const start = sorted.find((stage) => stage.kind === 'open');
-  return sorted.map((stage) => ({ ...stage, isStart: stage === start }));
-}
 
 export const isTriageStage: StagePredicate = (stage) => stage.isStart || stage.is_automatic;
 
@@ -38,11 +28,6 @@ export function selectStages(stages: readonly PipelineStage[], filter: StageFilt
 
 export function stageKeys(stages: readonly PipelineStage[]): string[] {
   return stages.flatMap((stage) => (stage.key ? [stage.key] : []));
-}
-
-export function parseStageCounts(value: Json | null | undefined): Record<string, number> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'));
 }
 
 export function sumCounts(counts: Readonly<Record<string, number>>, keys: readonly string[]): number {

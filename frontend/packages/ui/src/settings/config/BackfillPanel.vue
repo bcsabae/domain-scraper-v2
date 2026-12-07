@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useBackfillJobs } from '@crm/vue';
 import ActionButton from '../../parts/ActionButton.vue';
 import StatusChip from '../../parts/StatusChip.vue';
+import { jobErrorText } from '../../parts/format';
 
 const props = defineProps<{ signalId: string }>();
 
@@ -13,7 +14,7 @@ const counts = computed(() => {
   for (const job of jobs.rows.value) byStatus.set(job.status, (byStatus.get(job.status) ?? 0) + 1);
   return [...byStatus.entries()];
 });
-const failures = computed(() => jobs.rows.value.filter((job) => job.last_error).slice(0, 5));
+const failures = computed(() => [...new Set(jobs.rows.value.flatMap((job) => (job.last_error ? [jobErrorText(job.last_error)] : [])))].slice(0, 5));
 </script>
 
 <template>
@@ -34,7 +35,7 @@ const failures = computed(() => jobs.rows.value.filter((job) => job.last_error).
       </span>
     </div>
     <ul v-if="failures.length" class="text-xs text-danger">
-      <li v-for="job in failures" :key="job.id">{{ job.last_error }}</li>
+      <li v-for="failure in failures" :key="failure ?? ''">{{ failure }}</li>
     </ul>
   </div>
 </template>

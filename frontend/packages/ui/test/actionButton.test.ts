@@ -39,7 +39,7 @@ describe('ActionButton', () => {
       props: {
         action: 'move_stage',
         args: { p_enrollment_id: 'e1', p_stage_key: 'disqualified' },
-        reason: { arg: 'p_reason', title: 'Why disqualify?', required: true, choices: ['No webshop', 'Too small'], submitLabel: 'Disqualify' },
+        reason: { arg: 'p_reason' as never, title: 'Why disqualify?', required: true, choices: ['No webshop', 'Too small'], submitLabel: 'Disqualify' },
       },
       slots: { default: 'Disqualify' },
       ...global(crm),

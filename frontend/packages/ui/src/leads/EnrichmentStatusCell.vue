@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { enrichmentStates, useAction, type BoardRow } from '@crm/vue';
+import ActionError from '../parts/ActionError.vue';
 import StatusChip from '../parts/StatusChip.vue';
 import { EMPTY_TEXT } from '../parts/fieldFormat';
+import { jobErrorText } from '../parts/format';
 import { retryNotice } from './notices';
 
 const props = defineProps<{ row: Pick<BoardRow, 'company_id' | 'latest_enrichments'> }>();
@@ -16,15 +18,10 @@ function retry(enricherId: string) {
   if (!props.row.company_id) return;
   retrying.value = enricherId;
   notice.value = null;
-  run
-    .run({ p_enricher_id: enricherId, p_company_ids: [props.row.company_id] })
-    .then((count) => {
-      notice.value = retryNotice(count);
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      retrying.value = null;
-    });
+  void run.trigger({ p_enricher_id: enricherId, p_company_ids: [props.row.company_id] }).then((count) => {
+    retrying.value = null;
+    if (count !== null) notice.value = retryNotice(count);
+  });
 }
 </script>
 
@@ -36,12 +33,12 @@ function retry(enricherId: string) {
       :key="state.enricherId"
       :label="state.name"
       :status="state.status"
-      :error="state.error"
+      :error="jobErrorText(state.error)"
       :retryable="!!row.company_id && run.allowed.value"
       :retrying="retrying === state.enricherId"
       @retry="retry(state.enricherId)"
     />
-    <span v-if="run.error.value" class="text-xs text-danger" role="alert">{{ run.error.value.userMessage }}</span>
+    <ActionError v-if="run.error.value" :error="run.error.value" />
     <span v-else-if="notice" class="text-xs text-muted-foreground" role="status">{{ notice }}</span>
   </span>
 </template>

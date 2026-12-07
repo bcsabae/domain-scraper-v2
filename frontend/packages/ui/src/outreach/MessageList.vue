@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { watch } from 'vue';
+import { MAX_PAGE_SIZE } from '@crm/core';
 import { useMessageQueue, type MessageState } from '@crm/vue';
 import Badge from '../primitives/Badge.vue';
 import Button from '../primitives/Button.vue';
 import StateView from '../parts/StateView.vue';
-import { formatWhen, messageStatusLook } from './messageStatus';
+import TruncatedNotice from '../parts/TruncatedNotice.vue';
+import { formatDateTime } from '../parts/format';
+import { messageStatusLook } from './messageStatus';
 
 const props = withDefaults(defineProps<{ state: MessageState; campaignId?: string | null; pageSize?: number }>(), { campaignId: null, pageSize: 25 });
 const selected = defineModel<string | null>('selected', { default: null });
@@ -25,12 +28,13 @@ watch(queue.rows, (rows) => {
 });
 
 function moment(row: { status: string; scheduled_at: string | null; sent_at: string | null; created_at: string }): string | null {
-  return formatWhen(row.status === 'scheduled' ? row.scheduled_at : (row.sent_at ?? row.created_at));
+  return formatDateTime(row.status === 'scheduled' ? row.scheduled_at : (row.sent_at ?? row.created_at));
 }
 </script>
 
 <template>
   <div class="flex flex-col gap-2">
+    <TruncatedNotice v-if="queue.stepsTruncated.value" :shown="MAX_PAGE_SIZE" :total="queue.stepTotal.value" noun="sequence steps" />
     <StateView :loading="queue.isLoading.value" :error="queue.error.value" :empty="queue.rows.value.length === 0" :empty-text="EMPTY_TEXT[state]" @retry="queue.refetch()">
       <ul class="flex flex-col divide-y divide-border rounded-md border border-border" role="listbox" :aria-label="`Messages: ${state}`">
         <li

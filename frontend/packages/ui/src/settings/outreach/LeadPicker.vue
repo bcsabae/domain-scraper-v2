@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useView } from '@crm/vue';
+import { useView, type BoardFilter } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
-import SelectInput from '../parts/SelectInput.vue';
+import Select from '../../primitives/Select.vue';
 
 const model = defineModel<string | null>({ required: true });
 const props = defineProps<{ campaignId?: string | null; label?: string }>();
 
 const search = ref('');
+const filters = computed<BoardFilter[]>(() => [
+  ...(props.campaignId ? [{ column: 'campaign_id', op: 'eq', value: props.campaignId } as const] : []),
+  ...(search.value.trim() ? [{ column: 'company_name', op: 'ilike', value: `%${search.value.trim()}%` } as const] : []),
+]);
 const leads = useView('campaign_board', () => ({
   columns: ['id', 'company_name', 'contact_name', 'contact_email'],
-  filters: [
-    ...(props.campaignId ? [{ column: 'campaign_id', op: 'eq' as const, value: props.campaignId }] : []),
-    ...(search.value.trim() ? [{ column: 'company_name', op: 'ilike' as const, value: `%${search.value.trim()}%` }] : []),
-  ],
+  filters: filters.value,
   order: [{ column: 'created_at', ascending: false }],
   page: { index: 0, size: 50 },
   count: null,
@@ -30,7 +31,7 @@ const value = computed({ get: () => model.value ?? '', set: (next: string) => (m
 <template>
   <div class="flex gap-2">
     <Input v-model="search" class="w-48" placeholder="Search companies" :aria-label="`${label ?? 'Lead'} search`" />
-    <SelectInput
+    <Select
       v-model="value"
       class="flex-1"
       :options="options"

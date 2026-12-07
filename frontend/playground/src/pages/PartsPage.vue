@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { Json } from '@crm/core';
 import { useAction, useFieldDefinitions, usePagedView, useRow, useView } from '@crm/vue';
-import { ActionButton, Button, FactSource, FieldInput, FieldValue, StateView, StatusChip } from '@crm/ui';
+import { ActionButton, ActionError, Button, FactSource, FieldInput, FieldValue, jobErrorText, StateView, StatusChip } from '@crm/ui';
 
 const companies = usePagedView('companies', {
   columns: ['id', 'name', 'domain', 'attributes', 'created_at'],
@@ -110,10 +110,10 @@ function changedValues() {
           <StatusChip
             label="Crawl"
             :status="latestCrawl?.status"
-            :error="latestCrawl?.error"
+            :error="jobErrorText(latestCrawl?.error)"
             retryable
             :retrying="queueCrawl.pending.value"
-            @retry="queueCrawl.run({ p_company_ids: [selectedId] })"
+            @retry="queueCrawl.trigger({ p_company_ids: [selectedId] })"
           />
           <ActionButton action="add_note" :args="{ p_subject: { company_id: selectedId }, p_text: '' }" :reason="{ arg: 'p_text', title: 'Add a note', label: 'Note', required: true, submitLabel: 'Add note' }" size="sm">Add note</ActionButton>
           <ActionButton
@@ -128,14 +128,14 @@ function changedValues() {
       </div>
 
       <div class="grid grid-cols-2 gap-6">
-        <form class="flex flex-col gap-3 rounded-md border border-border bg-surface p-4" @submit.prevent="saveFields.run({ p_entity: 'company', p_id: selectedId, p_values: changedValues() })">
+        <form class="flex flex-col gap-3 rounded-md border border-border bg-surface p-4" @submit.prevent="saveFields.trigger({ p_entity: 'company', p_id: selectedId, p_values: changedValues() })">
           <h3 class="font-medium">Fields</h3>
           <StateView :loading="fields.isLoading.value" :error="fields.error.value" :empty="editable.length === 0" empty-text="No custom fields. Install a pack or define fields.">
             <label v-for="d in editable" :key="d.id" class="flex flex-col gap-1 text-sm">
               <span>{{ d.label }}</span>
               <FieldInput v-model="draft[d.key as string]" :definition="d" />
             </label>
-            <p v-if="saveFields.error.value" class="text-sm text-danger" role="alert">{{ saveFields.error.value.userMessage }}</p>
+            <ActionError :error="saveFields.error.value" variant="block" />
             <Button type="submit" variant="primary" :pending="saveFields.pending.value" :disabled="Object.keys(changedValues()).length === 0">Save</Button>
           </StateView>
         </form>
@@ -161,7 +161,7 @@ function changedValues() {
           <ul class="flex flex-col gap-2 text-sm">
             <li v-for="job in jobs.rows.value" :key="job.id" class="flex items-center justify-between">
               <span>{{ job.kind }}</span>
-              <StatusChip :status="job.status" :error="job.last_error" />
+              <StatusChip :status="job.status" :error="jobErrorText(job.last_error)" />
             </li>
           </ul>
         </StateView>

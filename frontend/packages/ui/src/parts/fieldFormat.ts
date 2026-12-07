@@ -1,5 +1,6 @@
 import type { Json } from '@crm/core';
 import type { FieldType } from '@crm/vue';
+import { formatDate, formatNumber } from './format';
 
 export const EMPTY_TEXT = '—';
 
@@ -9,11 +10,9 @@ export function formatFieldValue(type: FieldType, value: Json | undefined, local
     case 'boolean':
       return value === true ? 'Yes' : value === false ? 'No' : String(value);
     case 'number':
-      return typeof value === 'number' ? new Intl.NumberFormat(locale).format(value) : String(value);
-    case 'date': {
-      const date = typeof value === 'string' ? new Date(value) : null;
-      return date && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(date) : String(value);
-    }
+      return (typeof value === 'number' ? formatNumber(value, locale === undefined ? {} : { locale }) : null) ?? String(value);
+    case 'date':
+      return (typeof value === 'string' ? formatDate(value, locale) : null) ?? String(value);
     default:
       return typeof value === 'string' ? value : JSON.stringify(value);
   }

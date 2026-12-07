@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
-import { SuppressionList, suppressionProblem } from '../../src';
+import { SuppressionList } from '../../src';
+import { suppressionProblem } from '../../src/settings/pickers/suppressionInput';
 import { ids, refuse, renderWith } from './fixtures';
 
 const entries = { suppressions: [{ id: ids.suppression, kind: 'domain', value: 'spam.example', reason: 'asked', created_at: '2026-12-04T10:02:11Z' }] };

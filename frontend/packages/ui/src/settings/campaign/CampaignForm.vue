@@ -1,13 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useAction, useCampaignHasLeads, useCampaign, usePipelines, useSavedNotice, useScrapeProfiles, useStages, useDraft } from '@crm/vue';
+import {
+  campaignToDraft,
+  campaignValues,
+  fieldOfServerError,
+  useAction,
+  useCampaign,
+  useCampaignHasLeads,
+  useDraft,
+  usePipelineStages,
+  usePipelines,
+  useSavedNotice,
+  useScrapeProfiles,
+  validateCampaign,
+  withoutUnknownStages,
+  type CampaignErrors,
+  type StageSetting,
+} from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
-import FormField from '../parts/FormField.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import SelectInput from '../parts/SelectInput.vue';
+import FormField from '../../parts/FormField.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import Select from '../../primitives/Select.vue';
 import SenderIdentityPicker from '../pickers/SenderIdentityPicker.vue';
-import { campaignToDraft, campaignValues, fieldOfServerError, validateCampaign, withoutUnknownStages, type CampaignErrors, type StageSetting } from './campaignDraft';
+import { CAMPAIGN_PROBLEMS } from '../settingsText';
 
 const props = defineProps<{ campaignId?: string | null }>();
 const emit = defineEmits<{ saved: [id: string] }>();
@@ -15,17 +31,17 @@ const emit = defineEmits<{ saved: [id: string] }>();
 const isNew = computed(() => !props.campaignId);
 const campaign = useCampaign(() => props.campaignId);
 const original = computed(() => (isNew.value ? null : campaign.row.value));
-const { draft, dirty } = useDraft(original, campaignToDraft, () => props.campaignId ?? null);
+const { draft, dirty } = useDraft(original, campaignToDraft, { identity: () => props.campaignId ?? null });
 const { saved, markSaved } = useSavedNotice(dirty);
 
 const pipelines = usePipelines('outreach');
-const stages = useStages(() => draft.value.pipeline_id || null);
+const stages = usePipelineStages(() => draft.value.pipeline_id || null);
 const profiles = useScrapeProfiles();
 
 const pipelineOptions = computed(() => pipelines.rows.value.map((p) => ({ value: p.id, label: p.name })));
 const leads = useCampaignHasLeads(() => props.campaignId);
 const pipelineLocked = computed(() => !isNew.value && leads.hasLeads.value);
-const pipelineStages = computed(() => stages.rows.value.filter((s) => s.key && s.pipeline_id === draft.value.pipeline_id));
+const pipelineStages = computed(() => stages.stages.value.filter((s) => s.key && s.pipeline_id === draft.value.pipeline_id));
 const stagesReady = computed(() => !!draft.value.pipeline_id && !stages.isFetching.value);
 const stageOptions = computed(() => pipelineStages.value.map((s) => ({ value: s.key as string, label: s.label })));
 
@@ -57,8 +73,11 @@ const serverField = computed(() => fieldOfServerError(action.value.error.value, 
 
 const attempted = ref(false);
 const errors = computed<CampaignErrors>(() => validateCampaign(draft.value));
-const shown = (field: keyof CampaignErrors) => (attempted.value ? (errors.value[field] ?? null) : null) ?? (serverField.value === field ? action.value.error.value?.userMessage ?? null : null);
-
+const ownProblem = (field: keyof CampaignErrors) => {
+  const problem = attempted.value ? errors.value[field] : undefined;
+  return problem ? CAMPAIGN_PROBLEMS[problem] : null;
+};
+const shown = (field: keyof CampaignErrors) => ownProblem(field) ?? (serverField.value === field ? (action.value.error.value?.userMessage ?? null) : null);
 
 async function save() {
   attempted.value = true;
@@ -98,16 +117,16 @@ async function save() {
               : 'Switching works only while the campaign has no leads and no rules.'
         "
       >
-        <SelectInput v-model="draft.pipeline_id" :options="pipelineOptions" placeholder="Choose a pipeline…" :disabled="pipelineLocked" :invalid="!!shown('pipeline_id')" />
+        <Select v-model="draft.pipeline_id" :options="pipelineOptions" placeholder="Choose a pipeline…" :disabled="pipelineLocked" :invalid="!!shown('pipeline_id')" />
       </FormField>
       <FormField label="Sender" :error="shown('sender_identity_id')" tag="div">
         <SenderIdentityPicker v-model="draft.sender_identity_id" aria-label="Sender" :invalid="!!shown('sender_identity_id')" />
       </FormField>
       <FormField label="Scrape profile" :error="shown('scrape_profile_id')" hint="Used for the crawls this campaign starts.">
-        <SelectInput v-model="draft.scrape_profile_id" :options="profileOptions" placeholder="Workspace default" />
+        <Select v-model="draft.scrape_profile_id" :options="profileOptions" placeholder="Workspace default" />
       </FormField>
       <FormField v-if="!isNew" label="Status" :error="shown('status')">
-        <SelectInput v-model="draft.status" :options="statuses" />
+        <Select v-model="draft.status" :options="statuses" />
       </FormField>
     </div>
     <FormField label="Send mode" :error="shown('default_send_mode')" tag="div">
@@ -129,7 +148,7 @@ async function save() {
     </FormField>
     <div class="grid grid-cols-3 gap-4">
       <FormField v-for="setting in stageSettings" :key="setting.key" :label="setting.label" optional :hint="setting.hint" :error="shown(setting.key)">
-        <SelectInput
+        <Select
           v-model="draft[setting.key]"
           :options="stageOptions"
           :placeholder="draft.pipeline_id ? 'Do not move' : 'Choose a pipeline first'"

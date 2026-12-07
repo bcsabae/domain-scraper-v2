@@ -1,5 +1,6 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import type { Json } from '@crm/core';
+import { combineReads } from '../combineReads';
 import { useRow } from '../useView';
 import { leadPlaceholderValues } from './placeholders';
 
@@ -9,7 +10,6 @@ export function useLeadPreview(enrollmentId: MaybeRefOrGetter<string | null | un
   const contact = useRow('contacts', () => lead.row.value?.contact_id ?? null);
   const campaign = useRow('campaigns', () => lead.row.value?.campaign_id ?? null);
   const sender = useRow('sender_identities', () => campaign.row.value?.sender_identity_id ?? null);
-  const parts = [lead, company, contact, campaign, sender];
   const values = computed<Record<string, Json | undefined>>(() =>
     toValue(enrollmentId) && lead.row.value
       ? leadPlaceholderValues({
@@ -24,7 +24,6 @@ export function useLeadPreview(enrollmentId: MaybeRefOrGetter<string | null | un
   return {
     lead: lead.row,
     values,
-    isLoading: computed(() => parts.some((part) => part.isLoading.value)),
-    error: computed(() => parts.map((part) => part.error.value).find((error) => error) ?? null),
+    ...combineReads(lead, company, contact, campaign, sender),
   };
 }

@@ -1,20 +1,28 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conditionSchema, scrapeProfileConfigSchema, toCrmError, type CrmError } from '@crm/core';
-import { campaignToDraft, campaignValues, fieldOfServerError } from '../../../ui/src/settings/campaign/campaignDraft';
 import { checkJson } from '../../../ui/src/settings/json/jsonCheck';
-import { pipelineToDraft, pipelineValues } from '../../../ui/src/settings/pipeline/stagesDraft';
-import { rulesPayload, rulesToDraft } from '../../../ui/src/settings/rules/rulesDraft';
-import { stepsPayload, stepsToDraft } from '../../../ui/src/settings/outreach/sequenceDraft';
-import { workspaceSettingsChange } from '../../../ui/src/settings/config/workspaceSettingsDraft';
-import { enricherToDraft, enricherValues } from '../../../ui/src/settings/config/enricherDraft';
-import { scrapeProfileToDraft, scrapeProfileValues } from '../../../ui/src/settings/config/scrapeProfileDraft';
-import { webhookToDraft, webhookValues } from '../../../ui/src/settings/config/webhookDraft';
-import { outcomeReasonsValue } from '../../../ui/src/settings/campaign/outcomeReasons';
 import {
+  campaignToDraft,
+  campaignValues,
+  enricherToDraft,
+  enricherValues,
+  fieldOfServerError,
+  outcomeReasonsValue,
+  pipelineToDraft,
+  pipelineValues,
+  rulesPayload,
+  rulesToDraft,
+  scrapeProfileToDraft,
+  scrapeProfileValues,
+  stepsPayload,
+  stepsToDraft,
+  webhookToDraft,
+  webhookValues,
+  workspaceSettingsChange,
   fillTemplate,
   useAction,
   useCampaign,
-  useCampaignViewKey,
+  useCampaignView,
   useEnrichers,
   useScrapeProfiles,
   useWebhooks,
@@ -23,7 +31,7 @@ import {
   usePipelines,
   useQualificationRules,
   useSequenceSteps,
-  useStages,
+  usePipelineStages,
   useSuppressions,
   useTemplates,
   type Crm,
@@ -98,7 +106,7 @@ describe('campaign form values', () => {
 
 describe('stages and rules', () => {
   it('save_pipeline round-trips, and removing a stage that rules use is refused', async () => {
-    const stages = memberCrm.run(() => useStages(pipelineId));
+    const stages = memberCrm.run(() => usePipelineStages(pipelineId));
     await expect.poll(() => stages.rows.value.length).toBe(11);
     const pipelines = memberCrm.run(() => usePipelines('outreach'));
     await expect.poll(() => pipelines.rows.value.length).toBe(1);
@@ -134,7 +142,7 @@ describe('stages and rules', () => {
     for (const rule of rules) expect(checkJson(JSON.stringify(rule.condition), conditionSchema).problems).toEqual([]);
     await memberCrm.call('save_qualification_rules', { p_campaign_id: campaignId, p_rules: rulesPayload(rules) });
     const saved = memberCrm.run(() => useQualificationRules(campaignId));
-    const stages = memberCrm.run(() => useStages(pipelineId));
+    const stages = memberCrm.run(() => usePipelineStages(pipelineId));
     await expect.poll(() => saved.rows.value.length).toBe(2);
     await expect.poll(() => stages.rows.value.length).toBeGreaterThan(0);
     expect(rulesToDraft(saved.rows.value, stages.rows.value)).toEqual(rules);
@@ -255,7 +263,7 @@ describe('outcome reasons in the campaign view', () => {
     const id = await newCampaign('Reasons');
     const presets = [{ name: 'Triage', columns: ['company_name', 'crawl_status'] }];
     await ownerCrm.call('update_campaign', { p_id: id, p_values: { view: { presets } } });
-    const view = memberCrm.run(() => useCampaignViewKey(id));
+    const view = memberCrm.run(() => useCampaignView(id));
     await expect.poll(() => view.campaign.value?.id).toBe(id);
     const reasons = outcomeReasonsValue([{ stage_key: 'disqualified', title: 'Why?', label: '', required: true, choices: 'Too small\nNo shop' }]);
     await view.write('outcome_reasons', reasons);

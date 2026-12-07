@@ -1,4 +1,4 @@
-import type { RestHandler } from '../mockCrm';
+import type { Answering } from '../mockCrm';
 
 export interface ViewFailure {
   readonly failure: { readonly status: number; readonly body: unknown };
@@ -10,8 +10,8 @@ export const viewFailure = (code = 'XX000', message = 'boom'): ViewFailure => ({
   failure: { status: 500, body: { code, message, details: '', hint: null } },
 });
 
-export function viewRoutes(views: Readonly<Record<string, ViewAnswer>>, storage: Readonly<Record<string, string>> = {}): RestHandler {
-  return (url, init) => {
+export function viewRoutes(views: Readonly<Record<string, ViewAnswer>>, storage: Readonly<Record<string, string>> = {}): Answering {
+  return ({ url, init }) => {
     if (url.pathname.startsWith('/storage/v1/object/sign/')) {
       const { paths } = JSON.parse(String(init?.body ?? '{}')) as { paths: string[] };
       return {

@@ -12,7 +12,8 @@ let workspaceB: string;
 
 function mountCrm(options: { realtime?: boolean; workspaceMemory?: WorkspaceMemory } = {}) {
   const { API_URL, ANON_KEY } = stack();
-  const crm = createCrm({ url: API_URL, anonKey: ANON_KEY, ...options });
+  const statuses: string[] = [];
+  const crm = createCrm({ url: API_URL, anonKey: ANON_KEY, ...options, onRealtimeStatus: (status) => statuses.push(status) });
   const app = createApp({ render: () => null });
   app.use(crm);
   apps.push(crm);
@@ -20,7 +21,8 @@ function mountCrm(options: { realtime?: boolean; workspaceMemory?: WorkspaceMemo
     const scope = effectScope();
     return app.runWithContext(() => scope.run(composable) as T);
   };
-  return { crm, run };
+  const subscribed = () => expect.poll(() => statuses.at(-1), { timeout: 10000 }).toBe('SUBSCRIBED');
+  return { crm, run, subscribed };
 }
 
 async function signedIn(login: Login, workspaceId: string, options: { realtime?: boolean } = {}) {
@@ -80,7 +82,7 @@ describe('reading and acting', () => {
     const companies = watcher.run(() => useView('companies', { columns: ['name'], filters: [{ column: 'name', op: 'eq', value: 'Remote Kft.' }] }));
     await expect.poll(() => companies.isLoading.value).toBe(false);
     expect(companies.rows.value).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await watcher.subscribed();
 
     const other = await sandbox.session(owner);
     other.selectWorkspace(workspaceA);
@@ -111,7 +113,7 @@ describe('reading and acting', () => {
     const secondLogin = await sandbox.login();
     sandbox.member(workspaceA, secondLogin, 'member');
     let remembered: string | null = null;
-    const memory: WorkspaceMemory = { read: () => remembered, write: (id) => (remembered = id) };
+    const memory: WorkspaceMemory = { read: () => remembered, write: (_userId, workspaceId) => (remembered = workspaceId) };
     const { run } = mountCrm({ realtime: false, workspaceMemory: memory });
     const session = run(() => useSession());
     await session.signIn(owner.email, owner.password);
@@ -133,7 +135,7 @@ describe('reading and acting', () => {
     watcher.session.selectWorkspace(workspaceB);
     const companies = watcher.run(() => useView('companies', { columns: ['name'], filters: [{ column: 'name', op: 'eq', value: 'Remote B Kft.' }] }));
     await expect.poll(() => companies.isLoading.value).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await watcher.subscribed();
 
     const other = await sandbox.session(owner);
     other.selectWorkspace(workspaceB);

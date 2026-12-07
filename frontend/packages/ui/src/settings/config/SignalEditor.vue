@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { SIGNAL_KINDS, signalValueSchema } from '@crm/core';
-import { useAction, useProblemFlags, useRecordDraft, useSavedNotice, useSignals } from '@crm/vue';
+import { signalErrors, signalToDraft, signalValues, useRecordEditor, useSignals } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import { nameClash } from '../parts/nameClash';
-import SelectInput from '../parts/SelectInput.vue';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import { nameClash } from '../nameClash';
+import Select from '../../primitives/Select.vue';
 import BackfillPanel from './BackfillPanel.vue';
-import { signalErrors, signalToDraft, signalValues } from './signalDraft';
+import { SIGNAL_PROBLEMS } from '../settingsText';
 
 const KIND_LABELS: Readonly<Record<string, string>> = {
   contains: 'Contains this text (case-sensitive)',
@@ -24,27 +24,21 @@ const targetOptions = [
 ];
 
 const signals = useSignals();
-const { selectedId, draft, dirty } = useRecordDraft(signals.rows, signalToDraft);
-const { saved, markSaved } = useSavedNotice(dirty);
-const checks = useProblemFlags();
+const { selectedId, draft, dirty, saved, checks, save, submit } = useRecordEditor({
+  rows: signals.rows,
+  toDraft: signalToDraft,
+  action: 'save_signal',
+  toArgs: (values, id) => ({ p_values: signalValues(values, id) }),
+});
 
 const items = computed(() => signals.rows.value.map((s) => ({ id: s.id, label: `${s.name}${s.enabled ? '' : ' (off)'}` })));
 const kindOptions = SIGNAL_KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] ?? kind }));
 const valueSchema = computed(() => signalValueSchema(draft.value.kind));
 const errors = computed(() => {
   const clash = nameClash(signals.rows.value, draft.value.name, selectedId.value, 'signal');
-  return { ...signalErrors(draft.value), ...(clash ? { name: clash } : {}) };
+  const problems = Object.entries(signalErrors(draft.value)).map(([field, problem]) => [field, SIGNAL_PROBLEMS[problem]]);
+  return { ...Object.fromEntries(problems), ...(clash ? { name: clash } : {}) } as Partial<Record<'name' | 'field_key', string>>;
 });
-const save = useAction('save_signal', {
-  onSuccess: (id) => {
-    selectedId.value = id;
-    markSaved();
-  },
-});
-
-function submit() {
-  void save.run({ p_values: signalValues(draft.value, selectedId.value) }).catch(() => undefined);
-}
 </script>
 
 <template>
@@ -64,10 +58,10 @@ function submit() {
           <Input v-model="draft.label" />
         </FormField>
         <FormField label="Looks for">
-          <SelectInput v-model="draft.kind" :options="kindOptions" />
+          <Select v-model="draft.kind" :options="kindOptions" />
         </FormField>
         <FormField label="Reads">
-          <SelectInput v-model="draft.target" :options="targetOptions" />
+          <Select v-model="draft.target" :options="targetOptions" />
         </FormField>
       </div>
       <FormField label="Value" tag="div" :hint="draft.kind === 'contains_any' ? 'A JSON list of texts.' : 'A JSON text in quotes.'">

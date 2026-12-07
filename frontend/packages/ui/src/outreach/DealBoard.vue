@@ -2,7 +2,11 @@
 import { computed, ref } from 'vue';
 import { useAction, useDealBoard, type DealCard } from '@crm/vue';
 import Button from '../primitives/Button.vue';
+import Select from '../primitives/Select.vue';
+import ActionError from '../parts/ActionError.vue';
 import StateView from '../parts/StateView.vue';
+import TruncatedNotice from '../parts/TruncatedNotice.vue';
+import { formatNumber } from '../parts/format';
 import CloseDealDialog from './CloseDealDialog.vue';
 
 const props = withDefaults(defineProps<{ pipelineId: string | null | undefined; lostReasons?: readonly string[]; locale?: string }>(), { lostReasons: () => [] });
@@ -10,6 +14,8 @@ const props = withDefaults(defineProps<{ pipelineId: string | null | undefined; 
 const board = useDealBoard(() => props.pipelineId);
 const move = useAction('move_deal');
 const movingId = ref<string | null>(null);
+const resets = ref(0);
+const stageOptions = computed(() => board.openStages.value.map((stage) => ({ value: stage.key ?? '', label: stage.label })));
 const closing = ref<DealCard | null>(null);
 const closeOpen = computed({
   get: () => closing.value !== null,
@@ -18,22 +24,16 @@ const closeOpen = computed({
   },
 });
 
-function money(value: number | null, currency: string | null): string | null {
-  if (value === null) return null;
-  return currency
-    ? new Intl.NumberFormat(props.locale, { style: 'currency', currency, maximumFractionDigits: 0 }).format(value)
-    : new Intl.NumberFormat(props.locale).format(value);
-}
+const money = (value: number | null, currency: string | null) => formatNumber(value, { currency, ...(props.locale ? { locale: props.locale } : {}) });
 
-async function moveTo(deal: DealCard, select: HTMLSelectElement) {
-  const stageKey = select.value;
+async function moveTo(deal: DealCard, stageKey: string) {
   if (!stageKey || stageKey === deal.stage_key) return;
   move.reset();
   movingId.value = deal.id;
   try {
     await move.run({ p_deal_id: deal.id, p_stage_key: stageKey });
   } catch {
-    select.value = deal.stage_key ?? '';
+    resets.value += 1;
   } finally {
     movingId.value = null;
   }
@@ -42,7 +42,8 @@ async function moveTo(deal: DealCard, select: HTMLSelectElement) {
 
 <template>
   <section class="flex flex-col gap-3" aria-label="Deal board">
-    <p v-if="move.error.value" class="text-sm text-danger" role="alert">{{ move.error.value.userMessage }}</p>
+    <ActionError :error="move.error.value" variant="block" />
+    <TruncatedNotice v-if="board.truncated.value" :shown="board.shown.value" :total="board.total.value" noun="open deals" />
     <StateView :loading="board.isLoading.value" :error="board.error.value" :empty="board.columns.value.length === 0" empty-text="This pipeline has no open stages." @retry="board.refetch()">
       <p v-if="board.isEmpty.value" class="text-sm text-muted-foreground">No open deals.</p>
       <div class="flex gap-3 overflow-x-auto pb-2">
@@ -57,15 +58,16 @@ async function moveTo(deal: DealCard, select: HTMLSelectElement) {
               <span class="text-xs text-muted-foreground">{{ [deal.company_name, money(deal.value, deal.currency)].filter(Boolean).join(' · ') }}</span>
             </div>
             <div v-if="move.allowed.value" class="flex items-center gap-1">
-              <select
-                :aria-label="`Move ${deal.name}`"
-                :value="deal.stage_key ?? ''"
+              <Select
+                :key="`${deal.id}-${resets}`"
+                :model-value="deal.stage_key ?? ''"
+                :options="stageOptions"
                 :disabled="movingId === deal.id"
-                class="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-1 text-xs"
-                @change="moveTo(deal, $event.target as HTMLSelectElement)"
-              >
-                <option v-for="stage in board.openStages.value" :key="stage.id" :value="stage.key ?? ''">{{ stage.label }}</option>
-              </select>
+                size="sm"
+                class="min-w-0 flex-1 px-1 text-xs"
+                :aria-label="`Move ${deal.name}`"
+                @update:model-value="moveTo(deal, $event)"
+              />
               <Button size="sm" variant="ghost" @click="closing = deal">Close…</Button>
             </div>
           </article>

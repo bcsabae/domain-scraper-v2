@@ -2,17 +2,18 @@
 import type { BoardRow } from '@crm/vue';
 import FieldValue from '../parts/FieldValue.vue';
 import { EMPTY_TEXT } from '../parts/fieldFormat';
+import { formatDateTime } from '../parts/format';
 import CrawlStatusCell from './CrawlStatusCell.vue';
 import EnrichmentStatusCell from './EnrichmentStatusCell.vue';
 import StageBadge from './StageBadge.vue';
-import { fieldValue, formatDateTime, type LeadColumn } from './leadColumns';
+import { fieldValue, type LeadColumn } from './leadColumns';
 
 defineProps<{ row: BoardRow; column: LeadColumn }>();
 </script>
 
 <template>
   <span v-if="column.kind === 'text'" :class="row[column.source] ? undefined : 'text-muted-foreground'">{{ row[column.source] || EMPTY_TEXT }}</span>
-  <span v-else-if="column.kind === 'datetime'" :class="row[column.source] ? 'whitespace-nowrap' : 'text-muted-foreground'">{{ formatDateTime(row[column.source]) }}</span>
+  <span v-else-if="column.kind === 'datetime'" :class="row[column.source] ? 'whitespace-nowrap' : 'text-muted-foreground'">{{ formatDateTime(row[column.source]) ?? EMPTY_TEXT }}</span>
   <span v-else-if="column.kind === 'contact'" class="flex flex-col">
     <span v-if="row.contact_name || row.contact_email">{{ row.contact_name ?? row.contact_email }}</span>
     <span v-if="row.contact_name && row.contact_email" class="text-xs text-muted-foreground">{{ row.contact_email }}</span>

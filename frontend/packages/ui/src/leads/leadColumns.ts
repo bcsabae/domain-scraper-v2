@@ -1,6 +1,5 @@
-import type { Json } from '@crm/core';
+import { asObject, type Json } from '@crm/core';
 import { parseSort, type BoardColumn, type BoardRow, type FieldDefinition } from '@crm/vue';
-import { EMPTY_TEXT } from '../parts/fieldFormat';
 
 export type LeadCellKind = 'text' | 'contact' | 'stage' | 'crawl' | 'enrichments' | 'datetime' | 'field' | 'custom';
 
@@ -59,15 +58,7 @@ export function pickColumns(ids: readonly string[], available: readonly LeadColu
 }
 
 export function fieldValue(row: Pick<BoardRow, 'company_attributes' | 'attributes'>, column: Extract<LeadColumn, { kind: 'field' }>): Json | undefined {
-  const values = row[column.source];
-  if (!values || typeof values !== 'object' || Array.isArray(values)) return undefined;
-  return values[column.definition.key ?? ''];
-}
-
-export function formatDateTime(value: string | null, locale?: string): string {
-  if (!value) return EMPTY_TEXT;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return asObject(row[column.source])[column.definition.key ?? ''];
 }
 
 export function describeSort(sort: string): string {

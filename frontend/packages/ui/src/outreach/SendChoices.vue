@@ -4,7 +4,9 @@ import type { CrmError } from '@crm/core';
 import { approveMode, sendChoices, useAction, useRow, type MessageRow, type SendChoice } from '@crm/vue';
 import Button from '../primitives/Button.vue';
 import Dialog from '../primitives/Dialog.vue';
+import ActionError from '../parts/ActionError.vue';
 import ConfirmDialog from '../parts/ConfirmDialog.vue';
+import { approveLabel } from './messageStatus';
 import ScheduleForm from './ScheduleForm.vue';
 
 type DirectChoice = Exclude<SendChoice, 'schedule'>;
@@ -23,6 +25,7 @@ const scheduleAllowed = useAction('schedule_message').allowed;
 
 const campaign = useRow('campaigns', () => props.message.campaign_id);
 const approve = computed(() => approveMode(campaign.row.value, props.message.campaign_id !== null));
+const approveText = computed(() => approveLabel(approve.value));
 const choices = computed(() => new Set(sendChoices(props.message)));
 const busy = ref<SendChoice | null>(null);
 const error = ref<CrmError | null>(null);
@@ -36,13 +39,13 @@ const confirmSpecs = computed<Partial<Record<DirectChoice, { title: string; text
   ...(approve.value.sends
     ? {
         approve: {
-          title: approve.value.known ? 'Approve and send?' : 'Approve this email?',
-          text: !approve.value.known
+          title: approve.value.kind === 'unknown' ? 'Approve this email?' : 'Approve and send?',
+          text: approve.value.kind === 'unknown'
             ? `Depending on the campaign's send mode, approving may send it${recipient.value} right away.`
             : approve.value.delayMinutes
               ? `It goes out${recipient.value} in ${approve.value.delayMinutes} minutes. You can unschedule it until then.`
               : `It goes out${recipient.value} right away.`,
-          label: approve.value.label,
+          label: approveText.value,
         },
       }
     : {}),
@@ -58,7 +61,7 @@ const LABELS: Readonly<Record<Exclude<DirectChoice, 'approve'>, string>> = {
 const directChoices = computed(() =>
   (['approve', 'gmail_draft', 'send_now', 'unschedule', 'mark_sent'] as const).filter((c) => choices.value.has(c) && actions[c].allowed.value),
 );
-const label = (choice: DirectChoice) => (choice === 'approve' ? approve.value.label : LABELS[choice]);
+const label = (choice: DirectChoice) => (choice === 'approve' ? approveText.value : LABELS[choice]);
 
 async function run(choice: DirectChoice) {
   if (busy.value) return;
@@ -113,7 +116,7 @@ function scheduled() {
     <p v-if="choices.has('gmail_draft')" class="text-xs text-muted-foreground">
       To change the text once, create a Gmail draft, edit it in Gmail and send it there. The app records it as sent.
     </p>
-    <p v-if="error && !confirming" class="text-xs text-danger" role="alert">{{ error.userMessage }}</p>
+    <ActionError v-if="!confirming" :error="error" variant="block" class="text-xs" />
     <ConfirmDialog
       v-if="confirmSpec"
       v-model:open="confirmOpen"
@@ -123,7 +126,7 @@ function scheduled() {
       :pending="busy !== null"
       @confirm="confirming && run(confirming)"
     >
-      <p v-if="error" class="text-sm text-danger" role="alert">{{ error.userMessage }}</p>
+      <ActionError :error="error" variant="block" />
     </ConfirmDialog>
     <Dialog v-model:open="scheduleOpen" title="Schedule this email">
       <ScheduleForm :message-id="message.id" :now="now" @scheduled="scheduled" @cancel="scheduleOpen = false" />

@@ -2,11 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue
 import { describe, expect, it } from 'vitest';
 import { isTriageStage } from '@crm/vue';
 import { LeadTable } from '../../src';
-import { boardCrm } from './boardCrm';
+import { mockCrm } from '../mockCrm';
 import { boardHandler, campaign, CAMPAIGN_ID, lead, type BoardSetup } from './fixtures';
 
 async function renderTable(setup: BoardSetup, props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
-  const api = await boardCrm('member', boardHandler(setup));
+  const handler = boardHandler(setup);
+  const api = await mockCrm('member', handler, handler);
   const result = render(LeadTable, { props: { campaignId: CAMPAIGN_ID, ...props }, slots, global: { plugins: [api.crm] } });
   return { ...api, ...result };
 }
@@ -30,34 +31,34 @@ describe('LeadTable states', () => {
 
   it('shows the error with a retry', async () => {
     let fail = true;
-    const { calls } = await renderTable({
+    const { log } = await renderTable({
       board: () => (fail ? { status: 500, body: { code: 'XX000', message: 'boom', details: '', hint: null } } : { body: [lead(1)], total: 1 }),
     });
     expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong.');
     fail = false;
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Company 1')).toBeTruthy();
-    expect(boardCalls(calls).length).toBeGreaterThanOrEqual(2);
+    expect(boardCalls(log).length).toBeGreaterThanOrEqual(2);
   });
 });
 
 describe('LeadTable reading', () => {
   it('pages through the board', async () => {
     const rows = Array.from({ length: 60 }, (_, i) => lead(i + 1));
-    const { calls } = await renderTable({ rows }, { pageSize: 25 });
+    const { log } = await renderTable({ rows }, { pageSize: 25 });
     expect(await screen.findByText('60 leads · page 1 of 3')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Company 26')).toBeTruthy();
     expect(screen.getByText('60 leads · page 2 of 3')).toBeTruthy();
-    const last = boardCalls(calls).at(-1)?.url;
+    const last = boardCalls(log).at(-1)?.url;
     expect(last?.searchParams.get('offset')).toBe('25');
     expect(last?.searchParams.get('limit')).toBe('25');
   });
 
   it('filters by campaign and the chosen stages, sorted with a stable tie-breaker', async () => {
-    const { calls } = await renderTable({ rows: [lead(1)] }, { stageFilter: isTriageStage, filters: [{ column: 'crawl_status', op: 'eq', value: 'done' }] });
+    const { log } = await renderTable({ rows: [lead(1)] }, { stageFilter: isTriageStage, filters: [{ column: 'crawl_status', op: 'eq', value: 'done' }] });
     await screen.findByText('Company 1');
-    const url = boardCalls(calls).at(-1)?.url;
+    const url = boardCalls(log).at(-1)?.url;
     expect(url?.searchParams.get('campaign_id')).toBe(`eq.${CAMPAIGN_ID}`);
     expect(url?.searchParams.get('stage_key')).toBe('in.(new,strong,needs_check,dead)');
     expect(url?.searchParams.get('crawl_status')).toBe('eq.done');
@@ -65,12 +66,12 @@ describe('LeadTable reading', () => {
   });
 
   it('sorts by a column header', async () => {
-    const { calls, emitted } = await renderTable({ rows: [lead(1)] });
+    const { log, emitted } = await renderTable({ rows: [lead(1)] });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('button', { name: 'Company' }));
-    await waitFor(() => expect(boardCalls(calls).at(-1)?.url.searchParams.get('order')).toBe('company_name.asc,id.asc'));
+    await waitFor(() => expect(boardCalls(log).at(-1)?.url.searchParams.get('order')).toBe('company_name.asc,id.asc'));
     await fireEvent.click(screen.getByRole('button', { name: 'Company' }));
-    await waitFor(() => expect(boardCalls(calls).at(-1)?.url.searchParams.get('order')).toBe('company_name.desc,id.asc'));
+    await waitFor(() => expect(boardCalls(log).at(-1)?.url.searchParams.get('order')).toBe('company_name.desc,id.asc'));
     expect(emitted('update:sort')).toEqual([['company_name'], ['company_name.desc']]);
   });
 
@@ -93,12 +94,12 @@ describe('LeadTable reading', () => {
   });
 
   it('retries a failed crawl from its status chip', async () => {
-    const { rpcCalls } = await renderTable({
+    const { calls } = await renderTable({
       rows: [lead(1, { crawl_status: 'failed', crawl_error: 'blocked' })],
       rpc: () => ({ body: 1 }),
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Retry Crawl' }));
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'queue_crawl', body: { p_company_ids: ['company-1'] } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'queue_crawl', body: { p_company_ids: ['company-1'] } }]));
   });
 
   it('says so when a single retry queues nothing', async () => {
@@ -108,12 +109,12 @@ describe('LeadTable reading', () => {
   });
 
   it('retries a failed enrichment with its enricher', async () => {
-    const { rpcCalls } = await renderTable({
+    const { calls } = await renderTable({
       rows: [lead(1, { latest_enrichments: { 'enr-9': { name: 'Qualifier', kind: 'ai_prompt', status: 'dead', last_error: 'timeout', updated_at: '2026-12-02T10:06:00Z' } } })],
       rpc: () => ({ body: 1 }),
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Retry Qualifier' }));
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'run_enricher', body: { p_enricher_id: 'enr-9', p_company_ids: ['company-1'] } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'run_enricher', body: { p_enricher_id: 'enr-9', p_company_ids: ['company-1'] } }]));
   });
 });
 
@@ -130,7 +131,7 @@ describe('LeadTable selection and bulk actions', () => {
   const refused = (code: string, message: string, status = 400) => ({ status, body: { code, message, details: '', hint: null } });
 
   it('moves the selected leads with an optional reason, skipping those already in the stage', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1), lead(2, { stage_key: 'qualified' }), lead(3)] });
+    const { calls } = await renderTable({ rows: [lead(1), lead(2, { stage_key: 'qualified' }), lead(3)] });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
     const bar = await chooseTarget('qualified');
@@ -138,7 +139,7 @@ describe('LeadTable selection and bulk actions', () => {
     await fireEvent.update(screen.getByRole('textbox', { name: 'Reason' }), 'Good fit');
     await submitMove();
     expect(await within(bar).findByText('Moved 2 leads. 1 already there.')).toBeTruthy();
-    expect(rpcCalls()).toEqual([
+    expect(calls).toEqual([
       { name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified', p_reason: 'Good fit' } },
       { name: 'move_stage', body: { p_enrollment_id: 'lead-3', p_stage_key: 'qualified', p_reason: 'Good fit' } },
     ]);
@@ -146,16 +147,16 @@ describe('LeadTable selection and bulk actions', () => {
   });
 
   it('sends no reason when none is given', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1)] });
+    const { calls } = await renderTable({ rows: [lead(1)] });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
     await chooseTarget('qualified');
     await submitMove();
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'qualified' } }]));
   });
 
   it('asks for the reason a stage requires', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1)] }, { stageReasons: { disqualified: { title: 'Why disqualify?', required: true, choices: ['Too small'] } } });
+    const { calls } = await renderTable({ rows: [lead(1)] }, { stageReasons: { disqualified: { title: 'Why disqualify?', required: true, choices: ['Too small'] } } });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
     await chooseTarget('disqualified');
@@ -164,11 +165,11 @@ describe('LeadTable selection and bulk actions', () => {
     expect(submit.disabled).toBe(true);
     await fireEvent.update(within(screen.getByRole('dialog')).getByRole('combobox'), 'Too small');
     await fireEvent.click(submit);
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
   });
 
   it('uses the reasons configured on the campaign when none are passed', async () => {
-    const { rpcCalls } = await renderTable({
+    const { calls } = await renderTable({
       rows: [lead(1)],
       view: { outcome_reasons: { disqualified: { title: 'Why disqualify?', required: true, choices: ['Too small'] } } },
     });
@@ -180,7 +181,7 @@ describe('LeadTable selection and bulk actions', () => {
     expect(submit.disabled).toBe(true);
     await fireEvent.update(within(screen.getByRole('dialog')).getByRole('combobox'), 'Too small');
     await fireEvent.click(submit);
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'move_stage', body: { p_enrollment_id: 'lead-1', p_stage_key: 'disqualified', p_reason: 'Too small' } }]));
   });
 
   it('keeps only the leads that could not be moved selected', async () => {
@@ -199,7 +200,7 @@ describe('LeadTable selection and bulk actions', () => {
   });
 
   it('stops the loop when the role is refused and says so', async () => {
-    const { rpcCalls } = await renderTable({
+    const { calls } = await renderTable({
       rows: [lead(1), lead(2), lead(3)],
       rpc: (call) => (call.body.p_enrollment_id === 'lead-2' ? refused('42501', 'forbidden', 403) : undefined),
     });
@@ -208,7 +209,7 @@ describe('LeadTable selection and bulk actions', () => {
     const bar = await chooseTarget('dead');
     await submitMove();
     expect(await within(bar).findByText('Moved 1 lead, then stopped: Your role is not allowed to do this.')).toBeTruthy();
-    expect(rpcCalls().map((c) => c.body.p_enrollment_id)).toEqual(['lead-1', 'lead-2']);
+    expect(calls.map((c) => c.body.p_enrollment_id)).toEqual(['lead-1', 'lead-2']);
     expect(within(bar).getByText('2 leads selected')).toBeTruthy();
     expect((screen.getByRole('checkbox', { name: 'Select Company 1', hidden: true }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole('checkbox', { name: 'Select Company 3', hidden: true }) as HTMLInputElement).checked).toBe(true);
@@ -246,24 +247,24 @@ describe('LeadTable selection and bulk actions', () => {
   });
 
   it('crawls the selected companies again in one call', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1), lead(2), lead(3, { company_id: 'company-1' })], rpc: () => ({ body: 1 }) });
+    const { calls } = await renderTable({ rows: [lead(1), lead(2), lead(3, { company_id: 'company-1' })], rpc: () => ({ body: 1 }) });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
     const bar = screen.getByRole('region', { name: 'Bulk actions' });
     await fireEvent.click(within(bar).getByRole('button', { name: 'Crawl again' }));
     expect(await within(bar).findByText('Queued 1 job.')).toBeTruthy();
-    expect(rpcCalls()).toEqual([{ name: 'queue_crawl', body: { p_company_ids: ['company-1', 'company-2'] } }]);
+    expect(calls).toEqual([{ name: 'queue_crawl', body: { p_company_ids: ['company-1', 'company-2'] } }]);
   });
 
   it('re-runs an enricher for the selection', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1)], rpc: () => ({ body: 0 }) });
+    const { calls } = await renderTable({ rows: [lead(1)], rpc: () => ({ body: 0 }) });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Company 1' }));
     const bar = screen.getByRole('region', { name: 'Bulk actions' });
     await fireEvent.update(await within(bar).findByRole('combobox', { name: 'Enricher' }), 'enricher-1');
     await fireEvent.click(within(bar).getByRole('button', { name: 'Run' }));
     expect(await within(bar).findByText(/Nothing was queued/)).toBeTruthy();
-    expect(rpcCalls()).toEqual([{ name: 'run_enricher', body: { p_enricher_id: 'enricher-1', p_company_ids: ['company-1'] } }]);
+    expect(calls).toEqual([{ name: 'run_enricher', body: { p_enricher_id: 'enricher-1', p_company_ids: ['company-1'] } }]);
   });
 
   it('offers a slot for custom bulk actions with the selection', async () => {
@@ -278,22 +279,22 @@ describe('LeadTable presets', () => {
   const view = { theme: 'kept', presets: [{ name: 'Short', columns: ['company_name', 'stage'], sort: 'updated_at.desc' }] };
 
   it('applies a saved preset', async () => {
-    const { calls, emitted } = await renderTable({ rows: [lead(1)], view }, { selectable: false });
+    const { log, emitted } = await renderTable({ rows: [lead(1)], view }, { selectable: false });
     await screen.findByText('Company 1');
     await fireEvent.update(await screen.findByRole('combobox', { name: 'Column preset' }), 'Short');
     await waitFor(() => expect(headers()).toEqual(['Company', 'Stage']));
     expect(emitted('update:columns')).toEqual([[['company_name', 'stage']]]);
-    await waitFor(() => expect(boardCalls(calls).at(-1)?.url.searchParams.get('order')).toBe('updated_at.desc,id.asc'));
+    await waitFor(() => expect(boardCalls(log).at(-1)?.url.searchParams.get('order')).toBe('updated_at.desc,id.asc'));
   });
 
   it('saves the shown columns as a preset, keeping the rest of the view', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1)], view }, { columns: ['company_name', 'crawl'], selectable: false });
+    const { calls } = await renderTable({ rows: [lead(1)], view }, { columns: ['company_name', 'crawl'], selectable: false });
     await screen.findByText('Company 1');
     await fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
     await fireEvent.update(await screen.findByRole('textbox', { name: 'Preset name' }), ' Crawl check ');
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(rpcCalls()).toEqual([
+      expect(calls).toEqual([
         {
           name: 'update_campaign',
           body: {
@@ -314,12 +315,12 @@ describe('LeadTable presets', () => {
   });
 
   it('deletes the applied preset after confirming', async () => {
-    const { rpcCalls } = await renderTable({ rows: [lead(1)], view }, { selectable: false });
+    const { calls } = await renderTable({ rows: [lead(1)], view }, { selectable: false });
     await screen.findByText('Company 1');
     await fireEvent.update(await screen.findByRole('combobox', { name: 'Column preset' }), 'Short');
     await fireEvent.click(screen.getByRole('button', { name: 'Delete preset' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(rpcCalls()).toEqual([{ name: 'update_campaign', body: { p_id: CAMPAIGN_ID, p_values: { view: { theme: 'kept', presets: [] } } } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'update_campaign', body: { p_id: CAMPAIGN_ID, p_values: { view: { theme: 'kept', presets: [] } } } }]));
   });
 
   it('shows each preset with its sort and forgets the applied one once the columns change', async () => {
@@ -353,14 +354,14 @@ describe('LeadTable presets', () => {
 
   it('does not save when the fresh campaign read finds nothing', async () => {
     let reads = 0;
-    const { rpcCalls } = await renderTable({ rows: [lead(1)], view, campaigns: () => (++reads === 1 ? [campaign(view)] : []) }, { selectable: false });
+    const { calls } = await renderTable({ rows: [lead(1)], view, campaigns: () => (++reads === 1 ? [campaign(view)] : []) }, { selectable: false });
     await screen.findByText('Company 1');
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save preset' }) as HTMLButtonElement).disabled).toBe(false));
     await fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
     await fireEvent.update(await screen.findByRole('textbox', { name: 'Preset name' }), 'Lost');
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('This campaign no longer exists. Reload the list.')).toBeTruthy();
-    expect(rpcCalls()).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
   it('chooses and orders columns', async () => {

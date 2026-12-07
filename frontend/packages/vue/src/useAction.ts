@@ -19,8 +19,10 @@ export function useAction<R extends RpcName>(name: R, options: ActionOptions<R> 
     },
     onError: (error) => options.onError?.(error),
   });
+  const run = (args: RpcArgs<R>) => mutation.mutateAsync(args);
   return {
-    run: (args: RpcArgs<R>) => mutation.mutateAsync(args),
+    run,
+    trigger: (args: RpcArgs<R>): Promise<RpcResult<R> | null> => run(args).catch(() => null),
     pending: mutation.isPending,
     error: computed(() => mutation.error.value ?? null),
     allowed: runner.allowed,

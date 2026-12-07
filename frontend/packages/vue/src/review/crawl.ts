@@ -1,7 +1,7 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import type { Json, ViewRow } from '@crm/core';
+import { asArray, asObject, asText, isWebUrl, type Json, type ViewRow } from '@crm/core';
+import { combineReads } from '../combineReads';
 import { useView } from '../useView';
-import { asArray, asObject, asText, isWebUrl } from './json';
 
 export const CRAWL_COLUMNS = ['id', 'status', 'error', 'identifier', 'extracts', 'screenshots', 'finished_at', 'created_at'] as const;
 
@@ -15,29 +15,19 @@ export interface CrawlScreenshot {
   readonly height: number | null;
 }
 
+export const SITE_LINK_TYPES = ['contact', 'imprint', 'terms'] as const;
+
+export type SiteLinkType = string;
+
 export interface SiteLinkRule {
-  readonly label: string;
+  readonly type: SiteLinkType;
   readonly pattern: RegExp;
 }
 
 export interface SiteLink {
-  readonly label: string;
+  readonly type: SiteLinkType;
   readonly url: string;
 }
-
-export interface SiteLinkType {
-  readonly type: string;
-  readonly label: string;
-  readonly fallback: RegExp;
-}
-
-export const SITE_LINK_TYPES: readonly SiteLinkType[] = [
-  { type: 'contact', label: 'Contact', fallback: /contact|kontakt/i },
-  { type: 'imprint', label: 'Imprint', fallback: /imprint|impressum|legal-notice/i },
-  { type: 'terms', label: 'Terms', fallback: /terms|conditions|agb/i },
-];
-
-export const DEFAULT_SITE_LINK_RULES: readonly SiteLinkRule[] = SITE_LINK_TYPES.map((t) => ({ label: t.label, pattern: t.fallback }));
 
 function compiled(pattern: string): RegExp | null {
   try {
@@ -49,14 +39,14 @@ function compiled(pattern: string): RegExp | null {
 
 export function profileLinkRules(config: Json | null | undefined, types: readonly SiteLinkType[] = SITE_LINK_TYPES): SiteLinkRule[] {
   const rules = asArray(asObject(asObject(config).page_classification).rules).map((rule) => asObject(rule));
-  return types.map((linkType) => {
+  return types.flatMap((type) => {
     const patterns = rules
-      .filter((rule) => rule.type === linkType.type)
+      .filter((rule) => rule.type === type)
       .flatMap((rule) => {
         const source = asText(rule.pattern);
         return source && compiled(source) ? [`(?:${source})`] : [];
       });
-    return { label: linkType.label, pattern: patterns.length ? new RegExp(patterns.join('|'), 'i') : linkType.fallback };
+    return patterns.length ? [{ type, pattern: new RegExp(patterns.join('|'), 'i') }] : [];
   });
 }
 
@@ -98,9 +88,7 @@ export function useLatestCrawl(companyId: MaybeRefOrGetter<string | null | undef
       const latest = newest.run.value;
       return latest && latest.status !== 'done' && latest.id !== done.run.value?.id ? latest : null;
     }),
-    isLoading: computed(() => done.isLoading.value || newest.isLoading.value),
-    error: computed(() => done.error.value ?? newest.error.value),
-    refetch: () => Promise.all([done.refetch(), newest.refetch()]),
+    ...combineReads(done, newest),
   };
 }
 
@@ -147,7 +135,7 @@ export function siteLinks(run: Pick<CrawlRun, 'screenshots' | 'extracts'> | null
   const urls = crawlPageUrls(run);
   return rules.flatMap((rule) => {
     const url = urls.find((candidate) => rule.pattern.test(pathOf(candidate)));
-    return url ? [{ label: rule.label, url }] : [];
+    return url ? [{ type: rule.type, url }] : [];
   });
 }
 

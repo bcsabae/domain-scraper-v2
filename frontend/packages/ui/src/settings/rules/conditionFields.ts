@@ -1,6 +1,4 @@
-import { fieldChoices, fieldType, type FieldDefinition } from '@crm/vue';
-
-export type ValueType = 'text' | 'number' | 'boolean';
+import { fieldChoices, fieldType, type FieldDefinition, type ValueType } from '@crm/vue';
 
 export interface ConditionField {
   readonly key: string;

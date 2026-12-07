@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { ENRICHER_KINDS, ENRICHER_TRIGGERS, enricherConfigSchema, enricherWritesSchema, optionalConditionSchema } from '@crm/core';
-import { useAction, useEnrichers, useProblemFlags, useRecordDraft, useSavedNotice } from '@crm/vue';
+import { enricherToDraft, enricherValues, useEnrichers, useRecordEditor } from '@crm/vue';
 import Input from '../../primitives/Input.vue';
 import StateView from '../../parts/StateView.vue';
 import JsonEditor from '../json/JsonEditor.vue';
-import FormField from '../parts/FormField.vue';
-import RecordPicker from '../parts/RecordPicker.vue';
-import SaveBar from '../parts/SaveBar.vue';
-import { nameClash } from '../parts/nameClash';
-import SelectInput from '../parts/SelectInput.vue';
-import { enricherToDraft, enricherValues } from './enricherDraft';
+import FormField from '../../parts/FormField.vue';
+import RecordPicker from '../../parts/RecordPicker.vue';
+import SaveBar from '../../parts/SaveBar.vue';
+import { nameClash } from '../nameClash';
+import Select from '../../primitives/Select.vue';
 
 const KIND_LABELS: Readonly<Record<string, string>> = { registry: 'Registry lookup', ai_prompt: 'AI prompt', maps: 'Maps search' };
 const TRIGGER_LABELS: Readonly<Record<string, string>> = {
@@ -21,24 +20,17 @@ const TRIGGER_LABELS: Readonly<Record<string, string>> = {
 };
 
 const enrichers = useEnrichers();
-const { selectedId, draft, dirty } = useRecordDraft(enrichers.rows, enricherToDraft);
-const { saved, markSaved } = useSavedNotice(dirty);
-const checks = useProblemFlags();
+const { selectedId, draft, dirty, saved, checks, save, submit } = useRecordEditor({
+  rows: enrichers.rows,
+  toDraft: enricherToDraft,
+  action: 'save_enricher',
+  toArgs: (values, id) => ({ p_values: enricherValues(values, id) }),
+});
 
 const items = computed(() => enrichers.rows.value.map((e) => ({ id: e.id, label: `${e.name}${e.enabled ? '' : ' (off)'}` })));
 const kindOptions = ENRICHER_KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] ?? kind }));
 const triggerOptions = ENRICHER_TRIGGERS.map((trigger) => ({ value: trigger, label: TRIGGER_LABELS[trigger] ?? trigger }));
 const nameProblem = computed(() => (draft.value.name.trim() ? nameClash(enrichers.rows.value, draft.value.name, selectedId.value, 'enricher') : 'Give the enricher a name.'));
-const save = useAction('save_enricher', {
-  onSuccess: (id) => {
-    selectedId.value = id;
-    markSaved();
-  },
-});
-
-function submit() {
-  void save.run({ p_values: enricherValues(draft.value, selectedId.value) }).catch(() => undefined);
-}
 </script>
 
 <template>
@@ -52,10 +44,10 @@ function submit() {
           <Input v-model="draft.name" :invalid="dirty && !!nameProblem" />
         </FormField>
         <FormField label="Kind" :hint="selectedId ? 'The kind is fixed after creation.' : null">
-          <SelectInput v-model="draft.kind" :options="kindOptions" :disabled="!!selectedId" />
+          <Select v-model="draft.kind" :options="kindOptions" :disabled="!!selectedId" />
         </FormField>
         <FormField label="Runs">
-          <SelectInput v-model="draft.trigger" :options="triggerOptions" />
+          <Select v-model="draft.trigger" :options="triggerOptions" />
         </FormField>
         <FormField label="Refresh after" optional hint="For example 30 days. Empty: runs again every time.">
           <Input v-model="draft.refresh_after" />

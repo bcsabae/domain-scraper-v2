@@ -1,7 +1,8 @@
 import { render } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
 import type { Json } from '@crm/core';
-import { ConditionBuilder, fromBuilder, parseTestValue, testProblem, toBuilder } from '../../src';
+import { fromBuilder, parseTestValue, testProblem, toBuilder } from '@crm/vue';
+import { ConditionBuilder } from '../../src';
 
 const STORED: readonly Json[] = [
   {},
@@ -63,10 +64,10 @@ describe('the condition form model', () => {
   });
 
   it('names what is wrong with a test', () => {
-    expect(testProblem({ field: '', op: 'exists', type: 'text', text: '' })).toBe('Choose a field.');
-    expect(testProblem({ field: 'revenue', op: 'gt', type: 'number', text: 'lots' })).toBe('Enter a number.');
-    expect(testProblem({ field: 'has_cart', op: 'eq', type: 'boolean', text: '' })).toBe('Choose yes or no.');
-    expect(testProblem({ field: 'a', op: 'in', type: 'text', text: ' , ' })).toBe('Enter at least one value, separated by commas.');
+    expect(testProblem({ field: '', op: 'exists', type: 'text', text: '' })).toBe('field_required');
+    expect(testProblem({ field: 'revenue', op: 'gt', type: 'number', text: 'lots' })).toBe('number_expected');
+    expect(testProblem({ field: 'has_cart', op: 'eq', type: 'boolean', text: '' })).toBe('yes_or_no_expected');
+    expect(testProblem({ field: 'a', op: 'in', type: 'text', text: ' , ' })).toBe('list_required');
     expect(parseTestValue({ field: 'a', op: 'eq', type: 'text', text: '5' })).toEqual({ ok: true, value: '5' });
   });
 });
