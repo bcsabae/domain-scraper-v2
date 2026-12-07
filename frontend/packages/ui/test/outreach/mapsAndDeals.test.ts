@@ -144,4 +144,12 @@ describe('DealBoard', () => {
     render(DealBoard, { props: { pipelineId: 'p1' }, ...withCrm(failing.crm) });
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
   });
+
+  it('says when the board shows only the first deals of a larger pipeline', async () => {
+    const { crm } = await mockCrm('member', undefined, ({ name }) =>
+      name === 'stages' ? { body: stages } : name === 'deal_board' ? { body: deals, total: 1500 } : undefined,
+    );
+    render(DealBoard, { props: { pipelineId: 'p1' }, ...withCrm(crm) });
+    expect((await screen.findByText(/Showing the first/)).textContent?.replace(/\s+/g, ' ').trim()).toBe(`Showing the first 1 of ${(1500).toLocaleString()} open deals.`);
+  });
 });

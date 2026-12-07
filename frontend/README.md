@@ -6,30 +6,47 @@ The frontend pavement: ready-made parts every screen is built from. The spec is 
 
 | Package | What it does | Use it for |
 |---|---|---|
-| `@crm/core` | Talks to the backend: sign-in, workspace header, typed view reads, RPC calls, errors, realtime, jobs. No Vue | Scripts, tests, anything outside Vue |
-| `@crm/vue` | `createCrm` plugin, session store, `useView`, `usePagedView`, `useRow`, `useAction`, `useRpcRunner`, `useJob`, `useFieldDefinitions`, plus the area composables below | Screens and custom components |
-| `@crm/ui` | Primitives (`Button`, `Input`, `Dialog`, `Badge`) and parts (`ActionButton`, `FieldValue`, `FieldInput`, `FactSource`, `StatusChip`, `StateView`, dialogs) | Building screens |
+| `@crm/core` | Talks to the backend: sign-in, session, workspace header, typed view reads (`fetchView`, `fetchRow`), RPC calls (`callRpc`), errors and their texts, realtime, jobs, Storage signing (`signCrawlFiles`), JSON helpers (`asObject`, `asArray`, `asText`, `isWebUrl`). No Vue | Scripts, tests, anything outside Vue |
+| `@crm/vue` | `createCrm` plugin, session store, reads (`useView`, `usePagedView`, `useRow`, `useCappedView`, `useJob`, `useLatestJobs`, `useCrmQuery`, `combineReads`), writes (`useAction`, `useBulkAction`), `useDraft`, `useFieldDefinitions`, `usePipelineStages`, the campaign module and the area composables below. Returns data, codes and keys, never English text | Screens and custom components |
+| `@crm/ui` | Primitives (`Button`, `Input`, `Select`, `Textarea`, `Dialog`, `Badge`) and parts (`ActionButton`, `ActionError`, `FieldValue`, `FieldInput`, `FactSource`, `StatusChip`, `StateView`, `FormField`, `SaveBar`, `RecordPicker`, `TruncatedNotice`, dialogs), the formatters `formatDateTime`, `formatDate`, `formatNumber`, `jobErrorText`, and the area parts. All English labels live here | Building screens |
+
+Each package exports an explicit list of names from its `src/index.ts`; `test/publicApi.test.ts` pins the list. A new export is a deliberate change: add it to the index and update the snapshot (`npx vitest run -u packages/<package>/test/publicApi.test.ts`).
+
+## Shared campaign module
+
+`packages/vue/src/campaign` is used by every area:
+
+- `useCampaign(id)`, `useCampaignStages(id)` (campaign, its pipeline stages with the start stage marked, stage counts).
+- `useCampaignView(id)`: the only writer of `campaigns.view`. It reads the campaign fresh, writes `{ ...view, <key> }` and keeps every other key. `write(key, value)` or `update(key, current => next)`. Keys: `presets` (saved lead-table columns and sort, `useLeadPresets`) and `outcome_reasons` (reason prompt per stage key, `outcomeReasonsOf`).
+- `useStageMove(campaignId)`: the one way to move a lead. `request(enrollmentId, stageKey)` asks the campaign's outcome reason first when the stage has one (show `StageReasonDialog`), then moves; `move(...)` moves directly; `moveMany(...)` moves a selection. Reason props on parts (`stageReasons`, `OutcomeSpec.reason`) only override the campaign's reasons per stage. `StagePicker`, `OutcomeActions`, `BulkActionBar` and `useReviewSession` all use it.
+- Board helpers: `parseSort`, `toggleSort`, `DEFAULT_BOARD_SORT`, `BoardRow`, `BoardFilter`.
+
+Stage keys of a pack (such as `qualified`) never appear in the packages. A screen passes them in one place, as the playground does in `playground/src/outcomes.ts`.
 
 ## Domain parts by area
 
-Each area has its parts in `packages/ui/src/<area>` and its composables in `packages/vue/src/<area>`; the playground has one page per area.
+Each area has its parts in `packages/ui/src/<area>` and its composables in `packages/vue/src/<area>`. Areas never import from each other; shared pieces live in `parts` (ui) or at the root and in `campaign` (vue). The playground has one page per area.
 
 | Area | Main parts | Composables | Playground |
 |---|---|---|---|
-| Leads | `LeadTable` (triage and "in progress" by props: stage filter, columns, presets, bulk actions), `StageTabs`, `StageBadge`, `StagePicker`, `OutcomeActions`, `BulkActionBar`, `PresetPicker`, `ColumnChooser` | `useCampaignBoard`, `useCampaignStages`, `useLeadPresets`, `useBulkAction`, `isTriageStage`, `isInProgressStage` | `/leads` |
-| Review | `ScreenshotPane`, `DecisionCard`, `ContactPicker`, `EnricherRunButton`, `UnsavedChangesDialog` | `useLatestCrawl`, `contactCandidates`, `useKeyboardShortcuts`, `useReviewShortcuts`, `useLeadCursor`, `useUnsavedGuard` | `/review` |
-| Outreach | `MapsSearchForm`, `MessageReview`, `MessageView`, `SendChoices`, `ScheduleForm`, `DraftMessageButton`, `DealBoard`, `CloseDealDialog` | `useMapsSearch`, `useMessageQueue`, `useSendJob`, `useDealBoard` | `/outreach` |
-| Company | `CompanyTimeline`, `ContactList`, `ContactForm`, `CompanyData` | `useCompanyFields`, `useFacts`, `useTimeline` | `/review` |
-| Settings | `CampaignForm`, `OutcomeReasonsEditor`, `StagesEditor`, `RulesEditor` + `ConditionBuilder`, `SequenceEditor`, `TemplateEditor` + `TemplatePreview`, `SenderIdentityPicker`, `SuppressionList`, `JsonEditor` and the config editors (scrape profiles, enrichers, signals with backfill, webhooks, workspace settings) | `settingsViews`, `useCampaignViewKey`, `useDraft`, placeholders | `/settings` |
+| Leads | `LeadTable` (triage and "in progress" by props: stage filter, columns, presets, bulk actions), `StageTabs`, `StageBadge`, `StagePicker`, `StageSelect`, `StageReasonDialog`, `OutcomeActions`, `BulkActionBar`, `PresetPicker`, `ColumnChooser` | `useCampaignBoard`, `useLeadPresets`, `isTriageStage`, `isInProgressStage`, `selectStages`, `crawlState`, `enrichmentStates` | `/leads` |
+| Review | `ScreenshotPane`, `DecisionCard`, `ContactPicker`, `EnricherRunButton`, `UnsavedChangesDialog` | `useReviewSession` (cursor, unsaved guard, reason prompt, Q/D/A/N/P keys), `useLeadCursor`, `useUnsavedGuard`, `useReviewShortcuts`, `useLatestCrawl`, `useSiteLinkRules`, `useSignedScreenshots`, `useEnricherRun`, `contactCandidates` | `/review` |
+| Outreach | `MapsSearchForm`, `MessageReview`, `MessageList`, `MessageView`, `SendChoices`, `ScheduleForm`, `DraftMessageButton`, `DealBoard`, `CloseDealDialog` | `useMapsSearch`, `useMessageQueue`, `useSendJob`, `useDealBoard`, `approveMode`, `sendChoices`, `parseScheduleInput` | `/outreach` |
+| Company | `CompanyData`, `CompanyTimeline`, `ContactList`, `ContactForm` | `useCompanyData`, `useCompanyFields`, `useFacts`, `useTimeline` | `/review` |
+| Settings | `CampaignForm`, `OutcomeReasonsEditor`, `StagesEditor`, `RulesEditor` + `ConditionBuilder`, `SequenceEditor`, `TemplateEditor` + `TemplatePreview`, `SenderIdentityPicker`, `SuppressionList`, `JsonEditor` and the config editors (scrape profiles, enrichers, signals with backfill, webhooks, workspace settings) | `settingsViews`, the draft models (`*ToDraft`, validation codes), the editor composables (`useRecordEditor`, `useEnricherEditor`, `useScrapeProfileEditor`, `useSignalEditor`, `useWebhookEditor`, `useWorkspaceSettingsEditor`, `useOutcomeReasonsEditor`, `useCampaignSave`, `usePipelineSave`, `useRulesSave`, `useSequenceSave`, `useTemplateSave`), placeholders | `/settings` |
 
-Campaign UI configuration lives in `campaigns.view`: `presets` (saved lead-table columns and sort) and `outcome_reasons` (reason prompt per stage key; `LeadTable` uses them unless a `stageReasons` prop is passed). Write it only with a fresh read and `{ ...view, <key> }`, never from scratch.
-
-A screen picks the level it needs. Install once with `app.use(createCrm({ url, anonKey, storage: localStorage, workspaceMemory: browserWorkspaceMemory() }))`. Sign-in, the workspace header and realtime refresh are then handled for you.
+A screen picks the level it needs. Install once with `app.use(createCrm({ url, anonKey, storage: localStorage, workspaceMemory: browserWorkspaceMemory() }))`. Sign-in, the workspace header and realtime refresh are then handled for you. The remembered workspace is kept per user (`crm.workspace:<userId>`) and forgotten on sign-out.
 
 ## Rules for new code
 
-- Read through `useView` / `useRow`, write through `useAction` (or `ActionButton`). They keep lists fresh after every action and every realtime event.
-- Never create your own Supabase client and never copy backend data into a store. Keep your own UI state in a store as you like. For a one-off call, `useCrm().client.supabase` is already signed in and scoped to the workspace.
+- Read through `useView` / `usePagedView` / `useRow`, write through `useAction` (or `ActionButton`). They keep lists fresh after every action and every realtime event.
+- A read the views cannot express: `useCrmQuery({ key, fn, invalidatedBy })`. `fn` gets `{ client, workspaceId }` and should call `fetchView`, `fetchRow` or `callRpc` from `@crm/core`; the query is scoped to the user and workspace, retried once on an expired token, its errors are `CrmError`s, and it refreshes whenever one of the `invalidatedBy` views refreshes. `useCrm().client.supabase` (already signed in and scoped) is the last resort, inside such an `fn`.
+- Never create your own Supabase client and never copy backend data into a store. Keep your own UI state in a store as you like.
+- Filters are typed per view: `{ column, op, value }` with the view's columns or `column->>key` JSON paths. Use `anyOf: [filter, ...]` for an OR group; core encodes and escapes it.
+- `useAction` has `run(args)` (rejects on failure; use it when you await and branch) and `trigger(args)` (resolves to the result or `null`, never throws; use it in templates and fire-and-forget handlers). Both keep `error`.
+- Show errors with `ActionError`: it shows `userMessage` and only the details documented for users. `CrmError.debugMessage` holds the raw server text and is never shown. Worker and crawl errors go through `jobErrorText`.
+- Reads of up to 1000 rows in one go use `useCappedView`, which exposes `total` and `truncated`; show `TruncatedNotice` when it is cut.
+- Labels and sentences belong in `@crm/ui`; `@crm/vue` returns codes and keys.
 - A new backend RPC: run `npm run gen`, then add it to `RPC_CATALOG` in `packages/core/src/catalog.ts` (who may call it, which views it refreshes). Type check and tests fail until you do.
 - User-facing error text lives in `packages/core/src/errors.ts`.
 
@@ -39,12 +56,12 @@ Run from this folder. The local stack must be running (`npx supabase start` in `
 
 | Command | Does |
 |---|---|
-| `npm install --ignore-scripts` | Install |
+| `npm install` | Install (`.npmrc` sets `ignore-scripts=true`) |
 | `npm run gen` | Regenerate the view and RPC lists from `../types/api_v1.ts` |
 | `npm test` | Generated-file check, type check, unit, component and integration tests |
 | `npm run test:unit` | Unit and component tests only (no stack needed) |
 | `npm run dev` | Playground at http://localhost:5180 (writes `playground/.env.local` from the local stack) |
 
-Demo data for the playground: `SEED_EMAIL=<login> SEED_PASSWORD=<password> node playground/scripts/seed.mjs` (after `npm run dev` once; the workspace needs the hu-webshop pack) creates a campaign with leads in several stages, a sender, a template, drafts, a note and a deal.
+Demo data for the playground: `SEED_EMAIL=<login> SEED_PASSWORD=<password> node playground/scripts/seed.mjs` (after `npm run dev` once; the workspace needs the hu-webshop pack) creates a campaign with leads in several stages, its outcome reasons, a sender, a template, drafts, a note and a deal.
 
 Integration tests create their own logins and workspaces and delete them afterwards. To sign in to the playground, create a login with `scripts/create-workspace.sh <email> "<name>" hu-webshop` in `v2/`.

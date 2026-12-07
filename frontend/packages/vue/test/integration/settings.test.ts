@@ -1,5 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { conditionSchema, scrapeProfileConfigSchema, toCrmError, type CrmError } from '@crm/core';
+import {
+  conditionSchema,
+  enricherConfigSchema,
+  scrapeProfileConfigSchema,
+  SIGNAL_KINDS,
+  signalValueSchema,
+  toCrmError,
+  WEBHOOK_EVENTS,
+  workspaceSettingsSchema,
+  type CrmError,
+  type Json,
+  type JsonSchema,
+} from '@crm/core';
 import { checkJson } from '../../../ui/src/settings/json/jsonCheck';
 import { campaignToDraft, fieldOfServerError, pipelineToDraft, rulesToDraft, stepsToDraft, fillTemplate, useAction, useCampaign, useCampaignView, useEnrichers, useScrapeProfiles, useWebhooks, useCurrentWorkspace, useLeadPreview, usePipelines, useQualificationRules, useSequenceSteps, usePipelineStages, useSuppressions, useTemplates, type Crm } from '../../src';
 import { campaignValues } from '../../src/settings/campaignDraft';
@@ -287,5 +299,49 @@ describe('config round trips through the draft helpers', () => {
     await memberCrm.call('save_webhook', { p_values: webhookValues(draft, id, false) });
     await expect.poll(() => webhooks.rows.value.find((w) => w.id === id)?.filter).toEqual({ field: 'won', op: 'eq', value: true });
     expect(webhooks.rows.value.find((w) => w.id === id)).toMatchObject({ url: 'https://hooks.example.com/won', has_secret: true });
+  });
+});
+
+describe('hand-written JSON schemas agree with the server', () => {
+  const accepted = (value: Json, schema: JsonSchema) => checkJson(JSON.stringify(value), schema).problems.length === 0;
+  const serverAccepts = (promise: Promise<unknown>) => promise.then(
+    () => true,
+    () => false,
+  );
+
+  it('enricher settings: what the schema accepts is saved, a missing provider is refused by both', async () => {
+    const good = { provider: 'anthropic_claude', model: 'm', system_prompt: 's', user_template: 'u', response_schema: { type: 'object' } };
+    const bad = { model: 'm' };
+    expect(accepted(good, enricherConfigSchema)).toBe(true);
+    expect(await serverAccepts(memberCrm.call('save_enricher', { p_values: { kind: 'ai_prompt', name: 'Schema agrees', config: good } }))).toBe(true);
+    expect(accepted(bad, enricherConfigSchema)).toBe(false);
+    const error = await refusal(memberCrm.call('save_enricher', { p_values: { kind: 'ai_prompt', name: 'Schema refuses', config: bad } }));
+    expect(error.reason).toBe('enricher_provider_required');
+  });
+
+  it('signal values: the schema and the server accept and refuse the same values per kind', async () => {
+    const values: Json[] = ['tawk.to', '', ['tawk.to'], [], [''], ['a', 3], 7];
+    for (const kind of SIGNAL_KINDS) {
+      for (const [index, value] of values.entries()) {
+        const server = await serverAccepts(memberCrm.call('save_signal', { p_values: { name: `agree_${kind}_${index}`, field_key: `agree_${kind}_${index}`, kind, value, target: 'html' } }));
+        expect({ kind, value, server }).toEqual({ kind, value, server: accepted(value, signalValueSchema(kind)) });
+      }
+    }
+  });
+
+  it('webhooks: every event the editor offers is saved, an unknown one is refused', async () => {
+    for (const event of WEBHOOK_EVENTS) {
+      expect(await serverAccepts(memberCrm.call('save_webhook', { p_values: { event, url: 'https://hooks.example.com/agree', filter: {}, options: {} } }))).toBe(true);
+    }
+    const error = await refusal(memberCrm.call('save_webhook', { p_values: { event: 'company.renamed', url: 'https://hooks.example.com/agree' } }));
+    expect(error.reason).toBe('unknown_event');
+  });
+
+  it('workspace settings: the schema and the server accept and refuse the same changes', async () => {
+    const changes: Json[] = [{ recrawl_after_days: 30 }, { recrawl_after_days: 0 }, { recrawl_after_days: 2.5 }, { ingest_per_minute: null }, { surprise: 1 }, { ingest_campaign_id: 'not-a-uuid' }];
+    for (const change of changes) {
+      const server = await serverAccepts(ownerCrm.call('update_workspace_settings', { p_values: change }));
+      expect({ change, server }).toEqual({ change, server: accepted(change, workspaceSettingsSchema) });
+    }
   });
 });

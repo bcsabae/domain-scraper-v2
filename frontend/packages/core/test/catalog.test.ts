@@ -1,20 +1,10 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { canCall, refreshesForEvent, refreshesForRpc, RPC_CATALOG, WEBHOOK_EVENTS, type RpcName } from '../src';
 import { RPC_NAMES, VIEW_NAMES } from '../src/api';
-
-const MIGRATIONS = resolve(process.cwd(), '../supabase/migrations');
-const EVENT_NAMES_FUNCTION = /create (?:or replace )?function private\.event_names\(\)[\s\S]*?\$\$([\s\S]*?)\$\$/g;
+import { latestFunctionBody } from './migrations';
 
 function serverEventNames(): string[] {
-  const definitions = readdirSync(MIGRATIONS)
-    .filter((file) => file.endsWith('.sql'))
-    .sort()
-    .flatMap((file) => [...readFileSync(resolve(MIGRATIONS, file), 'utf8').matchAll(EVENT_NAMES_FUNCTION)].map((match) => match[1] ?? ''));
-  const latest = definitions.at(-1);
-  if (!latest) throw new Error('private.event_names() not found in the migrations');
-  return [...latest.matchAll(/'([a-z_.]+)'/g)].map((match) => match[1] as string);
+  return [...latestFunctionBody('private.event_names').matchAll(/'([a-z_.]+)'/g)].map((match) => match[1] as string);
 }
 
 const SERVER_EVENTS = serverEventNames();
