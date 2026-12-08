@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nextTick, ref } from 'vue';
-import { useDraft, useProblemFlags, useSavedNotice, type TemplateVersion } from '../../src';
+import { fillEmptyChoices, newCampaignDraft, useDraft, useProblemFlags, useSavedNotice, type TemplateVersion } from '../../src';
 import { groupTemplates } from '../../src/settings/settingsViews';
 
 const version = (key: string, number: number, active: boolean) => ({ id: `${key}-${number}`, key, version: number, active }) as TemplateVersion;
@@ -75,5 +75,34 @@ describe('groupTemplates', () => {
     source.value = { a: 2, b: 2 };
     await nextTick();
     expect(draft.value).toEqual({ a: 5, b: 2 });
+  });
+});
+
+describe('newCampaignDraft', () => {
+  const seed = (pipeline: string, sender: string, created: string, archived: string | null = null) => ({
+    pipeline_id: pipeline,
+    sender_identity_id: sender,
+    created_at: created,
+    archived_at: archived,
+  });
+
+  it('starts from the newest campaign that is not archived', () => {
+    const campaigns = [seed('p1', 's1', '2026-01-01'), seed('p2', 's2', '2026-03-01'), seed('p3', 's3', '2026-05-01', '2026-06-01')];
+    expect(newCampaignDraft(campaigns, ['p1', 'p2', 'p3'], ['s1', 's2', 's3'])).toMatchObject({ pipeline_id: 'p2', sender_identity_id: 's2', name: '' });
+  });
+
+  it('falls back to the only option when the newest choice no longer exists', () => {
+    expect(newCampaignDraft([seed('gone', 'gone', '2026-01-01')], ['p1'], ['s1'])).toMatchObject({ pipeline_id: 'p1', sender_identity_id: 's1' });
+  });
+
+  it('leaves the choice empty when there are several options and no campaign yet', () => {
+    expect(newCampaignDraft([], ['p1', 'p2'], ['s1', 's2'])).toMatchObject({ pipeline_id: '', sender_identity_id: '' });
+  });
+
+  it('fills a pipeline or sender that arrives after the user started typing, keeping what they typed', () => {
+    const typed = { ...newCampaignDraft([], [], []), name: 'Winter' };
+    const next = newCampaignDraft([], ['p1'], ['s1']);
+    expect(fillEmptyChoices(typed, typed, next)).toMatchObject({ name: 'Winter', pipeline_id: 'p1', sender_identity_id: 's1' });
+    expect(fillEmptyChoices({ ...typed, pipeline_id: 'mine' }, typed, next).pipeline_id).toBe('mine');
   });
 });

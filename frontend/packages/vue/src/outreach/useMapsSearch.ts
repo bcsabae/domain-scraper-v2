@@ -5,6 +5,7 @@ import { useJob } from '../useJob';
 import { useCappedView, useView } from '../useView';
 
 export const MAPS_SOURCE = 'maps search';
+export const PASTED_SOURCE = 'pasted list';
 
 export const MAPS_RESULT_COLUMNS = ['id', 'company_id', 'company_name', 'domain', 'stage_label', 'crawl_status', 'created_at'] as const;
 
@@ -16,13 +17,17 @@ export interface OtherCampaign {
   readonly stageLabel: string | null;
 }
 
-export function otherCampaigns(enrollments: Json | null | undefined, campaignId: string): OtherCampaign[] {
+export function enrollmentsOf(enrollments: Json | null | undefined): OtherCampaign[] {
   return asArray(enrollments).flatMap((entry) => {
     const enrollment = asObject(entry);
     const id = asText(enrollment.campaign_id);
-    if (!id || id === campaignId) return [];
+    if (!id) return [];
     return [{ campaignId: id, campaignName: asText(enrollment.campaign_name), stageLabel: asText(enrollment.stage_label) }];
   });
+}
+
+export function otherCampaigns(enrollments: Json | null | undefined, campaignId: string): OtherCampaign[] {
+  return enrollmentsOf(enrollments).filter((enrollment) => enrollment.campaignId !== campaignId);
 }
 
 export interface KnownCompany {

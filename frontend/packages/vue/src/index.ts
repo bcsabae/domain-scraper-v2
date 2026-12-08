@@ -7,14 +7,14 @@ export { useNotices, type Notice, type NoticeAction, type NoticeInput, type Noti
 export { useLatestJobs, type LatestJobsOptions } from './useLatestJobs';
 export { combineReads, type Read } from './combineReads';
 export { useAction, type ActionOptions } from './useAction';
-export { useBulkAction, type BulkFailure, type BulkResult } from './useBulkAction';
+export { useBulkAction, type BulkFailure, type BulkResult, type BulkSuccess } from './useBulkAction';
 export { fieldChoices, fieldType, useFieldDefinitions, type FieldDefinition, type FieldEntity, type FieldType } from './useFields';
 export { useDraft, type DraftOptions, type Rebase } from './useDraft';
-export { STAGE_KINDS, usePipelineStages, type PipelineStage, type StageKind } from './pipeline';
+export { STAGE_KINDS, usePipelineStages, withStartStage, type PipelineStage, type StageKind } from './pipeline';
 
 export { OUTCOME_REASONS_KEY, outcomeReasonsOf, PRESETS_KEY, type OutcomeReason, type OutcomeReasons } from './campaign/campaignView';
 export { useCampaign, useCampaignView } from './campaign/useCampaign';
-export { useCampaignStages } from './campaign/useCampaignStages';
+export { parseStageCounts, useCampaignStages } from './campaign/useCampaignStages';
 export { useStageMove, type ReasonRequest, type StageMove, type StageMoveOptions, type StageMoveTarget } from './campaign/useStageMove';
 export {
   DEFAULT_BOARD_SORT,
@@ -91,7 +91,8 @@ export {
   type ScheduleProblem,
   type SendChoice,
 } from './outreach/messages';
-export { isKnown, useMapsSearch, type KnownCompany, type MapsResult, type OtherCampaign } from './outreach/useMapsSearch';
+export { DEFAULT_MAP_AREA, MAP_MAX_ZOOM, MAP_MIN_ZOOM, mapAreaLocation, useMapArea, type MapArea } from './outreach/mapArea';
+export { enrollmentsOf, isKnown, MAPS_SOURCE, otherCampaigns, PASTED_SOURCE, useMapsSearch, type KnownCompany, type MapsResult, type OtherCampaign } from './outreach/useMapsSearch';
 
 export { BUILT_IN_COMPANY_FIELD_KEYS, useCompanyFields, type ShownField } from './company/companyFields';
 export { useFacts, type FactRow } from './company/facts';
@@ -118,7 +119,7 @@ export {
   type TemplateVersion,
 } from './settings/settingsViews';
 export { fillTemplate, invalidPlaceholders, placeholdersIn, unfilledPlaceholders, type TemplatePart } from './settings/placeholders';
-export { useGuardedChoice, useSettingsReport, useSettingsScope, type SettingsReport } from './settings/settingsScope';
+export { providePageSave, useGuardedChoice, usePageSave, useSettingsReport, useSettingsScope, type SettingsReport } from './settings/settingsScope';
 export { useProblemFlags, useSavedNotice } from './settings/useFormChecks';
 export { useLeadPreview } from './settings/useLeadPreview';
 export { useRecordDraft } from './settings/useRecordDraft';
@@ -140,6 +141,8 @@ export { moveItem, removeItem } from './settings/listEdit';
 export {
   campaignToDraft,
   fieldOfServerError,
+  fillEmptyChoices,
+  newCampaignDraft,
   validateCampaign,
   withoutUnknownStages,
   type Campaign,
@@ -147,6 +150,7 @@ export {
   type CampaignErrors,
   type CampaignField,
   type CampaignProblem,
+  type CampaignSeed,
   type StageSetting,
 } from './settings/campaignDraft';
 export { blankOutcomeReason, isOutcomeStage, type OutcomeReasonRow } from './settings/outcomeReasons';

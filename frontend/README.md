@@ -61,7 +61,10 @@ Run from this folder. The local stack must be running (`npx supabase start` in `
 | `npm test` | Generated-file check, type check, unit, component and integration tests |
 | `npm run test:unit` | Unit and component tests only (no stack needed) |
 | `npm run dev` | Playground at http://localhost:5180 (writes `playground/.env.local` from the local stack) |
+| `npm run dev:app` | The app (`app/`, Phase 3 screens) at http://localhost:5181 (writes `app/.env.local`) |
 
 Demo data for the playground: `SEED_EMAIL=<login> SEED_PASSWORD=<password> node playground/scripts/seed.mjs` (after `npm run dev` once; the workspace needs the hu-webshop pack) creates a campaign with leads in several stages, its outcome reasons, a sender, a template, drafts, a note and a deal.
+
+Demo batch for the app: `npm run seed:app` (local stack running; `DEMO_EMAIL` and `DEMO_PASSWORD` of the Demo workspace owner in `app/.env.demo.local`). Each run creates a new "Demo batch <date time>" campaign with the pack's triage rules and 80 fake webshops, then acts as a worker on that run's jobs only (crawls, registry, some AI answers; nothing external is called), so leads land in New, Strong, Needs check and Dead with crawl failures and still-queued crawls. The first run creates a worker login and stores it in the same file.
 
 Integration tests create their own logins and workspaces and delete them afterwards. To sign in to the playground, create a login with `scripts/create-workspace.sh <email> "<name>" hu-webshop` in `v2/`.

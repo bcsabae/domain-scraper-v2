@@ -10,6 +10,6 @@ defineProps<{ type?: string; class?: string; invalid?: boolean }>();
     v-model="model"
     :type="type ?? 'text'"
     :aria-invalid="invalid || undefined"
-    :class="cn('h-9 w-full rounded-md border border-border bg-surface px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary aria-invalid:border-danger', $props.class)"
+    :class="cn('h-9 w-full rounded-md border border-border bg-surface px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground', $props.class)"
   />
 </template>

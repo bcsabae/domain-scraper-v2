@@ -25,6 +25,12 @@ describe('LeadTable states', () => {
     expect(screen.getByText('2 leads · page 1 of 1')).toBeTruthy();
   });
 
+  it('fills the window below its top, so the page does not scroll', async () => {
+    await renderTable({ rows: [lead(1)] }, { fill: true, fillGap: 24 });
+    await screen.findByText('Company 1');
+    expect(screen.getByTestId('lead-table-scroll').style.maxHeight).toBe(`${window.innerHeight - 26}px`);
+  });
+
   it('shows the empty text', async () => {
     await renderTable({ rows: [] }, { emptyText: 'No leads to triage.' });
     expect(await screen.findByText('No leads to triage.')).toBeTruthy();

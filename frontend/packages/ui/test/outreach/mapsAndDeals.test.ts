@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DealBoard, MapsSearchForm } from '../../src';
 import { mockCrm, type RpcHandler } from '../mockCrm';
 import { findNotice, renderWithNotices } from './withNotices';
 import { viewFailure, viewRoutes, withCrm, type ViewAnswer } from '../review/fixtures';
 
 describe('MapsSearchForm', () => {
+  afterEach(() => localStorage.clear());
   const job = { id: 'job-1', status: 'done', last_error: null, created_at: '2026-12-07T09:00:00Z', kind: 'enrich' };
   const board = [
     { id: 'e1', company_id: 'co-1', company_name: 'Known Bakery', domain: 'known.example', stage_label: 'New', crawl_status: 'done', created_at: '2026-12-07T09:01:00Z' },
@@ -36,13 +37,17 @@ describe('MapsSearchForm', () => {
     const search = screen.getByRole('button', { name: 'Search' }) as HTMLButtonElement;
     expect(search.disabled).toBe(true);
     await fireEvent.update(screen.getByLabelText('What to search for'), ' bakery ');
-    await fireEvent.update(screen.getByLabelText('Where'), 'Springfield');
     await fireEvent.click(search);
-    await waitFor(() => expect(calls).toEqual([{ name: 'maps_search', body: { p_query: 'bakery', p_location: 'Springfield', p_campaign_id: 'camp-1' } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: 'maps_search', body: { p_query: 'bakery', p_location: '@48.0000000,10.0000000,4z', p_campaign_id: 'camp-1' } }]));
     await waitFor(() => expect(emitted('started')).toEqual([['job-1']]));
-    expect(await screen.findByText('3 leads added, 2 already known.')).toBeTruthy();
+    expect(await screen.findByText('3 leads added, 2 already in the system (hidden).')).toBeTruthy();
+    expect(screen.queryByText('Known Bakery')).toBeNull();
+    expect(screen.queryByText('Old Bakery')).toBeNull();
+    expect(screen.getByText('Fresh Bakery')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    expect(screen.getByText('3 leads added, 2 already in the system.')).toBeTruthy();
     const known = screen.getByText('Known Bakery').closest('li') as HTMLElement;
-    expect(within(known).getByText('Known: Spring list')).toBeTruthy();
+    expect(within(known).getByText(/^Known: Spring list/)).toBeTruthy();
     const fresh = screen.getByText('Fresh Bakery').closest('li') as HTMLElement;
     expect(within(fresh).queryByText(/Known/)).toBeNull();
     const old = screen.getByText('Old Bakery').closest('li') as HTMLElement;
@@ -66,6 +71,16 @@ describe('MapsSearchForm', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect((await screen.findByRole('alert')).textContent).toBe('The country is not a valid two-letter code.');
     expect(screen.getByText('Failed')).toBeTruthy();
+  });
+
+  it('searches around the remembered map area', async () => {
+    localStorage.setItem('crm.maps-area', JSON.stringify({ lat: 46.253, lng: 20.1414, zoom: 12 }));
+    const { crm, calls } = await mockCrm('member', () => ({ status: 200, body: 'job-1' }), viewRoutes({ jobs: [job] }));
+    render(MapsSearchForm, { props: { campaignId: 'camp-1' }, ...withCrm(crm) });
+    expect(screen.getByTestId('map-area').textContent?.trim()).toBe('46.25300, 20.14140 · zoom 12');
+    await fireEvent.update(screen.getByLabelText('What to search for'), 'bakery');
+    await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(calls[0]?.body).toEqual({ p_query: 'bakery', p_location: '@46.2530000,20.1414000,12z', p_campaign_id: 'camp-1' }));
   });
 
   it('needs a campaign', async () => {

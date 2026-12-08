@@ -107,7 +107,7 @@ useSettingsReport({ dirty, saved, save: submit, invalid: () => missingStage.valu
           <div class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
               <span class="text-sm font-medium">Condition</span>
-              <Button v-if="!rule.asJson" size="sm" variant="ghost" @click="rule.asJson = true">Edit as JSON</Button>
+              <Button v-if="!rule.asJson" size="sm" variant="secondary" @click="rule.asJson = true">Edit as JSON</Button>
               <Button v-else size="sm" variant="ghost" :disabled="toBuilder(rule.condition) === null" @click="rule.asJson = false">Use the form</Button>
             </div>
             <JsonEditor

@@ -1,5 +1,5 @@
 
-import { asArray, asObject, asText, isWebUrl, type Json } from '@crm/core';
+import { asArray, asObject, asText, isWebUrl, normalizeDomain, type Json } from '@crm/core';
 
 export interface ContactCandidate {
   readonly key: string;
@@ -50,10 +50,6 @@ export function normalizePhone(phone: string): string {
 
 function emailDomain(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1);
-}
-
-export function normalizeDomain(domain: string): string {
-  return domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
 }
 
 function onDomain(domain: string, of: string): boolean {

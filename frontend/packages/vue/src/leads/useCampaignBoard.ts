@@ -8,6 +8,7 @@ export interface CampaignBoardOptions {
   readonly campaignId: MaybeRefOrGetter<string | null | undefined>;
   readonly stageFilter?: Ref<StageFilter | null | undefined> | (() => StageFilter | null | undefined);
   readonly filters?: MaybeRefOrGetter<readonly BoardFilter[] | undefined>;
+  readonly anyOf?: MaybeRefOrGetter<readonly BoardFilter[] | undefined>;
   readonly sort?: MaybeRefOrGetter<string | null | undefined>;
   readonly pageSize?: MaybeRefOrGetter<number | undefined>;
 }
@@ -23,6 +24,7 @@ export function useCampaignBoard(options: CampaignBoardOptions) {
     'campaign_board',
     () => ({
       filters: boardFilters(toValue(options.campaignId) ?? '', selectedKeys.value, toValue(options.filters)),
+      anyOf: toValue(options.anyOf) ?? [],
       order: boardOrder(toValue(options.sort)),
     }),
     { enabled: ready, pageSize: () => toValue(options.pageSize) ?? 50 },

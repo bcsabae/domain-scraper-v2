@@ -4,7 +4,7 @@ import { enrichmentStates, useAction, type BoardRow } from '@crm/vue';
 import ActionError from '../parts/ActionError.vue';
 import StatusChip from '../parts/StatusChip.vue';
 import { EMPTY_TEXT } from '../parts/fieldFormat';
-import { jobErrorText } from '../parts/format';
+import { jobErrorText, knownJobErrorText } from '../parts/format';
 import { retryNotice } from './notices';
 
 const props = defineProps<{ row: Pick<BoardRow, 'company_id' | 'latest_enrichments'> }>();
@@ -34,6 +34,7 @@ function retry(enricherId: string) {
       :label="state.name"
       :status="state.status"
       :error="jobErrorText(state.error)"
+      :detail="knownJobErrorText(state.error)"
       :retryable="!!row.company_id && run.allowed.value"
       :retrying="retrying === state.enricherId"
       @retry="retry(state.enricherId)"

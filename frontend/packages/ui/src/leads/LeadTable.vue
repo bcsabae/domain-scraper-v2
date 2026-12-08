@@ -24,6 +24,7 @@ import StageMoveControl from './StageMoveControl.vue';
 import StageReasonDialog from './StageReasonDialog.vue';
 import { BUILT_IN_LEAD_COLUMNS, customColumns, DEFAULT_LEAD_COLUMNS, fieldColumns, INTERACTIVE_KINDS, pickColumns, type CustomColumn, type LeadColumn } from './leadColumns';
 import { useLeadMoves } from './useLeadMoves';
+import { useFillHeight } from './useFillHeight';
 
 const columns = defineModel<readonly string[]>('columns', { default: () => DEFAULT_LEAD_COLUMNS });
 const sort = defineModel<string>('sort', { default: DEFAULT_BOARD_SORT });
@@ -33,6 +34,7 @@ const props = withDefaults(
     campaignId: string;
     stageFilter?: StageFilter | null;
     filters?: readonly BoardFilter[];
+    anyOf?: readonly BoardFilter[];
     pageSize?: number;
     extraColumns?: readonly CustomColumn[];
     selectable?: boolean;
@@ -41,10 +43,14 @@ const props = withDefaults(
     presets?: boolean;
     tableId?: string | null;
     emptyText?: string;
+    fill?: boolean;
+    clickable?: boolean;
+    fillGap?: number;
   }>(),
   {
     stageFilter: null,
     filters: () => [],
+    anyOf: () => [],
     pageSize: 50,
     extraColumns: () => [],
     selectable: true,
@@ -53,6 +59,9 @@ const props = withDefaults(
     presets: true,
     tableId: null,
     emptyText: 'No leads here.',
+    fill: false,
+    clickable: true,
+    fillGap: 24,
   },
 );
 const emit = defineEmits<{ rowClick: [row: BoardRow] }>();
@@ -61,6 +70,7 @@ const board = useCampaignBoard({
   campaignId: () => props.campaignId,
   stageFilter: () => props.stageFilter,
   filters: () => props.filters,
+  anyOf: () => props.anyOf,
   sort,
   pageSize: () => props.pageSize,
 });
@@ -95,9 +105,18 @@ function leadRef(row: BoardRow): LeadRef {
   return { id: row.id, company_id: row.company_id, stage_key: row.stage_key, outcome_reason: row.outcome_reason };
 }
 
-function stickyClass(index: number): string | undefined {
-  if (index !== 0) return undefined;
-  return props.selectable ? 'sticky left-10 z-10 bg-inherit' : 'sticky left-0 z-10 bg-inherit';
+const root = ref<HTMLElement | null>(null);
+const scrollBox = ref<HTMLElement | null>(null);
+const footer = ref<HTMLElement | null>(null);
+const fillHeight = useFillHeight(root, scrollBox, footer, () => props.fill, () => props.fillGap);
+const scrollStyle = computed(() => (fillHeight.height.value === null ? undefined : { maxHeight: `${fillHeight.height.value}px` }));
+
+const CHECKBOX_CELL = 'sticky left-0 w-10 min-w-10 bg-inherit px-3 py-2';
+const firstColumnLeft = computed(() => (props.selectable ? 'left-10' : 'left-0'));
+
+function cellClass(index: number, part: 'head' | 'body'): string | undefined {
+  if (index !== 0) return part === 'head' ? 'z-20' : undefined;
+  return `sticky ${firstColumnLeft.value} bg-inherit shadow-[inset_-1px_0_0_var(--color-border)] ${part === 'head' ? 'z-30' : 'z-10'}`;
 }
 
 const isInteractive = (column: LeadColumn) => INTERACTIVE_KINDS.has(column.kind);
@@ -108,7 +127,7 @@ const rows = computed(() => board.rows.value);
 const pageSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selected.value.has(row.id)));
 
 watch(
-  () => JSON.stringify([props.campaignId, board.selectedKeys.value, props.filters]),
+  () => JSON.stringify([props.campaignId, board.selectedKeys.value, props.filters, props.anyOf]),
   () => clearSelection(),
 );
 
@@ -143,7 +162,7 @@ function sortBy(column: BoardColumn) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div ref="root" class="flex flex-col gap-3">
     <div v-if="presets || $slots.toolbar" class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2"><slot name="toolbar" /></div>
       <div v-if="presets" class="flex items-center gap-2">
@@ -165,76 +184,79 @@ function sortBy(column: BoardColumn) {
       <template #default="scope"><slot name="bulk-actions" v-bind="scope" /></template>
     </BulkActionBar>
     <ActionError v-if="!rowMove.asking.value" :error="rowMove.error.value" variant="block" />
-    <div class="overflow-x-auto rounded-md border border-border bg-surface">
-      <StateView
-        :loading="board.isLoading.value"
-        :error="board.error.value"
-        :empty="rows.length === 0"
-        :empty-text="emptyText"
-        @retry="board.refetch()"
-      >
-        <table class="w-full text-sm">
-          <thead class="text-left text-muted-foreground">
-            <tr class="border-b border-border bg-surface">
-              <th v-if="selectable" class="sticky left-0 z-10 w-10 min-w-10 bg-inherit px-3 py-2">
-                <input type="checkbox" aria-label="Select all on this page" :checked="pageSelected" @change="setSelected(rows, ($event.target as HTMLInputElement).checked)" />
-              </th>
-              <th
-                v-for="(column, index) in shown"
-                :key="column.id"
-                class="px-3 py-2 font-medium whitespace-nowrap"
-                :class="stickyClass(index)"
-                :aria-sort="sortedBy && column.sort === sortedBy.column ? (sortedBy.ascending === false ? 'descending' : 'ascending') : undefined"
+    <div class="rounded-md border border-border bg-surface">
+      <div ref="scrollBox" class="overflow-auto rounded-t-md" :style="scrollStyle" data-testid="lead-table-scroll">
+        <StateView
+          :loading="board.isLoading.value"
+          :error="board.error.value"
+          :empty="rows.length === 0"
+          :empty-text="emptyText"
+          @retry="board.refetch()"
+        >
+          <table class="w-full border-separate border-spacing-0 text-sm">
+            <thead class="text-left text-muted-foreground">
+              <tr class="bg-surface">
+                <th v-if="selectable" :class="[CHECKBOX_CELL, 'top-0 z-30 border-b border-border']">
+                  <input type="checkbox" aria-label="Select all on this page" :checked="pageSelected" @change="setSelected(rows, ($event.target as HTMLInputElement).checked)" />
+                </th>
+                <th
+                  v-for="(column, index) in shown"
+                  :key="column.id"
+                  class="sticky top-0 border-b border-border bg-surface px-3 py-2 font-medium whitespace-nowrap"
+                  :class="cellClass(index, 'head')"
+                  :aria-sort="sortedBy && column.sort === sortedBy.column ? (sortedBy.ascending === false ? 'descending' : 'ascending') : undefined"
+                >
+                  <button v-if="column.sort" type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="sortBy(column.sort)">
+                    {{ column.label }}
+                    <template v-if="sortedBy && column.sort === sortedBy.column">
+                      <ArrowDown v-if="sortedBy.ascending === false" class="size-3" aria-hidden="true" />
+                      <ArrowUp v-else class="size-3" aria-hidden="true" />
+                    </template>
+                  </button>
+                  <template v-else>{{ column.label }}</template>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in rows"
+                :key="row.id"
+                :tabindex="clickable ? 0 : undefined"
+                class="align-top [&:last-child>td]:border-b-0 [&>td]:border-b [&>td]:border-border"
+                :class="[selected.has(row.id) ? 'bg-selected' : 'bg-surface', clickable ? 'cursor-pointer hover:bg-muted focus-visible:bg-muted focus-visible:outline-none' : '']"
+                @click="clickable && emit('rowClick', row)"
+                @keydown.enter.self="clickable && emit('rowClick', row)"
               >
-                <button v-if="column.sort" type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="sortBy(column.sort)">
-                  {{ column.label }}
-                  <template v-if="sortedBy && column.sort === sortedBy.column">
-                    <ArrowDown v-if="sortedBy.ascending === false" class="size-3" aria-hidden="true" />
-                    <ArrowUp v-else class="size-3" aria-hidden="true" />
-                  </template>
-                </button>
-                <template v-else>{{ column.label }}</template>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in rows"
-              :key="row.id"
-              tabindex="0"
-              class="cursor-pointer border-b border-border bg-surface align-top last:border-0 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-              @click="emit('rowClick', row)"
-              @keydown.enter.self="emit('rowClick', row)"
-            >
-              <td v-if="selectable" class="sticky left-0 z-10 w-10 min-w-10 bg-inherit px-3 py-2" @click.stop>
-                <input
-                  type="checkbox"
-                  :aria-label="`Select ${leadName(row) ?? 'lead'}`"
-                  :checked="selected.has(row.id)"
-                  @change="setSelected([row], ($event.target as HTMLInputElement).checked)"
-                />
-              </td>
-              <td v-for="(column, index) in shown" :key="column.id" class="px-3 py-2" :class="stickyClass(index)">
-                <slot :name="`cell-${column.id}`" :row="row" :column="column">
-                  <span v-if="column.kind === 'move'" @click.stop>
-                    <StageMoveControl
-                      :stages="board.stages.stages.value"
-                      :current-key="row.stage_key"
-                      :apply="(stageKey) => moveRow(row, stageKey)"
-                      :label="`Move ${leadName(row) ?? 'lead'} to stage`"
-                      :pending="movingRow === row.id && rowMove.pending.value"
-                      :disabled="!rowMove.allowed.value"
-                    />
-                  </span>
-                  <span v-else-if="isInteractive(column)" @click.stop><LeadCell :row="row" :column="column" /></span>
-                  <LeadCell v-else :row="row" :column="column" />
-                </slot>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </StateView>
-      <div v-if="(board.total.value ?? 0) > 0" class="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground">
+                <td v-if="selectable" :class="[CHECKBOX_CELL, 'z-10']" @click.stop>
+                  <input
+                    type="checkbox"
+                    :aria-label="`Select ${leadName(row) ?? 'lead'}`"
+                    :checked="selected.has(row.id)"
+                    @change="setSelected([row], ($event.target as HTMLInputElement).checked)"
+                  />
+                </td>
+                <td v-for="(column, index) in shown" :key="column.id" class="px-3 py-2" :class="cellClass(index, 'body')">
+                  <slot :name="`cell-${column.id}`" :row="row" :column="column">
+                    <span v-if="column.kind === 'move'" @click.stop>
+                      <StageMoveControl
+                        :stages="board.stages.stages.value"
+                        :current-key="row.stage_key"
+                        :apply="(stageKey) => moveRow(row, stageKey)"
+                        :label="`Move ${leadName(row) ?? 'lead'} to stage`"
+                        :pending="movingRow === row.id && rowMove.pending.value"
+                        :disabled="!rowMove.allowed.value"
+                      />
+                    </span>
+                    <span v-else-if="isInteractive(column)" @click.stop><LeadCell :row="row" :column="column" /></span>
+                    <LeadCell v-else :row="row" :column="column" />
+                  </slot>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </StateView>
+      </div>
+      <div v-if="(board.total.value ?? 0) > 0" ref="footer" class="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground">
         <span>{{ board.total.value }} {{ board.total.value === 1 ? 'lead' : 'leads' }} · page {{ board.pageIndex.value + 1 }} of {{ board.pageCount.value }}</span>
         <span class="flex gap-2">
           <Button size="sm" :disabled="!board.hasPrevious.value" @click="board.previous()">Previous</Button>

@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "playground"
+    "playground",
+    "app"
   ],
   "scripts": {
     "gen": "node packages/core/scripts/generate.mjs",
@@ -13,7 +14,9 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test": "npm run gen:check && npm run typecheck && vitest run",
-    "dev": "node playground/scripts/env.mjs && npm --workspace crm-playground run dev"
+    "dev": "node scripts/env.mjs playground && npm --workspace crm-playground run dev",
+    "dev:app": "node scripts/env.mjs app && npm --workspace crm-app run dev",
+    "seed:app": "node app/scripts/seed-batch.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

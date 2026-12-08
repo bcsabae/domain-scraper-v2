@@ -67,3 +67,5 @@ export function templateProblemText(problem: TemplateProblem | undefined, part: 
       return `Not a valid placeholder: ${problem.placeholders.join(', ')}. Use lowercase names such as {{first_name}}.`;
   }
 }
+
+export const CAMPAIGN_STATUS_LABELS: Readonly<Record<'active' | 'paused' | 'finished', string>> = { active: 'Active', paused: 'Paused', finished: 'Finished' };

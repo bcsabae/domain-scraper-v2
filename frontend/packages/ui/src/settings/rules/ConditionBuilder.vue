@@ -127,7 +127,7 @@ watch(model, (value) => {
       <span v-if="problems[index]" class="text-xs text-danger">{{ problems[index] }}</span>
     </div>
     <div>
-      <Button size="sm" variant="ghost" @click="state.tests = [...state.tests, blankTest()]">Add test</Button>
+      <Button size="sm" variant="secondary" @click="state.tests = [...state.tests, blankTest()]">Add test</Button>
     </div>
   </div>
 </template>

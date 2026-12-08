@@ -43,6 +43,27 @@ export function campaignToDraft(row: Campaign | null): CampaignDraft {
   };
 }
 
+export type CampaignSeed = Pick<Campaign, 'pipeline_id' | 'sender_identity_id' | 'archived_at' | 'created_at'>;
+
+export function newCampaignDraft(campaigns: readonly CampaignSeed[], pipelineIds: readonly string[], senderIds: readonly string[]): CampaignDraft {
+  const latest = campaigns.filter((c) => !c.archived_at).reduce<CampaignSeed | null>((best, c) => (!best || c.created_at > best.created_at ? c : best), null);
+  const onlyOne = (ids: readonly string[]) => (ids.length === 1 ? (ids[0] ?? '') : '');
+  const known = (id: string | undefined, ids: readonly string[]) => (id && ids.includes(id) ? id : onlyOne(ids));
+  return {
+    ...campaignToDraft(null),
+    pipeline_id: known(latest?.pipeline_id, pipelineIds),
+    sender_identity_id: known(latest?.sender_identity_id, senderIds),
+  };
+}
+
+export function fillEmptyChoices(draft: CampaignDraft, _previous: CampaignDraft, next: CampaignDraft): CampaignDraft {
+  return {
+    ...draft,
+    pipeline_id: draft.pipeline_id || next.pipeline_id,
+    sender_identity_id: draft.sender_identity_id || next.sender_identity_id,
+  };
+}
+
 export function validateCampaign(draft: CampaignDraft): CampaignErrors {
   const errors: CampaignErrors = {};
   if (!draft.name.trim()) errors.name = 'name_required';

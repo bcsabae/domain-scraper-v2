@@ -1,10 +1,10 @@
-<script setup lang="ts">
+<script lang="ts">
 import { cva, type VariantProps } from 'class-variance-authority';
 import { computed } from 'vue';
 import { cn } from '../cn';
 import Spinner from './Spinner.vue';
 
-const button = cva(
+export const buttonClasses = cva(
   'inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
@@ -20,7 +20,10 @@ const button = cva(
   },
 );
 
-type ButtonVariants = VariantProps<typeof button>;
+export type ButtonVariants = VariantProps<typeof buttonClasses>;
+</script>
+
+<script setup lang="ts">
 
 const props = withDefaults(
   defineProps<{
@@ -34,7 +37,7 @@ const props = withDefaults(
   { variant: 'secondary', size: 'md', type: 'button', disabled: false, pending: false, class: '' },
 );
 
-const classes = computed(() => cn(button({ variant: props.variant, size: props.size }), props.class));
+const classes = computed(() => cn(buttonClasses({ variant: props.variant, size: props.size }), props.class));
 </script>
 
 <template>

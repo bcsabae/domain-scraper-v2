@@ -46,7 +46,7 @@ function add() {
       <div v-for="(row, index) in draft" :key="row.stage_key" class="flex flex-col gap-3 rounded-md border border-border p-3">
         <div class="flex items-center justify-between">
           <span class="text-sm font-medium">{{ labelOf(row.stage_key) }}<span v-if="showKeys" class="font-normal text-muted-foreground"> ({{ row.stage_key }})</span></span>
-          <Button size="sm" variant="ghost" @click="draft = removeItem(draft, index)">Remove reasons for {{ labelOf(row.stage_key) }}</Button>
+          <Button size="sm" variant="secondary" @click="draft = removeItem(draft, index)">Remove reasons for {{ labelOf(row.stage_key) }}</Button>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <FormField :label="`Question for ${labelOf(row.stage_key)}`" optional>

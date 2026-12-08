@@ -38,8 +38,12 @@ export function formatNumber(value: number | null | undefined, format: NumberFor
 
 export const FAILED_WITHOUT_DETAILS = 'It failed for a reason the app cannot show. Try again, or check the settings.';
 
+export function knownJobErrorText(raw: string | null | undefined): string | null {
+  const reason = errorReasonOf(raw);
+  return reason ? knownErrorText(reason) : null;
+}
+
 export function jobErrorText(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const reason = errorReasonOf(raw);
-  return (reason ? knownErrorText(reason) : null) ?? FAILED_WITHOUT_DETAILS;
+  return knownJobErrorText(raw) ?? FAILED_WITHOUT_DETAILS;
 }

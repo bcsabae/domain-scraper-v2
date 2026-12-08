@@ -13,6 +13,15 @@ interface SettingsScopeHandle {
 }
 
 const SETTINGS_SCOPE: InjectionKey<SettingsScopeHandle> = Symbol('crm-settings-scope');
+const PAGE_SAVE: InjectionKey<boolean> = Symbol('crm-page-save');
+
+export function providePageSave(): void {
+  provide(PAGE_SAVE, true);
+}
+
+export function usePageSave(): boolean {
+  return inject(PAGE_SAVE, false);
+}
 
 export function useSettingsScope(label?: MaybeRefOrGetter<string | undefined>) {
   const parent = inject(SETTINGS_SCOPE, null);
@@ -30,10 +39,11 @@ export function useSettingsScope(label?: MaybeRefOrGetter<string | undefined>) {
   const dirtyReports = computed(() => reports.value.filter((report) => toValue(report.dirty)));
   const dirty = computed(() => dirtyReports.value.length > 0);
   async function save(): Promise<boolean> {
+    let allSaved = true;
     for (const report of reports.value) {
-      if (toValue(report.dirty) && !(await report.save())) return false;
+      if (toValue(report.dirty) && !(await report.save())) allSaved = false;
     }
-    return true;
+    return allSaved;
   }
   return {
     dirty,

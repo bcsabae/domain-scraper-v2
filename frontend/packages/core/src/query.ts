@@ -5,7 +5,7 @@ import { CrmError, toCrmError } from './errors';
 
 export type FilterOp = 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in' | 'not_in' | 'is' | 'ilike';
 
-export type FilterColumn<V extends ViewName> = ViewColumn<V> | `${ViewColumn<V>}->>${string}`;
+export type FilterColumn<V extends ViewName> = ViewColumn<V> | `${ViewColumn<V>}->${string}`;
 
 interface ColumnFilter<C extends string> {
   readonly column: C;

@@ -13,6 +13,13 @@ describe('StatusChip', () => {
     render(StatusChip, { props: { status: 'done', label: 'Crawl', showLabel: false } });
     expect(screen.queryByText('Crawl:')).toBeNull();
   });
+
+  it('can show the failure reason next to the chip, but only when it failed', async () => {
+    const { rerender } = render(StatusChip, { props: { status: 'failed', label: 'Crawl', detail: 'The crawl took too long.' } });
+    expect(screen.getByText('The crawl took too long.')).toBeTruthy();
+    await rerender({ status: 'done', label: 'Crawl', detail: 'The crawl took too long.' });
+    expect(screen.queryByText('The crawl took too long.')).toBeNull();
+  });
 });
 
 describe('ReasonDialog', () => {

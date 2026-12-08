@@ -34,6 +34,7 @@ import AdvancedToggle from '../AdvancedToggle.vue';
 import { PIPELINE_PROBLEMS, PIPELINE_WARNINGS, STAGE_KEY_PROBLEMS } from '../settingsText';
 
 const pipelineId = defineModel<string | null>('pipelineId', { default: null });
+const props = withDefaults(defineProps<{ fixed?: boolean }>(), { fixed: false });
 
 const pipelines = usePipelines();
 const stages = usePipelineStages(pipelineId);
@@ -93,7 +94,7 @@ const keyVisible = (stage: { saved: boolean }) => !stage.saved || showKeys.value
 <template>
   <div class="flex flex-col gap-4">
     <div class="grid grid-cols-3 gap-4">
-      <FormField label="Pipeline" tag="div">
+      <FormField v-if="!props.fixed" label="Pipeline" tag="div">
         <RecordPicker v-model="pipelineId" label="Pipeline" :items="items" new-label="New pipeline…" />
       </FormField>
       <FormField label="Name" :error="nameError" :hint="isNew ? null : 'Renaming keeps every stage and lead.'">

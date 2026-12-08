@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type Ref } from 'vue';
-import { useGuardedChoice, useSettingsReport, useSettingsScope } from '../../src';
+import { providePageSave, useGuardedChoice, usePageSave, useSettingsReport, useSettingsScope } from '../../src';
 
 interface Probe {
   readonly dirty: Ref<boolean>;
@@ -58,7 +58,7 @@ describe('settings scope', () => {
     expect(section().saved.value).toBe(true);
   });
 
-  it('saves only dirty editors, in order, and stops at the first failure', async () => {
+  it('saves every dirty editor in order and reports a failure after trying the rest', async () => {
     const first = probe('first');
     const second = probe('second');
     const third = probe('third');
@@ -68,7 +68,18 @@ describe('settings scope', () => {
     second.result.value = false;
     const { root, saved } = mountScopes([first, second, third], ref(true));
     expect(await root().save()).toBe(false);
-    expect(saved).toEqual(['first', 'second']);
+    expect(saved).toEqual(['first', 'second', 'third']);
+  });
+
+  it('tells parts inside a page-save scope to hide their own save buttons', () => {
+    let inside: boolean | null = null;
+    let outside: boolean | null = null;
+    const Child = defineComponent({ setup: () => ((inside = usePageSave()), () => null) });
+    const Page = defineComponent({ setup: () => (providePageSave(), () => h(Child)) });
+    const Plain = defineComponent({ setup: () => ((outside = usePageSave()), () => null) });
+    createApp({ render: () => [h(Page), h(Plain)] }).mount(document.createElement('div'));
+    expect(inside).toBe(true);
+    expect(outside).toBe(false);
   });
 
   it('forgets editors that are no longer shown', async () => {

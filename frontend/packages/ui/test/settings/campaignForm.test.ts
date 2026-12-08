@@ -1,13 +1,29 @@
 import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { describe, expect, it } from 'vitest';
 import { CampaignForm } from '../../src';
-import { ids, refuse, renderWith } from './fixtures';
+import { ids, refuse, renderWith, views } from './fixtures';
 
 const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement;
 
 describe('CampaignForm', () => {
-  it('shows field errors instead of calling the server when required fields are missing', async () => {
+  it('starts a new campaign from the latest campaign, so only a name is needed', async () => {
     const { calls } = await renderWith(CampaignForm, { handler: () => ({ status: 200, body: ids.campaign }) });
+    await waitFor(() => expect(field('Pipeline').value).toBe(ids.outreach));
+    await waitFor(() => expect(field('Sender').value).toBe(ids.sender));
+    await fireEvent.update(field('Name'), 'Winter');
+    await fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({ p_values: { name: 'Winter', pipeline_id: ids.outreach, sender_identity_id: ids.sender } });
+  });
+
+  it('shows field errors instead of calling the server when required fields are missing', async () => {
+    const otherSender = { ...views.sender_identities?.[0], id: 'sender-2', email: 'ben@agency.example' };
+    const otherPipeline = { ...views.pipelines?.[0], id: 'pipe-2', name: 'Second outreach' };
+    const { calls } = await renderWith(CampaignForm, {
+      handler: () => ({ status: 200, body: ids.campaign }),
+      views: { campaigns: [], sender_identities: [...(views.sender_identities ?? []), otherSender], pipelines: [...(views.pipelines ?? []), otherPipeline] },
+    });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Second outreach' })).toBeTruthy());
     await fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }));
     expect(screen.getByText('Give the campaign a name.')).toBeTruthy();
     expect(screen.getByText('Choose a pipeline.')).toBeTruthy();

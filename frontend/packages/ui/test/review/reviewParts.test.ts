@@ -83,7 +83,7 @@ describe('ScreenshotPane', () => {
     const { crm } = await setup(undefined, { crawl_runs: (url) => (url.searchParams.get('status') === 'eq.done' ? [crawlRun] : [failed]) });
     render(ScreenshotPane, { props: { companyId: 'co-1' }, ...withCrm(crm) });
     expect(await screen.findByAltText('Screenshot of the home page')).toBeTruthy();
-    expect((await screen.findByText(/^Last recrawl failed: It failed for a reason the app cannot show/)).getAttribute('role')).toBe('status');
+    expect((await screen.findByText(/^Last recrawl failed: It stopped with an error./)).getAttribute('role')).toBe('status');
     expect(screen.queryByText(/run_crashed/)).toBeNull();
   });
 

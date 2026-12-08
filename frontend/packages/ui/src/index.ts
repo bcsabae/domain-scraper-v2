@@ -1,6 +1,6 @@
 export { cn } from './cn';
 export { default as Badge, type BadgeTone } from './primitives/Badge.vue';
-export { default as Button } from './primitives/Button.vue';
+export { default as Button, buttonClasses } from './primitives/Button.vue';
 export { default as Dialog } from './primitives/Dialog.vue';
 export { default as Input } from './primitives/Input.vue';
 export { default as Select, type SelectOption } from './primitives/Select.vue';
@@ -51,6 +51,8 @@ export { default as UnsavedChangesDialog } from './review/UnsavedChangesDialog.v
 export { default as CloseDealDialog } from './outreach/CloseDealDialog.vue';
 export { default as DealBoard } from './outreach/DealBoard.vue';
 export { default as DraftMessageButton } from './outreach/DraftMessageButton.vue';
+export { default as KnownCampaignBadges } from './outreach/KnownCampaignBadges.vue';
+export { default as MapAreaPicker } from './outreach/MapAreaPicker.vue';
 export { default as MapsSearchForm } from './outreach/MapsSearchForm.vue';
 export { default as MessageList } from './outreach/MessageList.vue';
 export { default as MessageReview } from './outreach/MessageReview.vue';
@@ -65,6 +67,7 @@ export { default as ContactForm, type ContactFormValues } from './company/Contac
 export { default as ContactList } from './company/ContactList.vue';
 
 export { default as CampaignForm } from './settings/campaign/CampaignForm.vue';
+export { CAMPAIGN_STATUS_LABELS } from './settings/settingsText';
 export { default as OutcomeReasonsEditor } from './settings/campaign/OutcomeReasonsEditor.vue';
 export { default as BackfillPanel } from './settings/config/BackfillPanel.vue';
 export { default as EnricherEditor } from './settings/config/EnricherEditor.vue';

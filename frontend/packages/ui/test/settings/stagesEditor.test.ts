@@ -7,6 +7,13 @@ const input = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const loaded = () => waitFor(() => expect(input('Label of stage 5').value).toBe('Dead'));
 
 describe('StagesEditor', () => {
+  it('offers no pipeline picker when the pipeline is fixed', async () => {
+    await renderWith(StagesEditor, { props: { pipelineId: ids.outreach, fixed: true } });
+    await loaded();
+    expect(screen.queryByRole('combobox', { name: 'Pipeline' })).toBeNull();
+    expect(screen.queryByText('New pipeline…')).toBeNull();
+  });
+
   it('hides stage keys until Advanced is on, and then shows saved keys locked', async () => {
     await renderWith(StagesEditor, { props: { pipelineId: ids.outreach } });
     await loaded();

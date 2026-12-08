@@ -120,6 +120,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   gmail_token_refresh_unavailable: 'Gmail could not renew the connection right now. It is tried again later.',
   serpapi_search_failed: 'The Maps search service failed. Try again later.',
   registry_identifier_missing: 'The company has no tax or registration number to look up.',
+  registry_result_empty: 'The registry found no company for its tax or registration number.',
+  run_deadline_exceeded: 'It took too long and was stopped.',
+  run_crashed: 'It stopped with an error.',
+  job_cancelled: 'It was stopped before it finished.',
 };
 
 const USER_DETAIL_REASONS: ReadonlySet<string> = new Set([

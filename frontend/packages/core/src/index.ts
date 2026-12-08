@@ -5,6 +5,7 @@ export { createCrmClient, forWorkspace, type CrmClient, type CrmConfig, type Sup
 export { withAuthRetry } from './authRetry';
 export { CrmError, errorReasonOf, knownErrorText, toCrmError, type ErrorKind } from './errors';
 export { asArray, asObject, asText, asTexts, isJsonObject, isWebUrl, type JsonObject } from './json';
+export { isDomain, normalizeDomain } from './domain';
 export { fetchJob, isJobFailed, isJobFinished, waitForJob, type Job, type JobStatus, type WaitOptions } from './jobs';
 export {
   fetchRow,

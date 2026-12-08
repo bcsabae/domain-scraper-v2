@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
-import { CrmError, toCrmError, type RpcArgs, type RpcName } from '@crm/core';
+import { CrmError, toCrmError, type RpcArgs, type RpcName, type RpcResult } from '@crm/core';
 import { useRpcRunner } from './rpcRunner';
 
 export interface BulkFailure<R extends RpcName> {
@@ -8,8 +8,14 @@ export interface BulkFailure<R extends RpcName> {
   readonly error: CrmError;
 }
 
+export interface BulkSuccess<R extends RpcName> {
+  readonly args: RpcArgs<R>;
+  readonly result: RpcResult<R>;
+}
+
 export interface BulkResult<R extends RpcName> {
   readonly done: number;
+  readonly succeeded: readonly BulkSuccess<R>[];
   readonly failed: readonly BulkFailure<R>[];
   readonly stoppedBy: CrmError | null;
 }
@@ -25,25 +31,26 @@ export function useBulkAction<R extends RpcName>(name: R) {
       processed.value = 0;
       total.value = list.length;
       const failed: BulkFailure<R>[] = [];
+      const succeeded: BulkSuccess<R>[] = [];
       const store = runner.crm.useSessionStore();
       const scope = store.scope;
       let done = 0;
       for (const args of list) {
-        if (store.scope !== scope) return { done, failed, stoppedBy: new CrmError('invalid', 'client', 'workspace_changed') };
+        if (store.scope !== scope) return { done, succeeded, failed, stoppedBy: new CrmError('invalid', 'client', 'workspace_changed') };
         try {
-          await runner.call(args);
+          succeeded.push({ args, result: await runner.call(args) });
           done += 1;
         } catch (caught) {
           const error = toCrmError(caught);
           if (STOPS_THE_LOOP.has(error.kind)) {
             void runner.crm.session.handleError(error);
-            return { done, failed, stoppedBy: error };
+            return { done, succeeded, failed, stoppedBy: error };
           }
           failed.push({ args, error });
         }
         processed.value += 1;
       }
-      return { done, failed, stoppedBy: null };
+      return { done, succeeded, failed, stoppedBy: null };
     },
     onSettled: () => runner.refresh(),
   });

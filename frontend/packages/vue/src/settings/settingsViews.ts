@@ -26,7 +26,7 @@ export function usePipelines(kind: MaybeRefOrGetter<PipelineKind | null> = null)
 
 export function useCampaigns() {
   return useView('campaigns', {
-    columns: ['id', 'name', 'status', 'pipeline_id', 'sender_identity_id', 'settings', 'archived_at'],
+    columns: ['id', 'name', 'status', 'pipeline_id', 'sender_identity_id', 'settings', 'archived_at', 'created_at'],
     order: [{ column: 'created_at', ascending: false }],
     count: null,
   });
